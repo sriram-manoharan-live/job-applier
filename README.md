@@ -1,0 +1,29 @@
+# Job Applier
+
+Job Applier: given a job link (LinkedIn post/job URL or the employer's applicant-tracking page), open the application, fill every field from the candidate's saved profile and resume, handle email verification codes via the candidate's Gmail, and stop at the final review step for the candidate to submit.
+
+Applicant tracking systems to support (one driver each, behind a common interface):
+- Workday (*.myworkdayjobs.com): account sign-in/creation per tenant, multi-step form (My Information, My Experience with resume upload/autofill, Application Questions, Voluntary Disclosures, Self Identify, Review). Fields carry data-automation-id attributes.
+- Ashby (jobs.ashbyhq.com): single-page form.
+- Greenhouse (boards.greenhouse.io / gh_jid on company sites, often an iframe).
+- Jobvite (company career pages with ?p=job/<id>/apply, jobs.jobvite.com).
+- Others (e.g. hackajob, LinkedIn wrapper links): resolve to the underlying ATS link; if it needs a login the tool cannot do, stop and ask.
+
+Test links provided by the author:
+1. https://jobs.ashbyhq.com/lyzr/4eebecc9-5d3c-4033-b0c3-bd0624abb272/application
+2. https://opentrons.com/about/jobs?p=job/ohFaBfwr/apply (Jobvite)
+3. https://www.ordergroove.com/jobs/?gh_jid=8752556002 (Greenhouse)
+4. https://hackajob.com/job/ab0fc12a-e8b8-11f1-b4a8-0a05e249917d-staff-software-engineer-forward-deployed
+5. https://workday.wd5.myworkdayjobs.com/en-US/Workday/job/IND.Pune/XMLNAME--GW--Associate-Accounts-Payable-Analyst_JR-0111903/apply/autofillWithResume
+6. https://workday.wd5.myworkdayjobs.com/Workday/job/USA-NY-Remote/Principal-Software-Development-Engineer_JR-0112177
+
+Hard rules (non-negotiable):
+- Testing uses DUMMY data only: ~/.job-applier/dummy/profile.json (has "dummy": true) and ~/.job-applier/dummy/resume.pdf. With a dummy profile the tool runs in dry-run: it fills everything up to the final submit/review step, screenshots each step, and NEVER clicks submit and NEVER creates an account or triggers a verification email. These are real employers' live postings.
+- Real submission happens only with the real profile and an explicit per-application confirmation from the candidate.
+- Personal data never goes into git: profiles, resumes, screenshots of filled forms and application logs live under ~/.job-applier (chmod 700), outside the repo; the repo gitignores them and a test fails if fixtures contain anything that looks like personal data.
+- Email verification codes are read from the candidate's Gmail through Orca's Google connector (orca gmail search / orca gmail read), only messages from the ATS sender, only the code.
+- CAPTCHAs / bot checks / login walls: stop and ask the candidate (decision), never try to bypass.
+- No automated LinkedIn login; resolve LinkedIn links by following public redirects only.
+
+Engineering: TypeScript on Node 23, Playwright for the browser, deterministic scripts (the `apply` CLI: resolve, detect, fill, review, submit), per-application resumable state, screenshots per step. Tests run against saved, sanitized HTML fixtures of each ATS served locally (no live sites in unit tests), 100% line/branch/function coverage. Live QA = dry runs against the six test links above, recording screenshots locally and a non-PII step log.
+
