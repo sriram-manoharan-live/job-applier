@@ -1,11 +1,11 @@
-const INVALID = '[invalid-url]';
+const INVALID = "[invalid-url]";
 
 /** Origin plus path only: no query, fragment or userinfo. Unparseable input is never echoed. */
 export function sanitizeUrl(raw: string): string {
-  if (raw === 'about:blank') return raw;
+  if (raw === "about:blank") return raw;
   try {
     const u = new URL(raw);
-    return u.origin === 'null' ? INVALID : u.origin + u.pathname;
+    return u.origin === "null" ? INVALID : u.origin + u.pathname;
   } catch {
     return INVALID;
   }
@@ -19,7 +19,7 @@ export function sanitizeUrlsInText(text: string): string {
 }
 
 const ESCAPE_RUN = /(?:%[\da-f]{2})+/gi;
-const MAX_DECODE_PASSES = 3;
+const MAX_DECODE_PASSES = 8;
 
 /**
  * Percent-decodes so redaction sees the real text. Each run of escapes is decoded on its own, so
