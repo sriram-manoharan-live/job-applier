@@ -25,25 +25,60 @@ export function stringLeaves(value: unknown): string[] {
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
-const SSN = /(?<!\d)\d{3}[- ]?\d{2}[- ]?\d{4}(?!\d)/g;
+// Every pattern is anchored by a lookbehind so a long run without a match is scanned once,
+// not once per start position (the unanchored form was quadratic on long messages).
+const EMAIL = /(?<![\w.+-])[\w.+-]{1,64}@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+// [\w-] boundaries keep pieces of UUIDs and other identifiers intact.
+const SSN = /(?<![\w-])\d{3}[- ]?\d{2}[- ]?\d{4}(?![\w-])/g;
 const PHONE =
-  /(?<![\w])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)\s?|\d{3}[\s.-]?)\d{3}[\s.-]?\d{4}(?!\d)|(?<!\d)\d{3}-\d{4}(?!\d)/g;
+  /(?<![\w+-])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)\s?|\d{3}[\s.-]?)\d{3}[\s.-]?\d{4}(?![\w-])|(?<![\w-])\d{3}-\d{4}(?![\w-])/g;
 
-/** Builds a function that scrubs the given sensitive values and generic PII patterns from text. */
-export function createRedactor(sensitive: Iterable<string>): (text: string) => string {
-  const values = [...new Set([...sensitive].map((s) => s.trim()))]
-    .filter((s) => s.length >= MIN_SENSITIVE_LENGTH)
-    .sort((a, b) => b.length - a.length);
-  const valuePattern =
-    values.length === 0
-      ? undefined
-      : new RegExp(
-          values.map((s) => s.split(/\s+/).map(escapeRegExp).join('\\s+')).join('|'),
-          'gi',
-        );
-  return (text) => {
-    const scrubbed = valuePattern ? text.replace(valuePattern, REDACTED) : text;
-    return scrubbed.replace(EMAIL, REDACTED).replace(SSN, REDACTED).replace(PHONE, REDACTED);
+export interface Redactor {
+  /** Free text: sensitive values plus email, phone and SSN-like patterns. */
+  text(s: string): string;
+  /**
+   * URL paths: sensitive values and emails only. Phone/SSN patterns would destroy numeric job IDs,
+   * which are what make the logged URL useful for debugging.
+   */
+  path(s: string): string;
+  /** Adds values learned after creation (a loaded profile, a password, a verification code). */
+  add(values: Iterable<string>): void;
+}
+
+/** Builds a redactor for the given sensitive values and the generic PII patterns. */
+export function createRedactor(sensitive: Iterable<string> = []): Redactor {
+  const values = new Set<string>();
+  let valuePattern: RegExp | undefined;
+
+  const add = (more: Iterable<string>): void => {
+    for (const s of more) {
+      const v = s.normalize('NFC').trim();
+      if (v.length >= MIN_SENSITIVE_LENGTH) values.add(v);
+    }
+    const sorted = [...values].sort((a, b) => b.length - a.length);
+    // Whole words only (no "eyes" for "Yes"); internal whitespace or '+' (form encoding) matches
+    // any run of either.
+    valuePattern =
+      sorted.length === 0
+        ? undefined
+        : new RegExp(
+            `(?<![\\p{L}\\p{N}])(?:${sorted
+              .map((s) => s.split(/\s+/).map(escapeRegExp).join('[\\s+]+'))
+              .join('|')})(?![\\p{L}\\p{N}])`,
+            'giu',
+          );
+  };
+  add(sensitive);
+
+  const scrubValues = (s: string): string => {
+    const n = s.normalize('NFC');
+    return valuePattern ? n.replace(valuePattern, REDACTED) : n;
+  };
+
+  return {
+    text: (s) =>
+      scrubValues(s).replace(EMAIL, REDACTED).replace(SSN, REDACTED).replace(PHONE, REDACTED),
+    path: (s) => scrubValues(s).replace(EMAIL, REDACTED),
+    add,
   };
 }

@@ -10,6 +10,7 @@ import {
   stringLeaves,
   type LogEvent,
   type LogLevel,
+  MAX_TEXT_LENGTH,
 } from '../../../src/log/index.ts';
 
 const profile = {
@@ -61,6 +62,39 @@ describe('redaction', () => {
     });
     const rec = JSON.parse(sink.lines[0] ?? '') as { msg: string };
     expect(rec.msg).toBe('[REDACTED] [REDACTED] [REDACTED]');
+  });
+});
+
+describe('redaction in context', () => {
+  it('sanitizes and decodes URLs embedded in messages', () => {
+    const sink = memorySink();
+    createLogger({ sink, sensitiveValues: leaves }).error({
+      step: 'open',
+      msg: 'page.goto failed at https://x.example/Zebulon%20Quillfeather?email=zebulon.q%40example.com',
+    });
+    const rec = JSON.parse(sink.lines[0] ?? '') as { msg: string };
+    expect(rec.msg).toBe('page.goto failed at https://x.example/[REDACTED] [REDACTED]');
+  });
+
+  it('keeps numeric job IDs in URLs', () => {
+    const sink = memorySink();
+    createLogger({ sink }).info({ step: 'open', url: 'https://x.example/jobs/4012345678' });
+    expect(JSON.parse(sink.lines[0] ?? '')).toMatchObject({ url: 'https://x.example/jobs/4012345678' });
+  });
+
+  it('addSensitive scrubs values learned after creation', () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    logger.addSensitive(['Moonbase-7731']);
+    logger.info({ step: 'verify', msg: 'code Moonbase-7731' });
+    expect(sink.lines.join('')).not.toContain('Moonbase-7731');
+  });
+
+  it('truncates long text after redaction', () => {
+    const sink = memorySink();
+    createLogger({ sink }).info({ step: 's', msg: 'x'.repeat(MAX_TEXT_LENGTH + 10) });
+    const rec = JSON.parse(sink.lines[0] ?? '') as { msg: string };
+    expect(rec.msg).toBe('x'.repeat(MAX_TEXT_LENGTH) + '…[truncated]');
   });
 });
 

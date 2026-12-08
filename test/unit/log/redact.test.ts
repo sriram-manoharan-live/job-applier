@@ -20,7 +20,7 @@ describe('stringLeaves', () => {
 
 describe('createRedactor', () => {
   it('replaces emails, SSN-like strings and phone numbers', () => {
-    const redact = createRedactor([]);
+    const redact = createRedactor([]).text;
     expect(redact('mail a.b+c@mail.example.com now')).toBe(`mail ${REDACTED} now`);
     expect(redact(`ssn ${ssn}`)).toBe(`ssn ${REDACTED}`);
     expect(redact('ssn 123456789')).toBe(`ssn ${REDACTED}`);
@@ -37,22 +37,70 @@ describe('createRedactor', () => {
   });
 
   it('leaves ordinary numbers alone', () => {
-    const redact = createRedactor([]);
+    const redact = createRedactor([]).text;
     expect(redact('step 3 took 1234 ms in 2026')).toBe('step 3 took 1234 ms in 2026');
   });
 
   it('scrubs sensitive values case-insensitively, longest first', () => {
-    const redact = createRedactor(['Jane', 'Jane Doe', 'Jane Doe']);
+    const redact = createRedactor(['Jane', 'Jane Doe', 'Jane Doe']).text;
     expect(redact('hello JANE  DOE and jane')).toBe(`hello ${REDACTED} and ${REDACTED}`);
   });
 
   it('escapes regex metacharacters and trims values', () => {
-    const redact = createRedactor(['  C++ (senior)  ']);
+    const redact = createRedactor(['  C++ (senior)  ']).text;
     expect(redact('role: c++ (senior).')).toBe(`role: ${REDACTED}.`);
   });
 
   it('ignores short and empty sensitive values', () => {
-    const redact = createRedactor(['', 'Y', 'NY']);
+    const redact = createRedactor(['', 'Y', 'NY']).text;
     expect(redact('NY yes Y')).toBe('NY yes Y');
+  });
+
+  it('matches whole words only', () => {
+    const redact = createRedactor(['Yes', 'Engineer']).text;
+    expect(redact('eyes engineering Yes Engineer')).toBe(`eyes engineering ${REDACTED} ${REDACTED}`);
+  });
+
+  it('treats + as whitespace inside values (form encoding)', () => {
+    expect(createRedactor(['Zebulon Quillfeather']).text('n=Zebulon+Quillfeather')).toBe(
+      `n=${REDACTED}`,
+    );
+  });
+
+  it('matches composed and decomposed accents alike', () => {
+    const redact = createRedactor(['Jose\u0301 Nu\u0301n\u0303ez']).text;
+    expect(redact('hi Jos\u00e9 N\u00fa\u00f1ez')).toBe(`hi ${REDACTED}`);
+  });
+
+  it('redacts non-ASCII email domains', () => {
+    expect(createRedactor().text('to jane@ex\u00e4mple.com')).toBe(`to ${REDACTED}`);
+  });
+
+  it('keeps UUIDs and identifiers intact', () => {
+    const uuid = '1f3e2a10-a123-4567-89ab-0123456789ab';
+    expect(createRedactor().text(uuid)).toBe(uuid);
+  });
+
+  it('path() scrubs values and emails but keeps numeric IDs', () => {
+    const r = createRedactor(['Zebulon']);
+    expect(r.path('/jobs/4012345678/Zebulon/a@b.example')).toBe(
+      `/jobs/4012345678/${REDACTED}/${REDACTED}`,
+    );
+  });
+
+  it('add() scrubs values learned later', () => {
+    const r = createRedactor();
+    expect(r.text('code hunter2x')).toBe('code hunter2x');
+    r.add(['hunter2x']);
+    expect(r.text('code hunter2x')).toBe(`code ${REDACTED}`);
+  });
+
+  it('stays linear on long input without matches', () => {
+    const r = createRedactor(['Zebulon']);
+    const long = 'a'.repeat(200_000);
+    const start = performance.now();
+    r.text(long);
+    r.path(long);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
