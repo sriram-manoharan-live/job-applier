@@ -90,6 +90,32 @@ describe('redaction in context', () => {
     expect(sink.lines.join('')).not.toContain('Moonbase-7731');
   });
 
+  it('strips queries of percent-encoded nested URLs', () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    logger.info({
+      step: 'login',
+      url: 'https://x.example/login/https%3A%2F%2Fy.example%2Fcb%3Fcode%3D847291%26token%3Dabc',
+    });
+    logger.info({ step: 'login', url: 'https://x.example/a%3Fcode%3D847291' });
+    logger.info({ step: 'login', msg: 'redirect https%3A%2F%2Fy.example%2Fcb%3Fcode%3D847291' });
+    const out = sink.lines.join('');
+    expect(out).not.toContain('847291');
+    expect(out).not.toContain('token');
+    expect(JSON.parse(sink.lines[0] ?? '')).toMatchObject({
+      url: 'https://x.example/login/https://y.example/cb',
+    });
+  });
+
+  it('redacts a status passed through a cast', () => {
+    const sink = memorySink();
+    createLogger({ sink, sensitiveValues: leaves }).info({
+      step: 's',
+      status: 'Zebulon' as LogEvent['status'],
+    });
+    expect(sink.lines.join('')).not.toContain('Zebulon');
+  });
+
   it('truncates long text after redaction', () => {
     const sink = memorySink();
     createLogger({ sink }).info({ step: 's', msg: 'x'.repeat(MAX_TEXT_LENGTH + 10) });
@@ -137,6 +163,24 @@ describe('logging', () => {
     expect(sink.lines).toHaveLength(2);
   });
 
+  it('rejects an unknown level', () => {
+    expect(() => createLogger({ sink: memorySink(), level: 'verbose' as LogLevel })).toThrow(
+      'Unknown log level: verbose',
+    );
+  });
+
+  it('logs wrong-typed fields instead of throwing', () => {
+    const sink = memorySink();
+    const event = { step: undefined, fieldKey: 7, url: 5, msg: null } as unknown as LogEvent;
+    createLogger({ sink, now: fixed }).info(event);
+    expect(JSON.parse(sink.lines[0] ?? '')).toMatchObject({
+      step: 'undefined',
+      fieldKey: '7',
+      url: '[invalid-url]',
+      msg: 'null',
+    });
+  });
+
   it('cannot log a field value, even through a cast', () => {
     const sink = memorySink();
     const event = { step: 's', value: 'Zebulon-secret' } as unknown as LogEvent;
@@ -154,6 +198,23 @@ describe('sinks', () => {
     logger.info({ step: 'b' });
     expect(readFileSync(path, 'utf8').trim().split('\n')).toHaveLength(2);
     expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it('reports a failing sink once and never throws', () => {
+    const spy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const logger = createLogger({ sink: fileSink(join(mkdtemp(), 'missing', 'steps.log')) });
+    logger.info({ step: 'a' });
+    logger.info({ step: 'b' });
+    const bad = createLogger({
+      sink: {
+        write: () => {
+          throw 'boom';
+        },
+      },
+    });
+    bad.info({ step: 'c' });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(spy.mock.calls[1]?.[0]).toBe('step log write failed: boom\n');
   });
 
   it('consoleSink writes to the given stream', () => {

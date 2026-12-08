@@ -95,6 +95,32 @@ describe('createRedactor', () => {
     expect(r.text('code hunter2x')).toBe(`code ${REDACTED}`);
   });
 
+  it('treats a bare string as one value, not its characters', () => {
+    const r = createRedactor('hunter2pass');
+    r.add('s3cretcode');
+    expect(r.text('pw hunter2pass s3cretcode')).toBe(`pw ${REDACTED} ${REDACTED}`);
+  });
+
+  it('matches values next to digits and multi-word values without separators', () => {
+    const r = createRedactor(['Zebulon Quillfeather', 'Faketown']);
+    expect(r.text('u Faketown123 ZebulonQuillfeather zebulon.quillfeather zebulon_quillfeather')).toBe(
+      `u ${REDACTED}123 ${REDACTED} ${REDACTED} ${REDACTED}`,
+    );
+  });
+
+  it('matches a phone value in any formatting, even in paths', () => {
+    const r = createRedactor(['(212) 555-0142']);
+    expect(r.path('/u/2125550142/212-555-0142')).toBe(`/u/${REDACTED}/${REDACTED}`);
+    expect(r.path('/jobs/92125550142')).toBe('/jobs/92125550142');
+  });
+
+  it('redacts long and apostrophe email local parts', () => {
+    const redact = createRedactor().text;
+    expect(redact(`to ${'a'.repeat(70)}@example.com`)).toBe(`to ${REDACTED}`);
+    expect(redact("to o'brien@example.com")).toBe(`to ${REDACTED}`);
+    expect(redact("'a@b.example'")).toBe(`'${REDACTED}'`);
+  });
+
   it('stays linear on long input without matches', () => {
     const r = createRedactor(['Zebulon']);
     const long = 'a'.repeat(200_000);

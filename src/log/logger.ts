@@ -26,13 +26,13 @@ export interface Logger {
   warn(event: LogEvent): void;
   error(event: LogEvent): void;
   /** Scrub values learned after the logger was created (profile, password, verification code). */
-  addSensitive(values: Iterable<string>): void;
+  addSensitive(values: string | Iterable<string>): void;
 }
 
 export interface LoggerOptions {
   sink: LogSink;
   /** Values (e.g. every string leaf of the profile) scrubbed from every message. */
-  sensitiveValues?: Iterable<string>;
+  sensitiveValues?: string | Iterable<string>;
   level?: LogLevel;
   now?: () => Date;
 }
@@ -45,11 +45,17 @@ const TRUNCATED = '…[truncated]';
 const cap = (s: string): string =>
   s.length > MAX_TEXT_LENGTH ? s.slice(0, MAX_TEXT_LENGTH) + TRUNCATED : s;
 
+/** Drops a query or fragment that only appeared once percent-escapes were decoded. */
+const stripQuery = (s: string): string => s.replace(/[?#][^]*$/, '');
+
 export function createLogger(options: LoggerOptions): Logger {
   const { sink, sensitiveValues = [], level = 'info', now = () => new Date() } = options;
+  if (!Object.hasOwn(RANK, level)) throw new Error(`Unknown log level: ${String(level)}`);
   const redactor = createRedactor(sensitiveValues);
-  const text = (s: string): string => cap(redactor.text(s));
+  // String() so a wrong-typed field from untyped callers is logged, not thrown.
+  const text = (s: unknown): string => cap(redactor.text(String(s)));
   const path = (s: string): string => cap(redactor.path(s));
+  let sinkFailed = false;
 
   const emit = (lvl: LogLevel, event: LogEvent): void => {
     if (RANK[lvl] < RANK[level]) return;
@@ -60,13 +66,27 @@ export function createLogger(options: LoggerOptions): Logger {
       step: text(event.step),
     };
     if (event.fieldKey !== undefined) record.fieldKey = text(event.fieldKey);
-    if (event.status !== undefined) record.status = event.status;
+    if (event.status !== undefined) record.status = text(event.status);
     if (typeof event.durationMs === 'number' && Number.isFinite(event.durationMs)) {
       record.durationMs = event.durationMs;
     }
-    if (event.url !== undefined) record.url = path(safeDecode(sanitizeUrl(event.url)));
-    if (event.msg !== undefined) record.msg = text(safeDecode(sanitizeUrlsInText(event.msg)));
-    sink.write(JSON.stringify(record) + '\n');
+    // Decode before sanitizing too: an encoded nested URL (a redirect target) would otherwise come
+    // back with its query once decoded.
+    if (event.url !== undefined) {
+      record.url = path(stripQuery(sanitizeUrlsInText(safeDecode(sanitizeUrl(String(event.url))))));
+    }
+    if (event.msg !== undefined) {
+      record.msg = text(sanitizeUrlsInText(safeDecode(sanitizeUrlsInText(String(event.msg)))));
+    }
+    // Logging must never break the step being logged: report a failing sink once, then drop.
+    try {
+      sink.write(JSON.stringify(record) + '\n');
+    } catch (err) {
+      if (!sinkFailed) {
+        sinkFailed = true;
+        process.stderr.write(`step log write failed: ${err instanceof Error ? err.message : String(err)}\n`);
+      }
+    }
   };
 
   const at = (lvl: LogLevel) => (event: LogEvent) => emit(lvl, event);
