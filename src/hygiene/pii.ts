@@ -1,0 +1,217 @@
+import { readFile as fsReadFile } from 'node:fs/promises';
+import path from 'node:path';
+import { resolveHomeRoot } from '../home/layout.ts';
+
+/**
+ * PII-like content scanner (R27). Reused by `apply capture` (R30).
+ *
+ * A hit carries the file, the line and the pattern name and nothing else: there is deliberately no
+ * field for the matched text, so no caller can print it by accident.
+ */
+export type PiiPattern = 'email' | 'phone' | 'ssn' | 'street-address' | 'profile-value';
+
+export type PiiHit = { file: string; line: number; pattern: PiiPattern };
+
+export type AllowEntry = { glob: RegExp; line: number | null; pattern: PiiPattern };
+
+const PATTERNS: readonly PiiPattern[] = ['email', 'phone', 'ssn', 'street-address', 'profile-value'];
+
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+const MIN_PROFILE_VALUE_LENGTH = 5;
+
+const EMAIL = /[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})/g;
+const RESERVED_DOMAINS = ['example.com', 'example.net', 'example.org'];
+const RESERVED_TLDS = ['test', 'example', 'invalid', 'localhost'];
+
+// 10-digit NANP numbers need a separator or parentheses; 7-digit ones need the dash.
+const PHONE_FULL =
+  /(?<![\w.])(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\)[ .-]?|[2-9]\d{2}[ .-])(\d{3})[ .-](\d{4})(?![\w-])/g;
+const PHONE_LOCAL = /(?<![\w.-])(\d{3})-(\d{4})(?![\w-])/g;
+const SSN = /(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])/;
+const STREET =
+  /\b\d{1,6}\s+(?:[A-Z][a-z]+\.?\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Way|Terrace|Parkway|Pkwy)\b/;
+
+function isReservedDomain(domain: string): boolean {
+  const d = domain.toLowerCase();
+  const tld = d.slice(d.lastIndexOf('.') + 1);
+  if (RESERVED_TLDS.includes(tld)) return true;
+  return RESERVED_DOMAINS.some((r) => d === r || d.endsWith(`.${r}`));
+}
+
+function hasEmail(line: string): boolean {
+  for (const m of line.matchAll(EMAIL)) {
+    if (!isReservedDomain(m[1] as string)) return true;
+  }
+  return false;
+}
+
+function isReservedLine(exchange: string, lineNumber: string): boolean {
+  return exchange === '555' && lineNumber >= '0100' && lineNumber <= '0199';
+}
+
+function hasPhone(line: string): boolean {
+  for (const m of line.matchAll(PHONE_FULL)) {
+    if (!isReservedLine(m[1] as string, m[2] as string)) return true;
+  }
+  for (const m of line.matchAll(PHONE_LOCAL)) {
+    if (!isReservedLine(m[1] as string, m[2] as string)) return true;
+  }
+  return false;
+}
+
+export type ScanOptions = {
+  file: string;
+  /** Values that must never appear (e.g. the dummy profile's). Matched case-insensitively. */
+  extraValues?: readonly string[];
+  allow?: readonly AllowEntry[];
+};
+
+export function scanText(text: string, opts: ScanOptions): PiiHit[] {
+  const values = (opts.extraValues ?? [])
+    .filter((v) => v.length >= MIN_PROFILE_VALUE_LENGTH)
+    .map((v) => v.toLowerCase());
+  const allow = (opts.allow ?? []).filter((a) => a.glob.test(opts.file));
+  const hits: PiiHit[] = [];
+  text.split(/\r?\n/).forEach((content, index) => {
+    const line = index + 1;
+    const lower = content.toLowerCase();
+    const found: Record<PiiPattern, boolean> = {
+      email: hasEmail(content),
+      phone: hasPhone(content),
+      ssn: SSN.test(content),
+      'street-address': STREET.test(content),
+      'profile-value': values.some((v) => containsStandalone(lower, v)),
+    };
+    for (const pattern of PATTERNS) {
+      if (!found[pattern]) continue;
+      if (allow.some((a) => a.pattern === pattern && (a.line === null || a.line === line))) continue;
+      hits.push({ file: opts.file, line, pattern });
+    }
+  });
+  return hits;
+}
+
+/** True when `needle` occurs in `haystack` not glued to other letters or digits (so not inside a hash). */
+function containsStandalone(haystack: string, needle: string): boolean {
+  const isWord = (c: string | undefined): boolean => c !== undefined && /[a-z0-9]/.test(c);
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
+    if (!isWord(haystack[at - 1]) && !isWord(haystack[at + needle.length])) return true;
+  }
+  return false;
+}
+
+function globToRegExp(glob: string): RegExp {
+  let source = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i] as string;
+    if (c === '*' && glob[i + 1] === '*') {
+      source += '.*';
+      i++;
+    } else if (c === '*') {
+      source += '[^/]*';
+    } else {
+      source += c.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${source}$`);
+}
+
+/**
+ * Parse `.pii-allowlist`: `<path-glob>:<pattern>` or `<path-glob>:<line>:<pattern>`, `#` comments.
+ * Entries name a file and a pattern, never a value: a value would put PII in the repo.
+ */
+export function parseAllowlist(text: string): AllowEntry[] {
+  const entries: AllowEntry[] = [];
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const content = raw.replace(/#.*$/, '').trim();
+    if (content === '') return;
+    const parts = content.split(':').map((p) => p.trim());
+    const pattern = parts[parts.length - 1] as string;
+    const lineText = parts.length === 3 ? (parts[1] as string) : null;
+    const line = lineText === null ? null : Number(lineText);
+    const valid =
+      (parts.length === 2 || parts.length === 3) &&
+      (PATTERNS as readonly string[]).includes(pattern) &&
+      (line === null || (Number.isInteger(line) && line > 0));
+    if (!valid) throw new Error(`.pii-allowlist line ${index + 1}: expected <glob>[:<line>]:<pattern>`);
+    entries.push({ glob: globToRegExp(parts[0] as string), line, pattern: pattern as PiiPattern });
+  });
+  return entries;
+}
+
+// Only fields that identify a person. Generic values (a job title, a country, "Yes") would match
+// ordinary prose all over the repo, and so would a dummy surname that is an ordinary word.
+const IDENTIFYING_FIELDS: readonly (readonly [string, readonly string[] | null])[] = [
+  ['person', ['firstName', 'preferredName']],
+  ['contact', ['email', 'phone']],
+  ['address', ['line1', 'line2', 'postalCode']],
+  ['links', null], // every link
+];
+
+function asRecord(v: unknown): Record<string, unknown> {
+  return v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+}
+
+/** The identifying string values of a parsed profile. */
+export function profileValues(json: unknown): string[] {
+  const root = asRecord(json);
+  const values: unknown[] = [];
+  for (const [section, keys] of IDENTIFYING_FIELDS) {
+    const obj = asRecord(root[section]);
+    values.push(...(keys ?? Object.keys(obj)).map((k) => obj[k]));
+  }
+  return values.filter((v): v is string => typeof v === 'string');
+}
+
+/** Values of `<home>/dummy/profile.json`, or [] when it is absent. Never logs. */
+export async function loadDummyProfileValues(
+  home: string = resolveHomeRoot(),
+  readFile: (p: string) => Promise<string> = (p) => fsReadFile(p, 'utf8'),
+): Promise<string[]> {
+  let raw: string;
+  try {
+    raw = await readFile(path.join(home, 'dummy', 'profile.json'));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw e;
+  }
+  return profileValues(JSON.parse(raw));
+}
+
+export function isProbablyText(buf: Uint8Array): boolean {
+  return !buf.subarray(0, 8192).includes(0);
+}
+
+export type ScanFilesOptions = {
+  /** Directory the relative paths are resolved against. */
+  root: string;
+  readFile?: (p: string) => Promise<Uint8Array>;
+  extraValues?: readonly string[];
+  allow?: readonly AllowEntry[];
+};
+
+/** Scan files by repo-relative path. Binary, oversized and missing files are skipped. */
+export async function scanFiles(paths: readonly string[], opts: ScanFilesOptions): Promise<PiiHit[]> {
+  const read = opts.readFile ?? ((p: string) => fsReadFile(path.resolve(opts.root, p)));
+  const hits: PiiHit[] = [];
+  for (const file of paths) {
+    let buf: Uint8Array;
+    try {
+      buf = await read(file);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw e;
+    }
+    if (buf.length > MAX_FILE_BYTES || !isProbablyText(buf)) continue;
+    const scanOpts: ScanOptions = { file };
+    if (opts.extraValues) scanOpts.extraValues = opts.extraValues;
+    if (opts.allow) scanOpts.allow = opts.allow;
+    hits.push(...scanText(Buffer.from(buf).toString('utf8'), scanOpts));
+  }
+  return hits;
+}
+
+/** `file:line  pattern` per hit. Never includes the matched text. */
+export function formatHits(hits: readonly PiiHit[]): string {
+  return hits.map((h) => `${h.file}:${h.line}  ${h.pattern}`).join('\n');
+}

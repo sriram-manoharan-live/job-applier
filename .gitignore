@@ -1,7 +1,41 @@
 node_modules/
 .DS_Store
 coverage/
-.env
 test-results/
 playwright-report/
 *.tsbuildinfo
+
+# Secrets and environment
+.env
+.env.*
+!.env.example
+
+# Personal data: profiles, resumes, answers. These live under ~/.job-applier, never in the repo.
+# Synthetic JSON profiles under test/ are allowed (and PII-scanned). Binary fixtures are not: force-add one deliberately.
+profile.json
+profile.*.json
+!/test/**/profile*.json
+resume.*
+resumes/
+*.pdf
+*.docx
+
+# Runtime state, one-directory-per-purpose (anchored so src/browser etc. stay trackable)
+.job-applier/
+/applications/
+/browser/
+/captures/
+/debug/
+user-data-dir/
+steps.log
+
+# Screenshots, logs, traces, HARs
+screenshots/
+*.png
+*.jpg
+*.jpeg
+*.log
+logs/
+trace*.zip
+traces/
+*.har

@@ -1,0 +1,7 @@
+# False positives for the PII scan (src/hygiene/pii.ts).
+# Format: <path-glob>[:<line>]:<pattern>   patterns: email phone ssn street-address profile-value
+# Entries name a file and a pattern, never a value.
+
+# Planning data quotes the ticket's own acceptance examples (a gmail address, a 212 number).
+.sf/plan.json:email
+.sf/plan.json:phone

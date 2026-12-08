@@ -1,0 +1,14 @@
+#!/bin/sh
+# Blocks commits that stage PII-like content or secrets. Install with: npm run hooks:install
+set -e
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+# Our scanner is the PII guarantee: it needs only Node, so it runs on every machine.
+node --disable-warning=ExperimentalWarning "$root/bin/pii-scan.ts" --staged
+
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --config "$root/.gitleaks.toml"
+else
+  echo "pre-commit: gitleaks not installed, skipping it (CI still runs it)" >&2
+fi

@@ -1,0 +1,34 @@
+title = "job-applier"
+
+[extend]
+useDefault = true
+
+# Custom PII rules. They mirror src/hygiene/pii.ts, which is what the test suite and the
+# pre-commit hook enforce. Go RE2 has no lookbehind, so these are slightly looser.
+
+[[rules]]
+id = "pii-email"
+description = "Email address outside the RFC 2606 reserved domains"
+regex = '''[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}'''
+keywords = ["@"]
+[rules.allowlist]
+regexes = ['''(?i)@(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|test|example|invalid|localhost)$''']
+
+[[rules]]
+id = "pii-phone-nanp"
+description = "US phone number outside 555-0100..0199"
+regex = '''(?:\(\d{3}\)\s?|\b\d{3}[-.\s])\d{3}[-.\s]\d{4}\b'''
+[rules.allowlist]
+regexes = ['''555[-.\s]01\d{2}$''']
+
+[[rules]]
+id = "pii-ssn"
+description = "SSN-like string"
+regex = '''\b\d{3}-\d{2}-\d{4}\b'''
+
+[allowlist]
+description = "Lockfile hashes, and planning docs that quote the ticket's own examples"
+paths = [
+  '''package-lock\.json$''',
+  '''^\.sf/plan\.json$''',
+]
