@@ -69,7 +69,10 @@ describe('.githooks/pre-commit', () => {
     await writeFile(join(repo, 'leak.txt'), badEmail);
     await git('add', 'leak.txt');
     await writeFile(join(repo, 'leak.txt'), 'cleaned afterwards');
-    await expect(git('commit', '-q', '-m', 'x')).rejects.toMatchObject({ code: 1 });
+    await expect(git('commit', '-q', '-m', 'x')).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining('leak.txt:1  email'),
+    });
   });
 
   it('allows a staged file that only uses reserved domains and numbers', async () => {

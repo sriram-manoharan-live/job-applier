@@ -29,7 +29,10 @@ const PATTERNS: readonly PiiPattern[] = [
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MIN_PROFILE_VALUE_LENGTH = 4;
 
-const EMAIL = /[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})/g;
+// The separator may be percent- or HTML-encoded, as in captured form bodies and HAR files.
+const AT = String.raw`(?:@|%40|&#0*64;|&commat;)`;
+const AT_HINT = /@|%40|&#0*64;|&commat;/i;
+const EMAIL = new RegExp(String.raw`[A-Za-z0-9._%+-]+${AT}((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})`, 'gi');
 const RESERVED_DOMAINS = ['example.com', 'example.net', 'example.org'];
 const RESERVED_TLDS = ['test', 'example', 'invalid', 'localhost'];
 
@@ -56,6 +59,7 @@ function isReservedDomain(domain: string): boolean {
 }
 
 function hasEmail(line: string): boolean {
+  if (!AT_HINT.test(line)) return false; // also keeps long minified lines out of the regex
   for (const m of line.matchAll(EMAIL)) {
     if (!isReservedDomain(m[1] as string)) return true;
   }
@@ -89,6 +93,11 @@ export function scanText(text: string, opts: ScanOptions): PiiHit[] {
     // A value with no letter (a postal code, a bare number) would match unrelated numbers.
     .filter((v) => v.length >= MIN_PROFILE_VALUE_LENGTH && /\p{L}/u.test(v))
     .map((v) => v.toLowerCase());
+  // A phone-like value (no letter, 7+ digits) matches as a standalone digit run, however it is written.
+  // Reserved 555-01xx numbers are fictional by definition, so a dummy profile using one is not a leak.
+  const digitValues = (opts.extraValues ?? [])
+    .map(digitsOf)
+    .filter((d) => d.length >= MIN_DIGIT_VALUE && !/^\d{3}5550[1]\d{2}$/.test(d));
   const allow = (opts.allow ?? []).filter((a) => a.glob.test(opts.file));
   const hits: PiiHit[] = [];
   text.split(/\r?\n/).forEach((content, index) => {
@@ -99,7 +108,9 @@ export function scanText(text: string, opts: ScanOptions): PiiHit[] {
       phone: hasPhone(content),
       ssn: SSN.test(content),
       'street-address': STREET.test(content),
-      'profile-value': values.some((v) => containsStandalone(lower, v)),
+      'profile-value':
+        values.some((v) => containsStandalone(lower, v)) ||
+        (digitValues.length > 0 && digitValues.some((d) => hasDigitRun(content, d))),
     };
     for (const [pattern, isFound] of Object.entries(found) as [TextPattern, boolean][]) {
       if (!isFound) continue;
@@ -108,6 +119,25 @@ export function scanText(text: string, opts: ScanOptions): PiiHit[] {
     }
   });
   return hits;
+}
+
+const MIN_DIGIT_VALUE = 7;
+
+/** Digits only, without a leading US country code, so +1 (415)... equals 415... */
+function nationalDigits(d: string): string {
+  return d.length === 11 && d.startsWith('1') ? d.slice(1) : d;
+}
+
+function digitsOf(v: string): string {
+  return /\p{L}/u.test(v) ? '' : nationalDigits(v.replace(/\D/g, ''));
+}
+
+/** True when `digits` is one of the line's digit runs, ignoring separators between digits. */
+function hasDigitRun(line: string, digits: string): boolean {
+  return line
+    .replace(/(?<=\d)[\s().-]+(?=\d)/g, '')
+    .split(/\D+/)
+    .some((run) => nationalDigits(run) === digits);
 }
 
 /** True when `needle` occurs in `haystack` not glued to other letters or digits (so not inside a hash). */

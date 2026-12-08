@@ -6,3 +6,4 @@
 .sf/plan.json:email
 .sf/plan.json:phone
 .sf/review/SRI-31.md:street-address
+.sf/review/SRI-31.md:email

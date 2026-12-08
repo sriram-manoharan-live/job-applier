@@ -9,10 +9,10 @@ useDefault = true
 [[rules]]
 id = "pii-email"
 description = "Email address outside the RFC 2606 reserved domains"
-regex = '''[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}'''
-keywords = ["@"]
+regex = '''(?i)[A-Za-z0-9._%+-]+(?:@|%40|&#0*64;|&commat;)(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}'''
+keywords = ["@", "%40", "&#", "&commat;"]
 [[rules.allowlists]]
-regexes = ['''(?i)@(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|test|example|invalid|localhost)$''']
+regexes = ['''(?i)(?:@|%40|&#0*64;|&commat;)(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|test|example|invalid|localhost)$''']
 
 [[rules]]
 id = "pii-phone-nanp"

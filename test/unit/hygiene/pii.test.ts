@@ -114,6 +114,28 @@ describe('scanText: ssn, address, profile values', () => {
     expect(patterns('Node 23 on the main road to v4 of the street plan')).toEqual([]);
   });
 
+  it('flags emails whose @ is percent- or HTML-encoded, but not reserved ones', () => {
+    for (const at of ['%40', '&#64;', '&#064;', '&commat;', '%40'.toUpperCase()]) {
+      expect(patterns(`form=jane${at}gmail.com&x=1`)).toEqual(['email']);
+    }
+    expect(patterns('form=someone%40example.com')).toEqual([]);
+    expect(patterns('no at sign here gmail.com')).toEqual([]);
+  });
+
+  it('flags a profile phone written with other separators or bare digits, standalone only', () => {
+    // Built at runtime so the repo-wide scan does not flag this file.
+    const [a, b, c] = ['415', '777', '0123'];
+    const extraValues = [`+1 (${a}) ${b}-${c}`, '94110', 'Zed', '+1 (212) 555-0100'];
+    const scan = (text: string) =>
+      scanText(text, { file: 'f', extraValues }).some((h) => h.pattern === 'profile-value');
+    expect(scan(`tel=${a}${b}${c}`)).toBe(true);
+    expect(scan(`call 1-${a}-${b}-${c} now`)).toBe(true);
+    expect(scan(`call 1${a}${b}0124`)).toBe(false);
+    expect(scan(`id 11${a}${b}${c}`)).toBe(false);
+    expect(scan('tel=2125550100')).toBe(false); // a reserved 555-01xx value is fictional, not a leak
+    expect(scan('zip 94110')).toBe(false); // too short to match on its own
+  });
+
   it('flags profile values case-insensitively, standalone only, and ignores short ones', () => {
     const extraValues = ['Zebulon Quux', 'abc', 'Zeke', '94110', 'Q 94110'];
     const scan = (text: string) => scanText(text, { file: 'f', extraValues }).map((h) => h.pattern);

@@ -49,7 +49,9 @@ jobs:
           printf 'call (%s) %s-%s\n' "$area" "$exch" 1234 > "$RUNNER_TEMP/leak/phone.txt"
           printf 'call +1%s%s%s\n' "$area" "$exch" 1234 > "$RUNNER_TEMP/leak/e164.txt"
           printf 'contact %s@%s or call (%s) %s-%s\n' someone example.com "$area" "$exch" 0142 > "$RUNNER_TEMP/clean/ok.txt"
-          for f in email phone e164; do
+          printf 'ssn %s-%s-%s\n' 123 45 6789 > "$RUNNER_TEMP/leak/ssn.txt"
+          printf 'form=%s%%40%s\n' jane gmail.com > "$RUNNER_TEMP/leak/encoded.txt"
+          for f in email phone e164 ssn encoded; do
             mkdir -p "$RUNNER_TEMP/one-$f" && cp "$RUNNER_TEMP/leak/$f.txt" "$RUNNER_TEMP/one-$f/"
             if ./gitleaks dir "$RUNNER_TEMP/one-$f" --config .gitleaks.toml --redact --no-banner; then
               echo "gitleaks did not flag the planted $f"; exit 1
