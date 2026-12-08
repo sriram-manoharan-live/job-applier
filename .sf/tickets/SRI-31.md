@@ -31,8 +31,10 @@ Pure functions, no I/O except the explicit file helpers, so it reaches 100% cove
 - `loadAllowlist(text): Allowlist` — parses `.pii-allowlist` lines: `<path-glob>:<pattern>` or
   `<path-glob>:<line>:<pattern>`, `#` comments. Matching by path + pattern (+ line). Kept tiny and
   explicit; no value-based entries (they would put PII in the repo).
-- `profileValues(json: unknown): string[]` — collects every string leaf (recursively) from the parsed
-  dummy profile.
+- `profileValues(json: unknown): string[]` — collects the identifying fields of the parsed dummy
+  profile (first/preferred name, email, phone, address lines, links). Changed during implementation:
+  every string leaf flagged hundreds of lines of ordinary prose, and the dummy surname is an ordinary
+  word in this repo. Values with no letter (postal codes) are skipped too.
 - `isProbablyText(buf)` — no NUL byte in the first 8 KiB; binary files are skipped.
 - `scanFiles(paths, { root, readFile?, extraValues?, allow? }): Promise<PiiHit[]>` — reads each, skips
   binaries and missing files (a deleted-but-tracked file in a dirty worktree), aggregates hits.

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -35,8 +35,23 @@ export async function trackedFiles(cwd: string, git: GitRunner = defaultGit): Pr
   return splitNul(await git(['ls-files', '-z'], cwd));
 }
 
+const GITLINK_MODE = '160000';
+
+/** Added or modified staged paths, excluding submodules (gitlinks have no content to show). */
 export async function stagedFiles(cwd: string, git: GitRunner = defaultGit): Promise<string[]> {
-  return splitNul(await git(['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR'], cwd));
+  // --raw -z prints `:<old mode> <new mode> <old sha> <new sha> <status>\0<path>\0` per file.
+  const fields = splitNul(await git(['diff', '--cached', '--raw', '-z', '--no-renames', '--diff-filter=ACM'], cwd));
+  const files: string[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const newMode = (fields[i] as string).split(' ')[1];
+    if (newMode !== GITLINK_MODE) files.push(fields[i + 1] as string);
+  }
+  return files;
+}
+
+/** The repo root, so paths and `.pii-allowlist` resolve the same from any subfolder. */
+export async function repoRoot(cwd: string, git: GitRunner = defaultGit): Promise<string> {
+  return (await git(['rev-parse', '--show-toplevel'], cwd)).toString('utf8').trim();
 }
 
 export async function loadAllowlist(cwd: string): Promise<AllowEntry[]> {
@@ -45,6 +60,20 @@ export async function loadAllowlist(cwd: string): Promise<AllowEntry[]> {
   } catch (e) {
     if (isEnoent(e)) return [];
     throw e;
+  }
+}
+
+/** The staged `.pii-allowlist`, so the hook judges a commit by the allowlist that commit carries. */
+export async function loadStagedAllowlist(root: string, git: GitRunner = defaultGit): Promise<AllowEntry[]> {
+  const inIndex = splitNul(await git(['ls-files', '-z', '--', ALLOWLIST_FILE], root)).length > 0;
+  return inIndex ? parseAllowlist((await git(['show', `:${ALLOWLIST_FILE}`], root)).toString('utf8')) : [];
+}
+
+async function isFile(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isFile();
+  } catch {
+    return false;
   }
 }
 
@@ -62,8 +91,9 @@ export type CliDeps = {
 const USAGE = 'usage: pii-scan --tracked | --staged | <path>...\n';
 
 /**
- * `--tracked`: every `git ls-files` path. `--staged`: the staged content (what would be committed).
- * Otherwise explicit paths. Exit 1 on any hit; output is file:line and pattern only.
+ * `--tracked`: every `git ls-files` path. `--staged`: the staged content (what would be committed),
+ * judged by the staged `.pii-allowlist`. Both work from the repo root, wherever they are run.
+ * Otherwise explicit paths relative to the working directory, each of which must be a file. Exit 1 on any hit; output is file:line and pattern only.
  */
 export async function runPiiScan(argv: string[], deps: CliDeps = {}): Promise<number> {
   const out = deps.out ?? process.stdout;
@@ -78,14 +108,30 @@ export async function runPiiScan(argv: string[], deps: CliDeps = {}): Promise<nu
     return 2;
   }
 
-  const staged = mode === '--staged';
-  const paths = mode === '--tracked' ? await trackedFiles(cwd, git) : staged ? await stagedFiles(cwd, git) : argv;
+  let root = cwd;
+  let paths: string[];
+  let allow: AllowEntry[];
+  if (isMode) {
+    root = await repoRoot(cwd, git);
+    paths = mode === '--tracked' ? await trackedFiles(root, git) : await stagedFiles(root, git);
+    allow = mode === '--staged' ? await loadStagedAllowlist(root, git) : await loadAllowlist(root);
+  } else {
+    // A mistyped path must not read as "clean".
+    for (const p of argv) {
+      if (!(await isFile(path.resolve(cwd, p)))) {
+        err.write(`pii-scan: not a file: ${p}\n`);
+        return 2;
+      }
+    }
+    paths = argv;
+    allow = await loadAllowlist(cwd);
+  }
 
   const hits = await scanFiles(paths, {
-    root: cwd,
-    ...(staged ? { readFile: (p: string) => git(['show', `:${p}`], cwd) } : {}),
+    root,
+    ...(mode === '--staged' ? { readFile: (p: string) => git(['show', `:${p}`], root) } : {}),
     extraValues: await loadDummyProfileValues(deps.home),
-    allow: await loadAllowlist(cwd),
+    allow,
   });
 
   if (hits.length === 0) {

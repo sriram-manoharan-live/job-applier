@@ -27,7 +27,7 @@ const PATTERNS: readonly PiiPattern[] = [
 ];
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
-const MIN_PROFILE_VALUE_LENGTH = 5;
+const MIN_PROFILE_VALUE_LENGTH = 4;
 
 const EMAIL = /[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})/g;
 const RESERVED_DOMAINS = ['example.com', 'example.net', 'example.org'];
@@ -118,7 +118,10 @@ function globToRegExp(glob: string): RegExp {
   let source = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i] as string;
-    if (c === '*' && glob[i + 1] === '*') {
+    if (c === '*' && glob[i + 1] === '*' && glob[i + 2] === '/') {
+      source += '(?:.*/)?'; // `a/**/b` also matches `a/b`
+      i += 2;
+    } else if (c === '*' && glob[i + 1] === '*') {
       source += '.*';
       i++;
     } else if (c === '*') {
@@ -189,7 +192,14 @@ export async function loadDummyProfileValues(
     if (isEnoent(e)) return [];
     throw e;
   }
-  return profileValues(JSON.parse(raw));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // JSON.parse quotes the input in its message; that would print profile text.
+    throw new Error('dummy/profile.json is not valid JSON');
+  }
+  return profileValues(parsed);
 }
 
 export function isProbablyText(buf: Uint8Array): boolean {
@@ -205,7 +215,7 @@ export type ScanFilesOptions = {
 };
 
 /**
- * Scan files by repo-relative path. Binary and missing files are skipped. A text file too large to
+ * Scan files by repo-relative path. Binary, missing and directory paths are skipped. A text file too large to
  * scan is reported as `too-large-to-scan` rather than passed silently (allowlist it if intended).
  */
 export async function scanFiles(paths: readonly string[], opts: ScanFilesOptions): Promise<PiiHit[]> {
@@ -216,7 +226,8 @@ export async function scanFiles(paths: readonly string[], opts: ScanFilesOptions
     try {
       buf = await read(file);
     } catch (e) {
-      if (isEnoent(e)) continue;
+      // Missing (deleted but tracked) or a directory (submodule, link to a folder): nothing to scan.
+      if (isEnoent(e) || (e as NodeJS.ErrnoException).code === 'EISDIR') continue;
       throw e;
     }
     if (!isProbablyText(buf)) continue;

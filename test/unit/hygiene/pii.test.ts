@@ -111,12 +111,13 @@ describe('scanText: ssn, address, profile values', () => {
   });
 
   it('flags profile values case-insensitively, standalone only, and ignores short ones', () => {
-    const extraValues = ['Zebulon Quux', 'ab', '94110', 'Q 94110'];
+    const extraValues = ['Zebulon Quux', 'abc', 'Zeke', '94110', 'Q 94110'];
     const scan = (text: string) => scanText(text, { file: 'f', extraValues }).map((h) => h.pattern);
     expect(scan('hello zebulon QUUX!')).toEqual(['profile-value']);
     expect(scan('zip 94110')).toEqual([]); // no letter: too generic to match on
     expect(scan('at q 94110')).toEqual(['profile-value']);
     expect(scan('abc ab 941101')).toEqual([]);
+    expect(scan('hi zeke')).toEqual(['profile-value']); // a 4-letter first name still counts
     expect(scan('xZebulon Quux')).toEqual([]);
     expect(scan('zebulon quuxy then zebulon quux')).toEqual(['profile-value']);
     const hits = scanText('see zebulon quux', { file: 'f', extraValues });
@@ -134,7 +135,7 @@ describe('allowlist', () => {
 
   it('suppresses by path and pattern, optionally by line', () => {
     const allow = parseAllowlist(
-      ['# comment', '', 'docs/**:email  # trailing', 'src/*.ts:2:email', 'a.b:phone'].join('\n'),
+      ['# comment', '', 'docs/**:email  # trailing', 'src/*.ts:2:email', 'a.b:phone', 'fx/**/f.html:email'].join('\n'),
     );
     const scan = (file: string, text: string) => scanText(text, { file, allow }).map((h) => h.line);
     expect(scan('docs/deep/x.md', bad)).toEqual([]);
@@ -145,6 +146,9 @@ describe('allowlist', () => {
     expect(scan('aXb', phone('212', '555', '1234'))).toEqual([1]);
     expect(scan('a.b', phone('212', '555', '1234'))).toEqual([]);
     expect(scan('a.b', bad)).toEqual([1]);
+    expect(scan('fx/f.html', bad)).toEqual([]); // `**/` also matches no folder
+    expect(scan('fx/a/b/f.html', bad)).toEqual([]);
+    expect(scan('fx/xf.html', bad)).toEqual([1]);
   });
 
   it.each([
@@ -220,9 +224,13 @@ describe('files', () => {
     expect(hits.map((h) => h.pattern)).toEqual(['profile-value']);
   });
 
-  it('scanFiles rethrows read errors other than ENOENT', async () => {
+  it('scanFiles skips directories (submodules, links to folders) and rethrows other read errors', async () => {
     await mkdir(path.join(dir, 'a-dir'));
-    await expect(scanFiles(['a-dir'], { root: dir })).rejects.toMatchObject({ code: 'EISDIR' });
+    expect(await scanFiles(['a-dir'], { root: dir })).toEqual([]);
+    const readFile = async () => {
+      throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    };
+    await expect(scanFiles(['x'], { root: dir, readFile })).rejects.toMatchObject({ code: 'EACCES' });
   });
 
   it('loadDummyProfileValues reads identifying values from <home>/dummy/profile.json', async () => {
@@ -237,6 +245,11 @@ describe('files', () => {
   it('loadDummyProfileValues defaults to the resolved home and returns [] when absent', async () => {
     vi.stubEnv('JOB_APPLIER_HOME', path.join(dir, 'nowhere'));
     expect(await loadDummyProfileValues()).toEqual([]);
+  });
+
+  it('loadDummyProfileValues reports malformed JSON without quoting the profile', async () => {
+    const err = await loadDummyProfileValues(dir, async () => '{"firstName": Zebulon Secret}').catch((e: unknown) => e);
+    expect((err as Error).message).toBe('dummy/profile.json is not valid JSON');
   });
 
   it('loadDummyProfileValues rethrows other errors without echoing contents', async () => {

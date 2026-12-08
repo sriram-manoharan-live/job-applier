@@ -6,6 +6,8 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   loadAllowlist,
+  loadStagedAllowlist,
+  repoRoot,
   runPiiScan,
   stagedFiles,
   trackedFiles,
@@ -68,35 +70,57 @@ describe('pii-scan CLI', () => {
     expect(s.err.join('')).not.toContain('Zebulon');
   });
 
+  it.each([['missing.txt'], ['.']])('rejects %s, which is not a file, instead of passing it', async (p) => {
+    const s = sinks();
+    expect(await runPiiScan([p], { ...s.deps, cwd: dir, home })).toBe(2);
+    expect(s.err.join('')).toContain(`not a file: ${p}`);
+  });
+
   it.each([[[]], [['--bogus']], [['--tracked', 'extra']], [['--staged', 'a']]])('prints usage for %j', async (argv) => {
     const s = sinks();
     expect(await runPiiScan(argv, { ...s.deps, cwd: dir, home })).toBe(2);
     expect(s.err.join('')).toContain('usage:');
   });
 
-  it('--tracked scans git ls-files output', async () => {
+  it('--tracked scans git ls-files output from the repo root, with the root allowlist', async () => {
     const calls: string[][] = [];
-    const git: GitRunner = async (args) => {
-      calls.push(args);
-      return Buffer.from('a.txt\0gone.txt\0');
+    const sub = path.join(dir, 'sub');
+    await mkdir(sub);
+    const git: GitRunner = async (args, cwd) => {
+      calls.push([cwd, ...args]);
+      return Buffer.from(args[0] === 'rev-parse' ? `${dir}\n` : 'a.txt\0b.txt\0gone.txt\0');
     };
     await writeFile(path.join(dir, 'a.txt'), badEmail);
+    await writeFile(path.join(dir, 'b.txt'), badEmail);
+    await writeFile(path.join(dir, '.pii-allowlist'), 'b.txt:email\n');
     const s = sinks();
-    expect(await runPiiScan(['--tracked'], { ...s.deps, cwd: dir, home, git })).toBe(1);
-    expect(calls).toEqual([['ls-files', '-z']]);
+    expect(await runPiiScan(['--tracked'], { ...s.deps, cwd: sub, home, git })).toBe(1);
+    expect(calls).toEqual([
+      [sub, 'rev-parse', '--show-toplevel'],
+      [dir, 'ls-files', '-z'],
+    ]);
     expect(s.err.join('')).toContain('a.txt:1  email');
+    expect(s.err.join('')).not.toContain('b.txt');
   });
 
-  it('--staged reads staged content from the index, not the working tree', async () => {
+  it('--staged reads staged content and the staged allowlist from the index', async () => {
     const calls: string[][] = [];
+    const index: Record<string, string> = { 'a.txt': badEmail, 'b.txt': badEmail, '.pii-allowlist': 'b.txt:email\n' };
     const git: GitRunner = async (args) => {
       calls.push(args);
-      return args[0] === 'show' ? Buffer.from(badEmail) : Buffer.from('a.txt\0');
+      if (args[0] === 'rev-parse') return Buffer.from(dir);
+      if (args[0] === 'ls-files') return Buffer.from('.pii-allowlist\0');
+      if (args[0] === 'show') return Buffer.from(index[(args[1] as string).slice(1)] as string);
+      return Buffer.from(':000000 100644 0 1 A\0a.txt\0:000000 100644 0 1 A\0b.txt\0:000000 160000 0 1 A\0sub\0');
     };
     await writeFile(path.join(dir, 'a.txt'), 'clean in the working tree');
+    await writeFile(path.join(dir, '.pii-allowlist'), 'a.txt:email\n'); // unstaged: must not count
     const s = sinks();
     expect(await runPiiScan(['--staged'], { ...s.deps, cwd: dir, home, git })).toBe(1);
-    expect(calls[1]).toEqual(['show', ':a.txt']);
+    expect(calls).toContainEqual(['show', ':a.txt']);
+    expect(calls).not.toContainEqual(['show', ':sub']); // submodule skipped
+    expect(s.err.join('')).toContain('a.txt:1  email');
+    expect(s.err.join('')).not.toContain('b.txt');
   });
 
   it('uses process streams, cwd and the real home by default', async () => {
@@ -119,12 +143,18 @@ describe('pii-scan CLI', () => {
     await expect(loadAllowlist(dir)).rejects.toMatchObject({ code: 'EISDIR' });
   });
 
-  it('trackedFiles and stagedFiles work against real git', async () => {
+  it('trackedFiles, stagedFiles, repoRoot and loadStagedAllowlist work against real git', async () => {
     await sh('git', ['init', '-q'], { cwd: dir });
     await writeFile(path.join(dir, 'a b.txt'), 'x');
     await writeFile(path.join(dir, 'c.txt'), 'x');
     await sh('git', ['add', 'a b.txt'], { cwd: dir });
     expect(await stagedFiles(dir)).toEqual(['a b.txt']);
     expect(await trackedFiles(dir)).toEqual(['a b.txt']);
+    await mkdir(path.join(dir, 'sub'));
+    expect(await repoRoot(path.join(dir, 'sub'))).toBe(await repoRoot(dir));
+    await writeFile(path.join(dir, '.pii-allowlist'), 'c.txt:email\n');
+    expect(await loadStagedAllowlist(dir)).toEqual([]);
+    await sh('git', ['add', '.pii-allowlist'], { cwd: dir });
+    expect((await loadStagedAllowlist(dir)).map((a) => a.pattern)).toEqual(['email']);
   });
 });
