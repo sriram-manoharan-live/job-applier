@@ -70,6 +70,25 @@ describe('pii-scan CLI', () => {
     expect(s.err.join('')).not.toContain('Zebulon');
   });
 
+  it('matches explicit paths against the root allowlist when run from a subfolder of a repo', async () => {
+    await sh('git', ['init', '-q'], { cwd: dir });
+    await mkdir(path.join(dir, 'sub'));
+    await writeFile(path.join(dir, 'sub/a.txt'), badEmail);
+    await writeFile(path.join(dir, '.pii-allowlist'), 'sub/a.txt:email\n');
+    const s = sinks();
+    expect(await runPiiScan(['a.txt'], { ...s.deps, cwd: path.join(dir, 'sub'), home })).toBe(0);
+  });
+
+  it('--staged includes type changes', async () => {
+    const calls: string[][] = [];
+    const git: GitRunner = async (args) => {
+      calls.push(args);
+      return Buffer.from('');
+    };
+    await stagedFiles(dir, git);
+    expect(calls[0]).toContain('--diff-filter=ACMT');
+  });
+
   it.each([['missing.txt'], ['.']])('rejects %s, which is not a file, instead of passing it', async (p) => {
     const s = sinks();
     expect(await runPiiScan([p], { ...s.deps, cwd: dir, home })).toBe(2);

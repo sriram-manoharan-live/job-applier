@@ -40,8 +40,13 @@ const PHONE_FULL =
 const PHONE_LOCAL = /(?<![\w.-])([2-9]\d{2})-(\d{4})(?![\w-])/g;
 const PHONE_E164 = /(?<![\w+])\+1[2-9]\d{2}([2-9]\d{2})(\d{4})(?!\d)/g;
 const SSN = /(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])/;
-const STREET =
-  /\b\d{1,6}\s+(?:[A-Z][a-z]+\.?\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Way|Terrace|Parkway|Pkwy)\b/;
+// House number, 1-4 name words (Capitalised, UPPER, ordinal like 5th, or a lone N/S/E/W), a street type.
+const STREET_WORD = String.raw`(?:[A-Z][a-z]+|[A-Z]{2,}|\d{1,3}(?:st|nd|rd|th)|[NSEW])\.?`;
+const STREET_TYPE =
+  'Street|Avenue|Road|Boulevard|Lane|Drive|Court|Place|Way|Terrace|Parkway|St|Ave|Rd|Blvd|Ln|Dr|Ct|Pl|Pkwy';
+const STREET = new RegExp(
+  String.raw`\b\d{1,6}\s+(?:${STREET_WORD}\s+){1,4}(?:${STREET_TYPE}|${STREET_TYPE.toUpperCase()})\b`,
+);
 
 function isReservedDomain(domain: string): boolean {
   const d = domain.toLowerCase();
@@ -151,6 +156,8 @@ export function parseAllowlist(text: string): AllowEntry[] {
       (PATTERNS as readonly string[]).includes(pattern) &&
       (line === null || (Number.isInteger(line) && line > 0));
     if (!valid) throw new Error(`.pii-allowlist line ${index + 1}: expected <glob>[:<line>]:<pattern>`);
+    // `**` or `*` would switch a pattern off for the whole repo; name a path.
+    if (/^[*/]*$/.test(parts[0] as string)) throw new Error(`.pii-allowlist line ${index + 1}: glob must name a path`);
     entries.push({ glob: globToRegExp(parts[0] as string), line, pattern: pattern as PiiPattern });
   });
   return entries;

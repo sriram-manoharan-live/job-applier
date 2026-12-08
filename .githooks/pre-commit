@@ -4,6 +4,11 @@ set -e
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 
+if ! node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>23||(a===23&&b>=6)?0:1)' 2>/dev/null; then
+  echo "pre-commit: Node >= 23.6 is required to scan for PII (found: $(node --version 2>&1 || echo none)); commit blocked" >&2
+  exit 1
+fi
+
 # Our scanner is the PII guarantee: it needs only Node, so it runs on every machine.
 node --disable-warning=ExperimentalWarning "$root/bin/pii-scan.ts" --staged
 

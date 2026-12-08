@@ -102,6 +102,10 @@ describe('scanText: ssn, address, profile values', () => {
     ['42', 'Elm', 'Ave'],
     ['9', 'Old', 'Mill', 'Rd'],
     ['1600', 'Pennsylvania', 'Boulevard'],
+    ['350', '5th', 'Avenue'],
+    ['500', 'W', '3rd', 'St'],
+    ['1', 'E.', '42nd', 'St'],
+    ['123', 'MAIN', 'ST'],
   ])('flags the street address %s', (...parts) => {
     expect(patterns(`ship to ${parts.join(' ')}, Town`)).toEqual(['street-address']);
   });
@@ -157,6 +161,8 @@ describe('allowlist', () => {
     ['bad line', 'a.txt:x:email'],
     ['zero line', 'a.txt:0:email'],
     ['too many parts', 'a:1:2:email'],
+    ['catch-all glob', '**:email'],
+    ['star glob', '*:phone'],
   ])('rejects %s with the line number', (_name, line) => {
     expect(() => parseAllowlist(`# ok\n${line}`)).toThrow(/line 2/);
   });

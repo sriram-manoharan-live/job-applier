@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,22 @@ describe('.githooks/pre-commit', () => {
     expect(failure).not.toBeNull();
     expect(failure?.stderr).toContain('leak.txt:2  email');
     expect(failure?.stderr).not.toContain('jane');
+  });
+
+  it('blocks the commit with a clear message when Node is too old', async () => {
+    const fake = await mkdtemp(join(tmpdir(), 'hook-oldnode-'));
+    await writeFile(join(fake, 'node'), '#!/bin/sh\n[ "$1" = "--version" ] && echo v12.18.3\nexit 1\n');
+    await chmod(join(fake, 'node'), 0o755);
+    env = { ...env, PATH: `${fake}${delimiter}${env['PATH'] ?? ''}` };
+    await writeFile(join(repo, 'ok.txt'), 'fine\n');
+    await git('add', 'ok.txt');
+    const failure = await git('commit', '-q', '-m', 'x').then(
+      () => null,
+      (e: { stderr: string }) => e,
+    );
+    await rm(fake, { recursive: true, force: true });
+    expect(failure?.stderr).toContain('Node >= 23.6 is required');
+    expect(failure?.stderr).toContain('v12.18.3');
   });
 
   it('checks the staged content, not the working tree', async () => {

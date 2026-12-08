@@ -5,3 +5,4 @@
 # Planning data quotes the ticket's own acceptance examples (a gmail address, a 212 number).
 .sf/plan.json:email
 .sf/plan.json:phone
+.sf/review/SRI-31.md:street-address

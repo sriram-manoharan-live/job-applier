@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -37,10 +37,10 @@ export async function trackedFiles(cwd: string, git: GitRunner = defaultGit): Pr
 
 const GITLINK_MODE = '160000';
 
-/** Added or modified staged paths, excluding submodules (gitlinks have no content to show). */
+/** Added, modified or type-changed staged paths, excluding submodules (gitlinks have no content to show). */
 export async function stagedFiles(cwd: string, git: GitRunner = defaultGit): Promise<string[]> {
   // --raw -z prints `:<old mode> <new mode> <old sha> <new sha> <status>\0<path>\0` per file.
-  const fields = splitNul(await git(['diff', '--cached', '--raw', '-z', '--no-renames', '--diff-filter=ACM'], cwd));
+  const fields = splitNul(await git(['diff', '--cached', '--raw', '-z', '--no-renames', '--diff-filter=ACMT'], cwd));
   const files: string[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const newMode = (fields[i] as string).split(' ')[1];
@@ -123,8 +123,14 @@ export async function runPiiScan(argv: string[], deps: CliDeps = {}): Promise<nu
         return 2;
       }
     }
-    paths = argv;
-    allow = await loadAllowlist(cwd);
+    // Match the allowlist the way --tracked does: root-relative paths, root allowlist.
+    root = await repoRoot(cwd, git).catch(() => cwd);
+    // git reports the real path (macOS /var -> /private/var), so compare real paths.
+    const realRoot = await realpath(root);
+    paths = await Promise.all(
+      argv.map(async (p) => path.relative(realRoot, await realpath(path.resolve(cwd, p))).split(path.sep).join('/')),
+    );
+    allow = await loadAllowlist(root);
   }
 
   const hits = await scanFiles(paths, {
