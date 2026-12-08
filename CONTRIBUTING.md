@@ -8,12 +8,20 @@
 - Import with explicit `.ts` extensions and use `import type` for types (`verbatimModuleSyntax`).
 - Shared contracts live in `src/types.ts` (type-only). Extend them; do not redefine them elsewhere.
 
+## Repo hygiene (PII and secrets)
+
+- Run `npm run hooks:install` once. The pre-commit hook runs `bin/pii-scan.ts --staged` and, if installed, `gitleaks`.
+- `test/unit/pii-scan.test.ts` scans `test/fixtures/**` and every tracked text file. A hit names `file:line` and the pattern, never the value. Fixtures use RFC 2606 domains (`example.com`, `.test`, ...) and 555-0100..0199 numbers.
+- Tests that need PII-like strings build them at runtime (`'jane' + '@' + 'gmail.com'`) so the scan does not flag the repo itself.
+- A genuine false positive goes in `.pii-allowlist` as `<path-glob>[:<line>]:<pattern>`. Never allowlist by value.
+- The scanner is `src/hygiene/pii.ts`; reuse it rather than writing another.
+
 ## Coverage exclusions
 
 Exclusions are listed explicitly in `vitest.config.ts`. Only these are allowed:
 
 - browser-side page-scripts (see below)
-- the CLI entry shim `bin/apply.ts` (outside `src/`; covered by an integration test)
+- the CLI entry shims `bin/apply.ts` and `bin/pii-scan.ts` (outside `src/`; covered by integration tests)
 
 Type-only files such as `src/types.ts` need no exclusion: they report nothing. Runtime code added to them is measured like any other code.
 

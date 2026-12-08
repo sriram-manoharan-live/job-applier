@@ -17,6 +17,8 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "coverage": "vitest run --coverage",
+    "pii-scan": "node --disable-warning=ExperimentalWarning bin/pii-scan.ts --tracked",
+    "hooks:install": "git config core.hooksPath .githooks",
     "check": "npm run typecheck && npm run lint && npm run coverage"
   },
   "dependencies": {

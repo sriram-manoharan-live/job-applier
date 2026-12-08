@@ -24,3 +24,39 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run check
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks (pinned, checksum-verified)
+        run: |
+          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+      - name: Self-test the custom PII rules
+        # Values are built at runtime so this file itself stays clean.
+        run: |
+          mkdir -p "$RUNNER_TEMP/leak" "$RUNNER_TEMP/clean"
+          printf 'contact %s@%s\n' jane gmail.com > "$RUNNER_TEMP/leak/email.txt"
+          area=212
+          exch=555
+          printf 'call (%s) %s-%s\n' "$area" "$exch" 1234 > "$RUNNER_TEMP/leak/phone.txt"
+          printf 'call +1%s%s%s\n' "$area" "$exch" 1234 > "$RUNNER_TEMP/leak/e164.txt"
+          printf 'contact %s@%s or call (%s) %s-%s\n' someone example.com "$area" "$exch" 0142 > "$RUNNER_TEMP/clean/ok.txt"
+          printf 'ssn %s-%s-%s\n' 123 45 6789 > "$RUNNER_TEMP/leak/ssn.txt"
+          printf 'form=%s%%40%s\n' jane gmail.com > "$RUNNER_TEMP/leak/encoded.txt"
+          for f in email phone e164 ssn encoded; do
+            mkdir -p "$RUNNER_TEMP/one-$f" && cp "$RUNNER_TEMP/leak/$f.txt" "$RUNNER_TEMP/one-$f/"
+            if ./gitleaks dir "$RUNNER_TEMP/one-$f" --config .gitleaks.toml --redact --no-banner; then
+              echo "gitleaks did not flag the planted $f"; exit 1
+            fi
+          done
+          ./gitleaks dir "$RUNNER_TEMP/clean" --config .gitleaks.toml --redact --no-banner
+      - name: Scan the repository
+        run: ./gitleaks git --config .gitleaks.toml --redact --verbose
