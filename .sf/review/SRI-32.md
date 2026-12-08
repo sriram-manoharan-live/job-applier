@@ -1,1 +1,3 @@
-VERDICT: PASS
+- [medium] [src/profile/load.ts](/Users/srirammanoharan/orca/workspaces/job-applier/sri-32/src/profile/load.ts:57) — `parseProfile` assumes every path segment can be read with `Reflect.get`. If validation reports a nested path beneath a `null` or primitive parent, this can throw a raw `TypeError` instead of a `ProfileError` naming the JSON path. — Safely stop path traversal when the current value is not an object, then format the original Zod issue without exposing its value.
+
+VERDICT: CHANGES

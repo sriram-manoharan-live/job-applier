@@ -53,7 +53,13 @@ export function parseProfile(data: unknown, source: string): LoadedProfile {
   if (!result.success) {
     const issues = result.error.issues.map((issue) => {
       let input: unknown = data;
-      for (const part of issue.path) input = Reflect.get(input as object, part);
+      for (const part of issue.path) {
+        if (input === null || typeof input !== 'object') {
+          input = undefined;
+          break;
+        }
+        input = Reflect.get(input, part);
+      }
       return formatIssue(issue, input);
     });
     throw new ProfileError(`Invalid profile ${source}:\n${issues.map((item) => `  ${item.path}: ${item.message}`).join('\n')}`, issues);

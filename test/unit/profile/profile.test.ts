@@ -47,6 +47,17 @@ describe('profile schema, loading, and mode', () => {
     delete (missing['contact'] as Record<string, unknown>)['email'];
     expect(() => parseProfile(missing, '/safe/profile.json')).toThrow(/contact.email: required/);
     expect(() => parseProfile(syntheticProfile({ contact: { email: 42, phone: 'x' } }), 'profile')).toThrow(/contact.email: expected string, received number/);
+    for (const invalidParent of [null, 42]) {
+      const changingProfile = syntheticProfile({ person: { firstName: null, lastName: 'Example' } });
+      let personReads = 0;
+      const unstableProfile = new Proxy(changingProfile, {
+        get(target, key, receiver) {
+          if (key === 'person' && personReads++ > 0) return invalidParent;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      expect(() => parseProfile(unstableProfile, 'profile')).toThrow(/person.firstName: required/);
+    }
     const sentinel = 'private-sentinel-8921';
     expect(() => parseProfile(syntheticProfile({ contact: { email: sentinel, phone: 'x' } }), 'profile')).toThrow('contact.email: expected an email address');
     expect(() => parseProfile(syntheticProfile({ schemaVersion: 9 }), 'profile')).toThrow('schemaVersion: unsupported schemaVersion');
