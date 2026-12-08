@@ -49,6 +49,7 @@ export function createLogger(options: LoggerOptions): Logger {
   const { sink, sensitiveValues = [], level = 'info', now = () => new Date() } = options;
   const redactor = createRedactor(sensitiveValues);
   const text = (s: string): string => cap(redactor.text(s));
+  const path = (s: string): string => cap(redactor.path(s));
 
   const emit = (lvl: LogLevel, event: LogEvent): void => {
     if (RANK[lvl] < RANK[level]) return;
@@ -63,16 +64,17 @@ export function createLogger(options: LoggerOptions): Logger {
     if (typeof event.durationMs === 'number' && Number.isFinite(event.durationMs)) {
       record.durationMs = event.durationMs;
     }
-    if (event.url !== undefined) record.url = cap(redactor.path(safeDecode(sanitizeUrl(event.url))));
+    if (event.url !== undefined) record.url = path(safeDecode(sanitizeUrl(event.url)));
     if (event.msg !== undefined) record.msg = text(safeDecode(sanitizeUrlsInText(event.msg)));
     sink.write(JSON.stringify(record) + '\n');
   };
 
+  const at = (lvl: LogLevel) => (event: LogEvent) => emit(lvl, event);
   return {
-    debug: (e) => emit('debug', e),
-    info: (e) => emit('info', e),
-    warn: (e) => emit('warn', e),
-    error: (e) => emit('error', e),
+    debug: at('debug'),
+    info: at('info'),
+    warn: at('warn'),
+    error: at('error'),
     addSensitive: (values) => redactor.add(values),
   };
 }
