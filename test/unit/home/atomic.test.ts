@@ -1,0 +1,65 @@
+import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { writeFileAtomic } from '../../../src/home/atomic.ts';
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'ja-atomic-'));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const failRename = () => Promise.reject(new Error('boom before rename'));
+
+describe('writeFileAtomic', () => {
+  it('creates a 0600 file even under a permissive umask', async () => {
+    const old = process.umask(0o022);
+    try {
+      const target = path.join(dir, 'a.json');
+      await writeFileAtomic(target, '{"a":1}');
+      expect(await readFile(target, 'utf8')).toBe('{"a":1}');
+      expect((await stat(target)).mode & 0o777).toBe(0o600);
+      expect(await readdir(dir)).toEqual(['a.json']);
+    } finally {
+      process.umask(old);
+    }
+  });
+
+  it('replaces an existing file and tightens its mode', async () => {
+    const target = path.join(dir, 'a.json');
+    await writeFile(target, 'old');
+    await chmod(target, 0o644);
+    await writeFileAtomic(target, new Uint8Array([1, 2, 3]));
+    expect([...(await readFile(target))]).toEqual([1, 2, 3]);
+    expect((await stat(target)).mode & 0o777).toBe(0o600);
+  });
+
+  it('keeps the old content when interrupted before rename', async () => {
+    const target = path.join(dir, 'a.json');
+    await writeFile(target, 'old');
+    await expect(writeFileAtomic(target, 'new', { rename: failRename })).rejects.toThrow(
+      'boom before rename',
+    );
+    expect(await readFile(target, 'utf8')).toBe('old');
+    expect(await readdir(dir)).toEqual(['a.json']);
+  });
+
+  it('leaves no target when a first write is interrupted', async () => {
+    const target = path.join(dir, 'new.json');
+    await expect(writeFileAtomic(target, 'x', { rename: failRename })).rejects.toThrow();
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('cleans up when the write itself fails', async () => {
+    const target = path.join(dir, 'a.json');
+    await expect(writeFileAtomic(target, 42 as unknown as string)).rejects.toThrow();
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('rejects when the directory is missing', async () => {
+    await expect(writeFileAtomic(path.join(dir, 'nope', 'a.json'), 'x')).rejects.toThrow(/ENOENT/);
+  });
+});
