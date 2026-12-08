@@ -1,0 +1,142 @@
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  consoleSink,
+  createLogger,
+  fileSink,
+  memorySink,
+  stringLeaves,
+  type LogEvent,
+  type LogLevel,
+} from '../../../src/log/index.ts';
+
+const profile = {
+  person: { firstName: 'Zebulon', lastName: 'Quillfeather', preferredName: 'Zeb' },
+  contact: { email: 'zebulon.q@example.com', phone: '(212) 555-0142', phoneType: 'mobile' },
+  address: { line1: '99 Imaginary Lane', city: 'Faketown', postalCode: '00000', country: 'Utopia' },
+  links: { linkedin: 'https://linkedin.example/in/zebq', github: 'zebq-dev' },
+  experience: [{ company: 'Acme Widgets Ltd', title: 'Sprocket Engineer' }],
+  education: [{ school: 'Hypothetical University', degree: 'BSc Nonsense' }],
+  answers: { why: 'Because the Moonbase needs me', visa: 'Unobtainium' },
+};
+const leaves = stringLeaves(profile);
+const levels: LogLevel[] = ['debug', 'info', 'warn', 'error'];
+const fixed = () => new Date('2026-01-02T03:04:05.000Z');
+
+const tmpDirs: string[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const d of tmpDirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe('redaction', () => {
+  it('no profile string leaf survives any method in any text slot', () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink, sensitiveValues: leaves, level: 'debug' });
+    for (const leaf of leaves) {
+      for (const level of levels) {
+        logger[level]({ step: leaf, fieldKey: leaf, msg: `got ${leaf} here`, status: 'filled' });
+        logger[level]({
+          step: 'review',
+          url: `https://x.example/${encodeURIComponent(leaf)}?v=${encodeURIComponent(leaf)}`,
+        });
+      }
+    }
+    expect(sink.lines.length).toBe(leaves.length * levels.length * 2);
+    const output = sink.lines.join('').toLowerCase();
+    for (const leaf of leaves) {
+      expect(output).not.toContain(leaf.toLowerCase());
+      expect(output).not.toContain(encodeURIComponent(leaf).toLowerCase());
+    }
+  });
+
+  it('replaces arbitrary email, phone and SSN-like strings in messages', () => {
+    const sink = memorySink();
+    const ssn = ['987', '65', '4321'].join('-');
+    createLogger({ sink }).info({
+      step: 's',
+      msg: `a@b.example 212-555-0100 ${ssn}`,
+    });
+    const rec = JSON.parse(sink.lines[0] ?? '') as { msg: string };
+    expect(rec.msg).toBe('[REDACTED] [REDACTED] [REDACTED]');
+  });
+});
+
+describe('logging', () => {
+  it('logs URLs without query string or fragment', () => {
+    const sink = memorySink();
+    createLogger({ sink }).info({ step: 'open', url: 'https://x.example/a?email=a@example.com#f' });
+    expect(JSON.parse(sink.lines[0] ?? '')).toMatchObject({ url: 'https://x.example/a' });
+    expect(sink.lines.join('')).not.toContain('a@example.com');
+  });
+
+  it('writes one JSON line with the documented fields', () => {
+    const sink = memorySink();
+    createLogger({ sink, now: fixed }).warn({
+      step: 'personal',
+      fieldKey: 'first-name',
+      status: 'filled',
+      durationMs: 12,
+      url: 'https://x.example/apply',
+      msg: 'ok',
+    });
+    expect(sink.lines).toEqual([
+      '{"ts":"2026-01-02T03:04:05.000Z","level":"warn","step":"personal","fieldKey":"first-name",' +
+        '"status":"filled","durationMs":12,"url":"https://x.example/apply","msg":"ok"}\n',
+    ]);
+  });
+
+  it('omits unset fields and non-finite durations', () => {
+    const sink = memorySink();
+    createLogger({ sink, now: fixed }).info({ step: 's', durationMs: Number.NaN });
+    expect(sink.lines).toEqual(['{"ts":"2026-01-02T03:04:05.000Z","level":"info","step":"s"}\n']);
+  });
+
+  it('filters levels below the threshold (default info)', () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    logger.debug({ step: 'd' });
+    logger.info({ step: 'i' });
+    logger.error({ step: 'e' });
+    expect(sink.lines).toHaveLength(2);
+  });
+
+  it('cannot log a field value, even through a cast', () => {
+    const sink = memorySink();
+    const event = { step: 's', value: 'Zebulon-secret' } as unknown as LogEvent;
+    createLogger({ sink }).info(event);
+    expect(sink.lines.join('')).not.toContain('Zebulon-secret');
+  });
+});
+
+describe('sinks', () => {
+  it('fileSink appends lines to a 0600 file', () => {
+    const dir = mkdtemp();
+    const path = join(dir, 'steps.log');
+    const logger = createLogger({ sink: fileSink(path), now: fixed });
+    logger.info({ step: 'a' });
+    logger.info({ step: 'b' });
+    expect(readFileSync(path, 'utf8').trim().split('\n')).toHaveLength(2);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it('consoleSink writes to the given stream', () => {
+    const write = vi.fn();
+    consoleSink({ write }).write('x\n');
+    expect(write).toHaveBeenCalledWith('x\n');
+  });
+
+  it('consoleSink defaults to stderr', () => {
+    const spy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    consoleSink().write('y\n');
+    expect(spy).toHaveBeenCalledWith('y\n');
+  });
+});
+
+function mkdtemp(): string {
+  const d = mkdtempSync(join(tmpdir(), 'steplog-'));
+  tmpDirs.push(d);
+  return d;
+}
