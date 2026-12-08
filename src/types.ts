@@ -1,4 +1,4 @@
-// Type-only shared contracts (scope §Data and interfaces). Excluded from coverage.
+// Type-only shared contracts (scope §Data and interfaces).
 // Extend these; do not fork them in other modules. No enums: erasable syntax only.
 import type { Page } from 'playwright';
 

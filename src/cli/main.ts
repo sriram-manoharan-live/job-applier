@@ -3,10 +3,12 @@ import { formatVersion } from '../version.ts';
 
 const USAGE = 'usage: apply [--version]\n';
 
+type Sink = { write(s: string): unknown };
+
 export async function main(
   argv: string[],
-  out: { write(s: string): unknown } = process.stdout,
-  err: { write(s: string): unknown } = process.stderr,
+  out: Sink = process.stdout,
+  err: Sink = process.stderr,
 ): Promise<number> {
   let values;
   try {
