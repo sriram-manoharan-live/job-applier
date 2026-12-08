@@ -12,9 +12,10 @@
 
 Exclusions are listed explicitly in `vitest.config.ts`. Only these are allowed:
 
-- type-only files (`src/types.ts`)
 - browser-side page-scripts (see below)
 - the CLI entry shim `bin/apply.ts` (outside `src/`; covered by an integration test)
+
+Type-only files such as `src/types.ts` need no exclusion: they report nothing. Runtime code added to them is measured like any other code.
 
 Do not add an exclusion to avoid writing a test.
 
@@ -37,6 +38,12 @@ Functions executed inside the page (`page.evaluate`, `$eval`, init scripts) cann
 | Fixtures | Saved, sanitized HTML under `test/fixtures/<ats>/...`, served by the fixture server using the folder path as the route |
 
 Fixtures must contain no personal data. Profiles, resumes and screenshots of filled forms live under `~/.job-applier`, never in the repo.
+
+## Dependencies and warnings
+
+- The repo's `.npmrc` sets `legacy-peer-deps=true`: without it npm's resolver crashes on Vitest 4's peer set. Use `npm ci` for a clean install; `npm install <pkg>` works with the setting.
+- `bin/apply.ts` runs with `--disable-warning=ExperimentalWarning` in its shebang, which hides every experimental warning, not only the type-stripping one. Run `node bin/apply.ts` directly when you need to see them.
+- Lint is type-aware for `.ts` files (`no-floating-promises`, `no-misused-promises`): await every Playwright call or mark it `void`.
 
 ## Tests
 

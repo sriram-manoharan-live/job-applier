@@ -21,11 +21,10 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts', 'src/**/*.js'],
-      // Exclusions are explicit and limited to files v8 Node coverage cannot meaningfully measure.
-      // bin/apply.ts (the CLI entry shim) is outside `include` already; it is exercised by
-      // test/integration/bin.test.ts.
+      // Exclusions are explicit and limited to code v8 Node coverage cannot measure.
+      // Type-only files need no exclusion (they report nothing). bin/apply.ts (the CLI entry
+      // shim) is outside `include`; it is exercised by test/integration/bin.test.ts.
       exclude: [
-        'src/types.ts', // type-only
         'src/**/page-scripts/**', // runs in the browser, not in Node
       ],
       reporter: ['text', 'json-summary'],

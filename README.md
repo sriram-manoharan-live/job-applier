@@ -48,4 +48,6 @@ node bin/apply.ts --version
 | `npm run lint` | ESLint with typescript-eslint |
 | `npm run check` | typecheck, lint and coverage |
 
+The `apply` bin points at a `.ts` file. Node will not strip types under `node_modules`, so use it from a checkout (`npm link` works); `npm install -g` from a registry does not.
+
 Note: Vitest 4 and ESLint 10 declare support for Node 20, 22 and 24+ (not 23), so `npm ci` prints `EBADENGINE` warnings on Node 23; everything runs fine. Conventions and the coverage rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
