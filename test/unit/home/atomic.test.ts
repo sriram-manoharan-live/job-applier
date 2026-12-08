@@ -77,6 +77,35 @@ describe('writeFileAtomic', () => {
     expect(await readdir(dir)).toEqual(['sub']);
   });
 
+  it('resolves when the rename succeeded but the directory fsync fails', async () => {
+    const target = path.join(dir, 'a.json');
+    const failSync = () => Promise.reject(new Error('EINVAL: fsync on dir'));
+    await expect(writeFileAtomic(target, 'new', { syncDir: failSync })).resolves.toBeUndefined();
+    expect(await readFile(target, 'utf8')).toBe('new');
+  });
+
+  it('rethrows the original error when temp-file cleanup also fails', async () => {
+    const target = path.join(dir, 'a.json');
+    // Make the directory unwritable before failing, so rm of the temp file hits EACCES.
+    const lockThenFail = async () => {
+      await chmod(dir, 0o500);
+      throw new Error('ENOSPC: original');
+    };
+    try {
+      await expect(writeFileAtomic(target, 'x', { rename: lockThenFail })).rejects.toThrow(
+        'ENOSPC: original',
+      );
+    } finally {
+      await chmod(dir, 0o700);
+    }
+  });
+
+  it('keeps temp names short for long target names', async () => {
+    const target = path.join(dir, `${'j'.repeat(240)}.json`);
+    await writeFileAtomic(target, 'x');
+    expect(await readFile(target, 'utf8')).toBe('x');
+  });
+
   it('rejects when the directory is missing', async () => {
     await expect(writeFileAtomic(path.join(dir, 'nope', 'a.json'), 'x')).rejects.toThrow(/ENOENT/);
   });

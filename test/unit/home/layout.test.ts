@@ -23,6 +23,12 @@ describe('resolveHomeRoot', () => {
     expect(resolveHomeRoot({ JOB_APPLIER_HOME: 'rel' })).toBe(path.resolve('rel'));
   });
 
+  it('expands a leading ~ in the override instead of resolving it under cwd', () => {
+    expect(resolveHomeRoot({ JOB_APPLIER_HOME: '~/ja' })).toBe(path.join(homedir(), 'ja'));
+    expect(resolveHomeRoot({ JOB_APPLIER_HOME: '~' })).toBe(homedir());
+    expect(resolveHomeRoot({ JOB_APPLIER_HOME: '~x' })).toBe(path.resolve('~x'));
+  });
+
   it('falls back to ~/.job-applier when unset or empty', () => {
     const expected = path.join(homedir(), '.job-applier');
     expect(resolveHomeRoot({})).toBe(expected);

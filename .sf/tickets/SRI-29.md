@@ -43,8 +43,9 @@ so tests run against a temp home and never touch the real `~/.job-applier`.
      is never opened for writing, so it either keeps its old content or stays absent.
 - Testability: an optional internal `deps` argument (`{ rename }`, default `fs.promises.rename`) lets
   tests fail the step just before the rename without module mocking.
-- No directory fsync after the rename. It is a durability nicety, not an atomicity requirement, and on
-  macOS it would add an untestable best-effort branch.
+- After the rename, the directory is fsynced on a best-effort basis (added in the advisor stage; made
+  best-effort in code review). A failing directory fsync never turns a completed write into a
+  rejection. The temp name keeps at most 64 characters of the target's name, staying under NAME_MAX.
 
 ### `src/home/startup.ts`
 - `startHome({ env?, umask? } = {}): Promise<HomePaths>`, the routine the CLI (SRI-33) calls first:

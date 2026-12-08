@@ -12,9 +12,13 @@ export interface HomePaths {
   debug: string;
 }
 
-/** `JOB_APPLIER_HOME` (tests) or `~/.job-applier`. */
+/**
+ * `JOB_APPLIER_HOME` (tests) or `~/.job-applier`. A leading `~` in the override is expanded, since
+ * it may come from a config file the shell never expanded; otherwise `./~` would depend on cwd.
+ */
 export function resolveHomeRoot(env: NodeJS.ProcessEnv = process.env): string {
   const override = env['JOB_APPLIER_HOME'];
+  if (override === '~' || override?.startsWith('~/')) return path.join(homedir(), override.slice(1));
   if (override) return path.resolve(override);
   return path.join(homedir(), '.job-applier');
 }

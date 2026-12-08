@@ -64,7 +64,7 @@ describe('assertSecureModes', () => {
     await chmod(root, 0o755);
     const err = await failure();
     expect(err.offenders.map((o) => o.path).sort()).toEqual([nested, root].sort());
-    expect(err.message).toContain(`chmod -R go-rwx '${root}'`);
+    expect(err.message).toContain(`chmod -R go-rwx '${root}/'`);
   });
 
   it('ignores symlinks and sockets', async () => {
@@ -124,6 +124,46 @@ describe('assertSecureModes', () => {
       return st;
     };
     await expect(assertSecureModes(root, { lstat: racingLstat })).resolves.toBeUndefined();
+  });
+
+  it('does not follow a directory swapped for a symlink between listing and lstat', async () => {
+    const dir = path.join(root, 'browser', 'Cache');
+    await mkdir(dir, { mode: 0o700 });
+    const outside = path.join(tmp, 'outside');
+    await mkdir(outside, { mode: 0o755 });
+    await chmod(outside, 0o755);
+    await writeFile(path.join(outside, 'loose'), '', { mode: 0o644 });
+    const racingLstat = async (p: string) => {
+      if (p === dir) {
+        await rm(dir, { recursive: true });
+        await symlink(outside, dir);
+      }
+      return lstat(p);
+    };
+    await expect(assertSecureModes(root, { lstat: racingLstat })).resolves.toBeUndefined();
+  });
+
+  it('reports a directory its owner cannot use instead of crashing with EACCES', async () => {
+    const dir = path.join(root, 'debug');
+    await writeFile(path.join(dir, 'x.log'), '', { mode: 0o600 });
+    await chmod(dir, 0o000);
+    try {
+      const err = await failure();
+      expect(err.offenders).toEqual([{ path: dir, kind: 'dir', mode: 0o000 }]);
+      expect(err.message).toContain(`chmod 700 '${dir}'`);
+    } finally {
+      await chmod(dir, 0o700);
+    }
+  });
+
+  it('reports a root its owner cannot use without walking it', async () => {
+    await chmod(root, 0o300);
+    try {
+      const err = await failure();
+      expect(err.offenders).toEqual([{ path: root, kind: 'dir', mode: 0o300 }]);
+    } finally {
+      await chmod(root, 0o700);
+    }
   });
 
   it('rethrows errors other than ENOENT during the walk', async () => {
