@@ -113,12 +113,13 @@ describe('question keys, fingerprints, and saved answers', () => {
   });
 
   it('hashes canonical profile data, excluding answers and resume path', () => {
-    const a = syntheticProfile({ person: { firstName: 'Taylor', lastName: 'Example' }, skills: ['TypeScript'], answers: { x: 'a' } });
-    const b = { ...a, answers: { x: 'b' }, person: { lastName: 'Example', firstName: 'Taylor' } };
+    const a = syntheticProfile({ person: { firstName: 'Taylor', lastName: 'Example' }, skills: ['TypeScript'], answers: { x: 'a' }, resumePath: '/resume-a.pdf', metadata: { answers: 'left', resumePath: 'nested' } });
+    const b = { ...a, answers: { x: 'b' }, resumePath: '/resume-b.pdf', person: { lastName: 'Example', firstName: 'Taylor' } };
     const fa = profileFingerprint(a as never);
     expect(fa).toMatch(/^p1:[a-f0-9]{16}$/);
     expect(profileFingerprint(b as never)).toBe(fa);
     expect(profileFingerprint(syntheticProfile({ person: { firstName: 'Other', lastName: 'Example' } }) as never)).not.toBe(fa);
+    expect(profileFingerprint({ ...a, metadata: { answers: 'right', resumePath: 'nested' } } as never)).not.toBe(fa);
     expect(fa).not.toContain('Taylor');
     expect(profileFingerprint({ z: 1, 'é': 2, A: 3 } as never)).toBe(profileFingerprint({ A: 3, 'é': 2, z: 1 } as never));
   });
