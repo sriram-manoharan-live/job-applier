@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { lstat, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -31,13 +31,17 @@ export function homePaths(root: string): HomePaths {
 
 /**
  * Create the home tree with mode 0700. Existing directories are left alone: a loose one is
- * reported by assertSecureModes rather than silently fixed.
+ * reported by assertSecureModes rather than silently fixed. A subdirectory that is a symlink is
+ * rejected: the mode walk skips symlinks, so its contents would escape enforcement.
  */
 export async function ensureHome(root: string): Promise<HomePaths> {
   const paths = homePaths(root);
   await mkdir(root, { recursive: true, mode: 0o700 });
   for (const name of SUBDIRS) {
     await mkdir(paths[name], { recursive: true, mode: 0o700 });
+    if (!(await lstat(paths[name])).isDirectory()) {
+      throw new Error(`${paths[name]} must be a real directory, not a symlink`);
+    }
   }
   return paths;
 }

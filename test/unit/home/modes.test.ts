@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -100,6 +100,35 @@ describe('assertSecureModes', () => {
     expect(err.offenders).toHaveLength(22);
     expect(err.message).toContain('...and 2 more');
     expect(err.message.match(/chmod 600/g)).toHaveLength(20);
+  });
+
+  it('skips a loose file deleted between listing and lstat', async () => {
+    const f = path.join(root, 'browser', 'Cookies-journal');
+    await writeFile(f, '');
+    await chmod(f, 0o644);
+    const racingLstat = async (p: string) => {
+      if (p === f) await rm(f);
+      return lstat(p);
+    };
+    await expect(assertSecureModes(root, { lstat: racingLstat })).resolves.toBeUndefined();
+  });
+
+  it('skips a directory deleted between lstat and listing', async () => {
+    const dir = path.join(root, 'browser', 'Cache');
+    await mkdir(dir, { mode: 0o700 });
+    await writeFile(path.join(dir, 'loose'), '', { mode: 0o644 });
+    await chmod(path.join(dir, 'loose'), 0o644);
+    const racingLstat = async (p: string) => {
+      const st = await lstat(p);
+      if (p === dir) await rm(dir, { recursive: true });
+      return st;
+    };
+    await expect(assertSecureModes(root, { lstat: racingLstat })).resolves.toBeUndefined();
+  });
+
+  it('rethrows errors other than ENOENT during the walk', async () => {
+    const denied = () => Promise.reject(Object.assign(new Error('EACCES: denied'), { code: 'EACCES' }));
+    await expect(assertSecureModes(root, { lstat: denied })).rejects.toThrow('EACCES');
   });
 
   it('rejects when the root does not exist', async () => {

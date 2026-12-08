@@ -10,6 +10,7 @@ export interface StartOptions {
 /**
  * Startup check the CLI calls first: umask 077 (so screenshots, Chromium profile files and logs
  * are 0600/0700), create the tree, then refuse to continue if any mode is too loose.
+ * Must run on the main thread: process.umask(mask) throws inside worker threads.
  */
 export async function startHome(options: StartOptions = {}): Promise<HomePaths> {
   const { env = process.env, umask = process.umask } = options;

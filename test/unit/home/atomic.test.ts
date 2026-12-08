@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -57,6 +57,24 @@ describe('writeFileAtomic', () => {
     const target = path.join(dir, 'a.json');
     await expect(writeFileAtomic(target, 42 as unknown as string)).rejects.toThrow();
     expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('replaces a symlink target with a regular file, leaving the link target alone', async () => {
+    const real = path.join(dir, 'real.json');
+    await writeFile(real, 'real');
+    const link = path.join(dir, 'link.json');
+    await symlink(real, link);
+    await writeFileAtomic(link, 'new');
+    expect((await lstat(link)).isFile()).toBe(true);
+    expect(await readFile(link, 'utf8')).toBe('new');
+    expect(await readFile(real, 'utf8')).toBe('real');
+  });
+
+  it('rejects a directory target and cleans up', async () => {
+    const target = path.join(dir, 'sub');
+    await mkdir(target);
+    await expect(writeFileAtomic(target, 'x')).rejects.toThrow();
+    expect(await readdir(dir)).toEqual(['sub']);
   });
 
   it('rejects when the directory is missing', async () => {

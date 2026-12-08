@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -82,5 +82,25 @@ describe('ensureHome', () => {
     await ensureHome(root);
     await ensureHome(root);
     expect(await mode(path.join(root, 'browser'))).toBe(0o755);
+  });
+
+  it('rejects a subdirectory that is a symlink', async () => {
+    const root = path.join(tmp, 'home');
+    const elsewhere = path.join(tmp, 'elsewhere');
+    await mkdir(root, { mode: 0o700 });
+    await mkdir(elsewhere, { mode: 0o700 });
+    await symlink(elsewhere, path.join(root, 'browser'));
+    await expect(ensureHome(root)).rejects.toThrow(
+      `${path.join(root, 'browser')} must be a real directory, not a symlink`,
+    );
+  });
+
+  it('accepts a root that is itself a symlink', async () => {
+    const real = path.join(tmp, 'real');
+    await mkdir(real, { mode: 0o700 });
+    const link = path.join(tmp, 'link');
+    await symlink(real, link);
+    const paths = await ensureHome(link);
+    expect(await mode(paths.browser)).toBe(0o700);
   });
 });

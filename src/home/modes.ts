@@ -32,24 +32,42 @@ function check(p: string, st: Stats, found: Offender[]): void {
   found.push({ path: p, kind: st.isDirectory() ? 'dir' : 'file', mode: st.mode & 0o777 });
 }
 
-async function walk(dir: string, found: Offender[]): Promise<void> {
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      check(full, await lstat(full), found);
-      await walk(full, found);
-    } else if (entry.isFile()) {
-      check(full, await lstat(full), found);
-    }
+/** @internal Test seam: lets tests mutate the tree between listing and lstat. */
+export interface ModesDeps {
+  lstat: (p: string) => Promise<Stats>;
+}
+
+/** Resolve to undefined if the path vanished (a live Chromium profile churns while we walk). */
+async function ifPresent<T>(p: Promise<T>): Promise<T | undefined> {
+  try {
+    return await p;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw e;
+  }
+}
+
+async function walk(dir: string, found: Offender[], deps: ModesDeps): Promise<void> {
+  const entries = (await ifPresent(readdir(dir, { withFileTypes: true }))) ?? [];
+  for (const entry of entries) {
     // Symlinks, sockets and FIFOs (Chromium's Singleton* entries) carry no meaningful mode.
+    if (!entry.isDirectory() && !entry.isFile()) continue;
+    const full = path.join(dir, entry.name);
+    const st = await ifPresent(deps.lstat(full));
+    if (st === undefined) continue;
+    check(full, st, found);
+    if (entry.isDirectory()) await walk(full, found, deps);
   }
 }
 
 /** Throws InsecureHomeError if any dir is looser than 0700 or any file looser than 0600. */
-export async function assertSecureModes(root: string): Promise<void> {
+export async function assertSecureModes(
+  root: string,
+  deps: ModesDeps = { lstat },
+): Promise<void> {
   const found: Offender[] = [];
   check(root, await stat(root), found);
-  await walk(root, found);
+  await walk(root, found, deps);
   if (found.length === 0) return;
 
   const lines = found.slice(0, MAX_LISTED).map((o) => `  ${fixCommand(o)}`);
