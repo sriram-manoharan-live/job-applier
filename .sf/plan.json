@@ -1,0 +1,532 @@
+{
+  "projectId": "local-job-applier",
+  "summary": "Job Applier is a local, single-user Node 23 + Playwright CLI (`apply <url>`) that resolves a job link to its ATS (Workday, Greenhouse, Ashby, Jobvite), fills the application deterministically from the candidate's profile, reads email verification codes from allowlisted senders via `orca gmail`, and stops at Review. Dry-run with a dummy profile is enforced in code. The plan follows the scope milestones: M1 foundation and data safety, M2 core engine and fixture harness, M3 Greenhouse and Ashby, M4 Jobvite, M5 Workday, M6 email codes and live submission, M7 live QA dry runs. Every ticket keeps 100% per-file coverage against local fixtures; live sites are only touched in the final QA ticket. Full scope with references: .sf/scope.md.",
+  "tickets": [
+    {
+      "key": "scaffold",
+      "title": "Repo scaffold: Node 23 TS, Vitest 4 with 100% per-file coverage gate, lint and CI",
+      "description": "M1. Set up the project so every later ticket has a place to land (R29).\n\n- package.json with `engines.node >=23.6`, `type: module`, `bin: { apply: ./bin/apply.ts }` (a thin entry shim), lockfile, `npm ci`-friendly. Pin `playwright` 1.65.x, `vitest` 4, `@vitest/coverage-v8`, `typescript`, `zod`, `@napi-rs/keyring` (install now, used later).\n- tsconfig: `erasableSyntaxOnly`, `noEmit`, `strict`, `allowImportingTsExtensions`, `verbatimModuleSyntax`. No build step; Node runs .ts via native type stripping. No enums or parameter properties.\n- vitest.config.ts: v8 provider, `thresholds: { perFile: true, 100: true }`, exclusions limited to type-only files and the CLI entry shim, listed explicitly. Separate `unit` and `integration` projects (integration will launch Chromium later).\n- Lint: `tsc --noEmit` plus a minimal ESLint flat config with typescript-eslint (or document why lint is `tsc` only). npm scripts: `test`, `test:unit`, `test:integration`, `coverage`, `typecheck`, `lint`, `check` (all of them).\n- GitHub Actions workflow on PR and main: Node 23, `npm ci`, `npx playwright install --with-deps chromium`, `npm run check`.\n- `src/` layout per scope components (empty index files only where needed), a trivial `src/version.ts` with a test so the gate is exercised.\n- README: dev setup section.\n\nRefs: scope §Technical approach, [23][24][25].\n\nShared contracts and conventions (so parallel tickets don't collide):\n- `src/types.ts` (type-only, coverage-excluded): `AtsName`, `AtsTarget`, `AtsDriver`, `RunContext`, `StepResult`, `FieldStatus`, `PendingQuestion`, `ActionMatcher`, `ActionClass`, `BlockedReason`, `Outcome`, `ExitCode` exactly as in scope §Data and interfaces.\n- Browser-side code convention: functions executed in the page (`page.evaluate`, `$eval`, init scripts) live in `src/**/page-scripts/*.js` files loaded as strings and are listed in the coverage exclusions, so v8 Node coverage stays meaningful; Node-side code stays 100%.\n- Document in CONTRIBUTING.md: one file per CLI command (`src/cli/commands/<name>.ts`), drivers discovered from `src/drivers/<ats>/index.ts`, per-driver synonym files `src/drivers/<ats>/synonyms.ts` merged at load, fixture routes by folder convention (`test/fixtures/<ats>/...`).",
+      "acceptance": [
+        "`npm ci && npm run check` passes locally on Node 23 with 100% lines/branches/functions/statements per file",
+        "Adding an untested branch to any src file makes `npm run coverage` fail on that file",
+        "tsconfig has `erasableSyntaxOnly: true`; adding a TS `enum` to src makes `npm run typecheck` fail",
+        "`node bin/apply.ts --version` runs without a build step and prints the version",
+        "CI workflow file exists and runs typecheck, lint and tests with coverage",
+        "`src/types.ts` exists with the scope's AtsDriver/StepResult types and `tsc --noEmit` passes",
+        "CONTRIBUTING.md documents the page-scripts coverage convention and the per-file registry conventions"
+      ],
+      "estimate": 2,
+      "labels": [],
+      "dependsOn": []
+    },
+    {
+      "key": "profile",
+      "title": "Profile schema v1, loader, dummy detection and question-key normalizer",
+      "description": "M1. Implement `src/profile/` (R2, R3).\n\n- zod schema v1 with `schemaVersion`, `dummy?`, `person`, `contact`, `address`, `links`, `workAuthorization`, `experience[]`, `education[]`, `skills[]`, `answers{<questionKey>: string|boolean|string[]}`, `voluntary{gender, race, hispanicLatino, veteran, disability}`, `resume?` (defaults to `resume.pdf` beside the profile). See scope §Data and interfaces.\n- `loadProfile(path)` (default `~/.job-applier/profile.json`): validation errors name the JSON path and expected type but NEVER echo the value.\n- `isDryRun(profile)`: true when `dummy: true`; no option can override it for a dummy profile.\n- `profileFingerprint(profile)`: stable hash, no values.\n- `normalizeQuestionKey(label)`: case/punctuation/whitespace folding; used by the answers bank (R12) and matcher (R11).\n- `saveAnswer(profilePath, key, value)`: atomic write back into `profile.answers` (temp file + rename, preserve 0600).\n\nTests build a synthetic profile in code using RFC 2606 domains and 555-01xx numbers; never copy the real dummy profile into the repo.",
+      "acceptance": [
+        "A valid synthetic profile loads; a profile with `dummy: true` reports dry-run and there is no API parameter that turns it off",
+        "A missing required field and a wrong-typed field each produce an error naming the JSON path (e.g. `contact.email`) and the error text does not contain the offending value",
+        "`normalizeQuestionKey('Are you legally authorized to work in the U.S.?')` equals the key for `'are you legally authorized to work in the us'`",
+        "`saveAnswer` persists an answer atomically and a reload returns it",
+        "100% per-file coverage"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "scaffold"
+      ]
+    },
+    {
+      "key": "home-dir",
+      "title": "~/.job-applier layout, 0700/0600 mode enforcement and atomic file writes",
+      "description": "M1. Implement the on-disk home (R25, R23 atomic-write primitive).\n\n- `src/home/`: resolve the home root (overridable via `JOB_APPLIER_HOME` env for tests), create `applications/`, `browser/`, `captures/`, `debug/` with mode 0700.\n- `assertSecureModes()`: walks the root and refuses to run if any dir is looser than 0700 or any file looser than 0600, with a fix-it message containing the exact `chmod` command.\n- `writeFileAtomic(path, data)`: write temp file in same dir with 0600, fsync, rename.\n- Expose a startup check the CLI will call.\n\nRefs: scope R23, R25.\n\n- Set `process.umask(0o077)` in the startup routine so Playwright screenshots, Chromium profile files and logs are created 0600/0700 and the mode check passes on every later run.",
+      "acceptance": [
+        "First run creates the tree with dirs 0700 and files 0600 (asserted with fs.stat in tests using a temp home)",
+        "Changing a directory to 0755 makes `assertSecureModes()` throw a message that includes a chmod fix-it command",
+        "`writeFileAtomic` never leaves a partial target file when the write is interrupted (simulated by failing before rename)",
+        "100% per-file coverage",
+        "After startup sets the umask, a file created with plain `fs.writeFile` is 0600 and a second startup passes the mode check"
+      ],
+      "estimate": 2,
+      "labels": [],
+      "dependsOn": [
+        "scaffold"
+      ]
+    },
+    {
+      "key": "logger",
+      "title": "Structured step logger with PII redaction",
+      "description": "M1. Implement `src/log/` (R24).\n\n- Structured logger writing JSON lines to a sink (`steps.log` file or console) with fields: ts, level, step, fieldKey, status, durationMs, url.\n- URLs are logged with query strings and fragments stripped.\n- Redaction: the logger is constructed with a set of sensitive values (later: every string leaf of the loaded profile) and scrubs them from every message; it also scrubs generic email addresses, phone numbers and SSN-like strings.\n- API makes it impossible to log a field value by design (no free-form `value` field).\n\nRefs: scope R24.",
+      "acceptance": [
+        "Redaction test: every string leaf of a synthetic profile is fed through every logger method and none appears in the output",
+        "A URL `https://x.example/a?email=a@example.com#f` is logged as `https://x.example/a`",
+        "Arbitrary email/phone/SSN-like strings in messages are replaced with a redaction token",
+        "100% per-file coverage"
+      ],
+      "estimate": 2,
+      "labels": [],
+      "dependsOn": [
+        "scaffold"
+      ]
+    },
+    {
+      "key": "pii-hygiene",
+      "title": "Gitignore, PII-scan test over fixtures and tracked files, gitleaks pre-commit and CI",
+      "description": "M1. Repo hygiene (R27).\n\n- `.gitignore`: profiles, resumes, screenshots, logs, traces, HARs, `.env`, browser profile, `~/.job-applier`-style dirs, captures.\n- `test/pii-scan.test.ts`: scans `test/fixtures/**` and every `git ls-files` text file for: emails outside RFC 2606 domains (example.com/.net/.org, .test, .example, .invalid, .localhost), phone numbers outside 555-0100..0199, SSN-like strings, US street-address patterns, and (when present locally) the values of `~/.job-applier/dummy/profile.json` without ever printing them. Hits report file:line and pattern name, not the matched text. A small, explicit allowlist file for false positives.\n- Expose the scanner as a module (`src/hygiene/pii.ts`) so `apply capture` can reuse it (R30).\n- `.gitleaks.toml` with custom PII rules; a pre-commit hook (simple `.githooks/pre-commit` + `npm run hooks:install`) and a CI step running gitleaks.\n\nRefs: [30][41][42].\n\n- Test files that need PII-like strings (this scanner's tests, email tests) must build them at runtime (e.g. string concatenation) so the scan over tracked files does not flag the repo itself.",
+      "acceptance": [
+        "Planting `jane@gmail.com` or `(212) 555-1234` in a file under test/fixtures makes `npm test` fail naming file and line but not the value",
+        "`someone@example.com` and `555-0142` in fixtures pass",
+        "gitleaks config exists and CI runs it; the pre-commit hook blocks a staged file containing a non-RFC-2606 email",
+        "100% per-file coverage of the scanner module",
+        "The scanner run over the repo's own tracked files (including its own tests) passes"
+      ],
+      "estimate": 2,
+      "labels": [],
+      "dependsOn": [
+        "scaffold"
+      ]
+    },
+    {
+      "key": "secrets",
+      "title": "macOS Keychain adapter and per-tenant password generation",
+      "description": "M5 prerequisite, independent of the engine. Implement `src/secrets/` (R20).\n\n- Wrap `@napi-rs/keyring` behind an injectable interface: `getPassword(tenantHost)`, `setPassword(tenantHost, pw)`, service name `job-applier:<tenant-host>`.\n- `generateTenantPassword()`: strong password meeting common Workday policies (length >= 16, upper, lower, digit, symbol) using `crypto.randomInt`.\n- Passwords are never written to JSON, logs or results.\n- Tests use a fake keyring; one opt-in test (skipped in CI) hits the real Keychain.\n\nRefs: [26][27].",
+      "acceptance": [
+        "Service name is exactly `job-applier:<tenant-host>` (asserted against the fake keyring)",
+        "Generated passwords satisfy the policy across 1000 samples",
+        "No password string appears in logger output when the adapter is used with the redacting logger",
+        "100% per-file coverage (real-keychain test excluded from CI via env flag)"
+      ],
+      "estimate": 1,
+      "labels": [],
+      "dependsOn": [
+        "logger"
+      ]
+    },
+    {
+      "key": "net",
+      "title": "Polite HTTP client: redirects, per-host rate limit, 429 backoff, challenge detection",
+      "description": "M2. Implement `src/net/` (R19, R18 HTTP part), shared by the resolver and metadata clients.\n\n- Fetch wrapper with injectable fetch and clock; redirect following with a hop limit returning the final URL and hop chain (query strings stripped in logs).\n- Per-host serialization and >= 2 s spacing between requests to the same host; exponential backoff on 429 with a cap.\n- Challenge detection: `cf-mitigated: challenge` header, or 429 after backoff exhausted -> typed `blocked:challenge` error; never retries a challenge.\n- Configurable user agent (generic, no personal details).\n\nRefs: scope R18, R19, Q4.",
+      "acceptance": [
+        "Fake-timer test: two requests to the same host are >= 2 s apart; different hosts are not delayed by each other",
+        "A 429 triggers exponential backoff and succeeds when the server recovers; exhausted backoff yields blocked:challenge",
+        "A `cf-mitigated: challenge` response yields blocked:challenge with no retry",
+        "Redirect chains are followed up to the hop limit and the final URL is returned; exceeding the limit errors",
+        "100% per-file coverage"
+      ],
+      "estimate": 2,
+      "labels": [],
+      "dependsOn": [
+        "logger"
+      ]
+    },
+    {
+      "key": "email-codes",
+      "title": "Gmail verification-code reader via orca gmail with sender allowlist",
+      "description": "M6 (independent of the browser, so it can start early). Implement `src/email/` (R21, R22).\n\n- Adapter calling `orca gmail search` and `orca gmail read --json` through `child_process.execFile` (no shell); executable path injectable for tests.\n- Query `from:(<allowlisted sender>) newer_than:1d`; keep only messages received after the triggering timestamp.\n- Per-ATS config: sender allowlist and an anchored code regex tied to the expected wording. Mail from other senders is ignored even if it contains a code-like string.\n- Returns only the code. Bodies are never logged or persisted.\n- Polls with exponential backoff up to 3 minutes, then returns `ask-candidate`.\n- Link-only verification mail returns `{kind: 'link', sender, subject}` so the caller can ask the candidate; links are never followed.\n- Tests use a fake `orca` executable script under test/fixtures with synthetic mail (RFC 2606 senders).\n\nRefs: [28][29][31], scope Q5, Q6.",
+      "acceptance": [
+        "With the fake orca executable: a code from an allowlisted sender received after the trigger is returned",
+        "Codes from a non-allowlisted sender, from mail older than the trigger, and from mail containing prompt-injection text outside the anchored wording are ignored",
+        "Link-only mail returns sender and subject and no URL is fetched",
+        "Timeout after the poll window returns `ask-candidate` (fake timers)",
+        "Message bodies never appear in logger output; 100% per-file coverage"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "logger"
+      ]
+    },
+    {
+      "key": "cli",
+      "title": "CLI skeleton: subcommands, exit codes, JSON result printer, startup checks",
+      "description": "M2. Implement `src/cli/` with `node:util.parseArgs` (R1, R2).\n\n- Commands: `apply <url>`, `apply resolve|detect|fill|review|submit <url|appId>`, `apply status [appId]`, `apply resume <appId>`, `apply capture <url>`, `apply prune --older-than <d>`, `--profile <path>`, `--json`, `--version`, `--help`.\n- Command handlers are injected (registry) so later tickets plug in; unimplemented commands return a clear `not implemented` error (exit 1) until wired.\n- Exit codes: 0 review, 10 needs-input, 20 blocked, 30 unsupported, 1 error.\n- Result JSON `{appId, status, step, exitCode, pendingQuestions?, blocked?, screenshotDir}`; printer refuses/strips any profile value (guard by passing the redacting logger's value set).\n- Startup: `assertSecureModes()` then profile load; dummy profile forces dry-run and no flag (`--live`, etc.) can disable it.\n\nRefs: scope R1, R2, §Data and interfaces.\n\n- One file per command under `src/cli/commands/<name>.ts` with a stub, so later tickets (engine, capture, submit-gate) each edit only their own file.\n- Call the home startup routine (umask + mode check) before anything else.",
+      "acceptance": [
+        "Each outcome kind maps to its exit code (0/10/20/30/1) in tests via a stub handler",
+        "`--json` prints a result object matching the documented shape for every outcome",
+        "With a dummy profile, any attempt to request live mode yields dry-run in the result",
+        "Startup with a 0755 home dir exits 1 with the fix-it message",
+        "100% per-file coverage (entry shim excluded)"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "profile",
+        "home-dir",
+        "logger"
+      ]
+    },
+    {
+      "key": "resolve",
+      "title": "Resolver: ATS URL rules, LinkedIn and hackajob handling, AtsTarget normalization",
+      "description": "M2. Implement `src/resolve/` (R4, R5, R6) on top of `src/net/`.\n\n- `resolve(url) -> AtsTarget {ats, tenant|boardToken, jobId, applyUrl} | blocked | unsupported`:\n  - Greenhouse: `boards.greenhouse.io` / `job-boards.greenhouse.io` URLs parsed directly; company pages with `gh_jid` + `embed/job_board/js?for=<token>` script.\n  - Jobvite: `?p=job/<id>/apply` + `div.jv-careersite[data-careersite]` -> `jobs.jobvite.com/<careersite>/job/<id>/apply`.\n  - Ashby: `jobs.ashbyhq.com/<org>/<jobId>[/application]`.\n  - Workday: `<tenant>.wdN.myworkdayjobs.com/[locale/]<site>/job/<path>[/apply[/autofillWithResume|/applyManually]]`.\n  - LinkedIn: single fetch of the public page; external apply link if exposed, else `blocked:needs-employer-link`. Never logs in.\n  - hackajob: `/talent/login?job=<id>` -> `blocked:login-required`. Unknown host -> `unsupported`.\n- Unit tests use saved, sanitized responses for all six author test links (scope R31) plus LinkedIn cases; never hit live sites.\n\nRefs: [1][2][19][34][35][37][39].\n\nAuthor test links (scope R31):\n1. https://jobs.ashbyhq.com/lyzr/4eebecc9-5d3c-4033-b0c3-bd0624abb272/application (Ashby)\n2. https://opentrons.com/about/jobs?p=job/ohFaBfwr/apply (Jobvite)\n3. https://www.ordergroove.com/jobs/?gh_jid=8752556002 (Greenhouse)\n4. https://hackajob.com/job/ab0fc12a-e8b8-11f1-b4a8-0a05e249917d-staff-software-engineer-forward-deployed (hackajob)\n5. https://workday.wd5.myworkdayjobs.com/en-US/Workday/job/IND.Pune/XMLNAME--GW--Associate-Accounts-Payable-Analyst_JR-0111903/apply/autofillWithResume (Workday)\n6. https://workday.wd5.myworkdayjobs.com/Workday/job/USA-NY-Remote/Principal-Software-Development-Engineer_JR-0112177 (Workday)",
+      "acceptance": [
+        "All six author test links resolve to the expected AtsTarget (Ashby, Jobvite, Greenhouse, two Workday) or `blocked:login-required` (hackajob) using saved responses",
+        "LinkedIn Easy Apply / no-external-link page yields `blocked:needs-employer-link`; a page exposing an external URL resolves through to the ATS",
+        "An unknown host yields `unsupported`",
+        "Saved responses pass the PII scan; 100% per-file coverage"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "net",
+        "pii-hygiene"
+      ]
+    },
+    {
+      "key": "matcher",
+      "title": "Label matcher with synonym table and deterministic option matcher",
+      "description": "M2. Implement `src/fill/match/` (R11), pure functions with no browser.\n\n- `matchQuestion(label, profile) -> {path} | {answerKey} | unknown | ambiguous`: normalized label (via `normalizeQuestionKey`), synonym table mapping label variants to profile paths (first name, last name, email, phone, address parts, LinkedIn, GitHub, website, work authorization, sponsorship, EEO fields, etc.), then `profile.answers`.\n- `matchOption(value, options[]) -> option | ambiguous | none`: deterministic equivalence classes, e.g. `Decline to self-identify` matches `I don't wish to answer`, `Prefer not to say`; yes/no/boolean folding; country/state names vs codes.\n- Never guesses: ambiguous or missing returns a non-match, never a best effort.\n- Synonym tables live in data files so drivers can extend them.\n\nRefs: scope R11, Q2.",
+      "acceptance": [
+        "Table-driven tests cover every synonym entry and every option equivalence class",
+        "`matchOption('Decline to self-identify', ['Male','Female',\"I don't wish to answer\"])` returns the last option",
+        "Two equally good options return `ambiguous`; no match returns `none` (never a guess)",
+        "An unknown label falls back to `profile.answers[normalizedKey]` when present",
+        "100% per-file coverage"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "profile"
+      ]
+    },
+    {
+      "key": "state",
+      "title": "Application state store, resume logic and append-only audit log",
+      "description": "M2. Implement `src/state/` (R23; audit log primitive for R17).\n\n- `appId` = hash of ATS + job ID. Directory `applications/<appId>/` with `state.json`, `screenshots/`, `steps.log`.\n- State shape per scope: appId, ats, target, mode, profileFingerprint, currentStep, completedSteps[], fields[]{key, step, status}, pendingQuestions[], lastResult, createdAt, updatedAt. Versioned; validated on load.\n- All writes via `writeFileAtomic`. Recording a completed step twice is idempotent.\n- `resumePoint(state)` returns the step to continue from; refuses to resume if the profile fingerprint changed in a way that matters (or reports it).\n- Single-application lock per host (lockfile with PID, stale-lock detection) for R19 \"one application at a time\" and no parallel live runs.\n- `audit.log` append-only JSONL with only appId, ATS, jobId, timestamp, outcome.\n- `prune(olderThan)` deletes screenshots/state for finished applications (keeps audit log).\n\nRefs: scope R19, R23, §Security data at rest.\n\n- In addition to the per-host lock, a global `live.lock` so no two live (non-dry-run) runs execute in parallel (R19).",
+      "acceptance": [
+        "Creating, updating and reloading state round-trips; a write interrupted before rename leaves the previous state intact",
+        "Marking the same step complete twice leaves one entry",
+        "After a simulated crash mid-step, `resumePoint` returns that step",
+        "A second lock on the same host fails while the first is held; a stale lock from a dead PID is reclaimed",
+        "Audit entries contain only the five allowed keys; `prune` removes old finished applications and keeps the audit log",
+        "100% per-file coverage",
+        "A second live-mode run is refused while another live run holds the global lock"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "home-dir",
+        "logger"
+      ]
+    },
+    {
+      "key": "fixture-harness",
+      "title": "Local fixture server, Chromium integration-test harness and generic form fixture",
+      "description": "M2. Test infrastructure for every browser ticket (R28).\n\n- `test/support/fixture-server.ts`: local HTTP server serving `test/fixtures/**` on an ephemeral port, with route hooks for redirects, cross-origin iframes (second port/host alias), file-upload endpoints and injectable responses (429, `cf-mitigated`).\n- Vitest integration project global setup launching Chromium once per worker; helper to open a fixture page.\n- `test/fixtures/generic/form.html` plus small vanilla-JS shims exercising every primitive the fill layer must support: text, textarea, native select, ARIA combobox/listbox (react-select style and Workday-style prompt popup), searchable multiselect, radio, checkbox, split MM/YYYY date, location autocomplete that sets hidden lat/long inputs, hidden file input, a cross-origin iframe embed, a fake 'Submit' and 'Create Account' button that record clicks, and a reCAPTCHA/Cloudflare-style challenge page.\n- Shims fire only framework-style events so a direct `.value =` write is detected as empty (mirrors Workday behavior [10]).\n- Fixtures use only RFC 2606/555-01xx data and pass the PII scan.\n\nRefs: scope R28, Q7.",
+      "acceptance": [
+        "`npm run test:integration` starts the server, opens the generic form in Chromium and asserts each control is present",
+        "A test proves that setting `.value` directly leaves the shimmed field 'empty' per the shim's validation, while typed input passes",
+        "The cross-origin iframe fixture loads from a different origin than the parent",
+        "Fixtures pass the PII scan; CI runs the integration project headless"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "pii-hygiene"
+      ]
+    },
+    {
+      "key": "browser",
+      "title": "Persistent browser launcher, guarded action layer, challenge detector and screenshots",
+      "description": "M2. Implement `src/browser/` (R15, R16 screenshot part, R18, R26).\n\n- Launcher: `chromium.launchPersistentContext(~/.job-applier/browser)`, headed by default (headless for tests), `channel: 'chrome'` option. Traces and HAR off by default; when enabled, written only under `~/.job-applier/debug/`.\n- Guarded action layer: the ONLY module allowed to call `click()`/`press('Enter')` on page elements. Each action is classified from role, accessible name, text and the driver's `dangerousActions` selectors into submit / create-account / send-verification / sign-up / safe. Submit-class actions are refused in EVERY mode unless the caller passes a one-time `SubmitAuthorization` token minted only by the submission gate (R17); in dry-run all dangerous classes (submit, create-account, send-verification, sign-up) are refused. Refusals are logged and raise a `GuardStop` that the engine maps to review.\n- Static enforcement: a test (AST or regex scan of `src/**`) fails if `.click(`, `.dblclick(`, `.tap(`, `.press(`, `.check(`, `.uncheck(`, `.setChecked(`, `.selectOption(`, `.submit(`, `requestSubmit` or `dispatchEvent(` appears outside the guard module (the guard exposes safe wrappers for each; Enter in text fields goes through the guard too).\n- Challenge detector: reCAPTCHA iframe/challenge, Cloudflare interstitial, HTTP 429 document, login walls and unexpected interstitials -> `blocked:captcha|challenge|login-required`. Never retries automatically.\n- Screenshotter: `screenshots/NN-<step>.png`, full-page option; writes the PNG buffer via `writeFileAtomic` (0600).\n\nRefs: scope R15, R18, R26, Q4.",
+      "acceptance": [
+        "In dry-run, clicking the fixture 'Submit' and 'Create Account' buttons through the guard is refused and logged, and the fixture records zero clicks",
+        "In live mode, a Submit click without a SubmitAuthorization token is refused; with a valid one-time token it goes through once and the token cannot be reused",
+        "Safe actions (Next, Add, open dropdown) go through in both modes",
+        "Adding a raw `page.click(...)`, `.check(...)` or `.press('Enter')` anywhere in src outside the guard makes the enforcement test fail",
+        "The challenge fixture pages produce the right blocked reason with no retry",
+        "Screenshots are written as NN-<step>.png with mode 0600; traces/HAR are off unless enabled and then land under debug/",
+        "100% per-file coverage"
+      ],
+      "estimate": 4,
+      "labels": [],
+      "dependsOn": [
+        "fixture-harness",
+        "home-dir",
+        "logger"
+      ]
+    },
+    {
+      "key": "detect",
+      "title": "ATS detection from URL rules and DOM markers, including iframes",
+      "description": "M2. Implement `src/detect/` (R7).\n\n- URL rule per ATS (shared with the resolver's AtsTarget patterns) and DOM markers after load (e.g. Workday `data-automation-id` roots, Greenhouse application form/grnhse iframe, Ashby app root, Jobvite `jv-` markers), checking same- and cross-origin frames.\n- URL/DOM mismatch -> stop with an explanatory error; no marker -> `unsupported`.\n- Add minimal per-ATS marker fixtures (sanitized) used here and extended by the driver tickets.\n\nRefs: scope R7.\n\n- DOM marker functions live in `src/detect/markers/<ats>.ts`; each driver's `confirm()` delegates to its marker so there is one source of truth.",
+      "acceptance": [
+        "Each of the four ATS marker fixtures is detected as its ATS",
+        "An embedded Greenhouse/Jobvite iframe on a third-party page is detected via the frame",
+        "A Greenhouse URL serving Ashby markers stops with a mismatch explanation",
+        "100% per-file coverage"
+      ],
+      "estimate": 2,
+      "labels": [],
+      "dependsOn": [
+        "fixture-harness",
+        "resolve"
+      ]
+    },
+    {
+      "key": "metadata",
+      "title": "Greenhouse, Ashby and Workday CXS metadata clients (optional pre-plan)",
+      "description": "M2. Implement `src/metadata/` (R8, R19) on top of the polite HTTP client.\n\n- Greenhouse Job Board API `GET boards-api.greenhouse.io/v1/boards/{token}/jobs/{id}?questions=true`: questions, location_questions, compliance, demographic_questions.\n- Ashby `GET api.ashbyhq.com/posting-api/job-board/{org}`: find job by id, confirm listed.\n- Workday CXS `GET {host}/wday/cxs/{tenant}/{site}/job/{path}`: `canApply`, `includeResumeParsing`, `questionnaireId`.\n- Output: `JobHints {open: boolean|unknown, expectedQuestions[]}`. Any failure (network, 429, schema drift) returns `unknown` and never blocks filling; a definite closed job (`canApply: false`) is reported.\n- Tests use saved, sanitized responses for test jobs 1, 3 and 6.\n\nRefs: [1][2][33][35][38].",
+      "acceptance": [
+        "Saved responses for the Greenhouse, Ashby and Workday test jobs produce the expected hints (including expected question labels for Greenhouse)",
+        "A 429 or malformed response returns `unknown` and does not throw",
+        "Workday `canApply: false` yields `open: false`",
+        "Requests go through the rate-limited client (>= 2 s spacing asserted with fake timers); 100% per-file coverage"
+      ],
+      "estimate": 2,
+      "labels": [],
+      "dependsOn": [
+        "net",
+        "pii-hygiene"
+      ]
+    },
+    {
+      "key": "fill-primitives",
+      "title": "Field primitives with framework-event input and read-back verification",
+      "description": "M2. Implement `src/fill/primitives/` (R10).\n\n- Primitives: text, textarea, native select, ARIA combobox/listbox (react-select and Workday prompt popup), searchable multiselect, radio, checkbox, split date (MM/YYYY), location autocomplete (incl. Greenhouse hidden lat/long set by the autocomplete), file upload via hidden input.\n- Text entry uses Playwright `fill`/`pressSequentially` so framework input/change events fire; never assigns `.value` directly.\n- All clicks (opening popups, choosing options) go through the guarded action layer.\n- Each primitive reads the value back and returns `FieldStatus {key, step, status: filled|mismatch|skipped}`; option choice uses `matchOption` and returns `skipped` + reason on ambiguous/none.\n- Tests run in Chromium against the generic form fixture.\n\nRefs: scope R10, [10][33].",
+      "acceptance": [
+        "Each primitive fills its fixture control and reads back `filled` in Chromium",
+        "A control whose shim rejects the value yields `mismatch`",
+        "Location autocomplete fills the visible input and the hidden lat/long inputs are populated by the shim",
+        "File upload attaches a synthetic PDF via the hidden input",
+        "Ambiguous option yields `skipped` and is never guessed; 100% per-file coverage"
+      ],
+      "estimate": 4,
+      "labels": [],
+      "dependsOn": [
+        "browser",
+        "matcher"
+      ]
+    },
+    {
+      "key": "engine",
+      "title": "Pipeline engine: driver registry, step loop, outcomes, review and session keep-alive",
+      "description": "M2. Implement the orchestration core (R1 wiring, R2, R5/R8 handling, R9 registry, R16, R19, R23).\n\n- Driver registry that discovers `src/drivers/<ats>/index.ts` (convention from scaffold); no central list to edit.\n- `run(url)`: resolve -> metadata hints (optional) -> acquire host lock (+ global live lock in live mode) -> launch browser -> detect -> `driver.steps` loop. After each step: screenshot, save state, log. Map StepResults to outcomes and exit codes: blocked (20), review (0), unsupported (30), error (1). A `GuardStop` ends at review.\n- `blocked:needs-employer-link` (R5) prints a message asking the candidate to rerun with the employer URL. Metadata `open: false` (R8) stops before the browser opens with a clear 'job closed' outcome; `unknown` never blocks.\n- Review (R16): full-page screenshot, printed field summary of labels and statuses only. Headed runs keep the Node process alive after printing the JSON result until the candidate closes the window (or Ctrl-C), and record `session {id, pid, startedAt, reviewReachedAt}` in state so the submission gate can verify 'review reached in the current session' (R17).\n- Wire CLI command files `apply`, `resolve`, `detect`, `fill`, `review`.\n- Tests with a fake driver (`test/fixtures/fake-driver`) over the generic form fixture; headless mode exits immediately after review.\n\nRefs: scope §Flow, R16, R17.",
+      "acceptance": [
+        "With a fake driver, `apply <fixture-url>` reaches review with exit 0 and writes state.json, numbered screenshots and steps.log",
+        "Fake blocked/unsupported/error drivers produce exits 20/30/1 with the documented JSON",
+        "A resolver `needs-employer-link` result prints the ask-for-employer-URL message and exits 20; metadata `open:false` stops before launching the browser",
+        "In headed mode the process stays alive after review until the window closes, and state records the live session id/pid and reviewReachedAt",
+        "Review output contains labels and statuses only; the redaction test passes on the whole run log; 100% per-file coverage"
+      ],
+      "estimate": 4,
+      "labels": [],
+      "dependsOn": [
+        "cli",
+        "state",
+        "browser",
+        "detect",
+        "metadata"
+      ]
+    },
+    {
+      "key": "engine-resume",
+      "title": "Needs-input flow, answer prompt, `apply resume` and `apply status`",
+      "description": "M2. Implement R12 and the resume half of R23 on top of the engine.\n\n- When a driver yields `needs-input`, stop with exit 10 and a result listing each pending question's normalized key, label, type and options (no PII). Save `pendingQuestions` in state.\n- Answer entry: `apply resume <appId>` on a TTY prompts for each pending question (choice list for options, free text otherwise), validates, saves to `profile.answers` under the normalized key via `saveAnswer`, then continues from the same step. Non-TTY: `apply resume <appId> --answers <file.json>` mapping question keys to answers. Saved answers are reused automatically on later applications through the matcher.\n- A killed run (no `review` recorded) resumes at the interrupted step via `resumePoint`.\n- `apply status [appId]`: list applications or show current step, completed steps and field statuses, never values.\n- Wire CLI command files `resume` and `status`.\n\nRefs: scope R12, R23, Q2.",
+      "acceptance": [
+        "A fake driver with an unknown required question yields exit 10 and JSON listing the question's key, type and options with no profile values",
+        "`apply resume <appId> --answers answers.json` stores the answer under the normalized key and continues from the same step to review; a second application with the same question fills it without asking",
+        "The TTY prompt path is tested with a fake stdin",
+        "After a simulated kill mid-step, `apply resume` restarts at that step",
+        "`apply status` prints steps and statuses without values; 100% per-file coverage"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "engine",
+        "matcher"
+      ]
+    },
+    {
+      "key": "capture",
+      "title": "`apply capture <url>`: sanitized DOM snapshots for fixture authoring",
+      "description": "M2. Implement R30.\n\n- Dry-run only (refuses with a non-dummy profile). Opens the URL via the engine's resolve/launch path; on each Enter keypress from the candidate (or once with `--once`) saves the rendered DOM to `~/.job-applier/captures/<host>/<NN-step>.html` with all input values, textarea contents, selected options cleared, `<script>` tags and inline handlers removed, and query strings stripped from URLs.\n- Runs the PII scanner over each capture and reports hits (file:line and pattern only).\n- Document the fixture-authoring workflow in README (capture -> trim -> add shim -> PII scan -> commit).\n\nRefs: scope R27, R30, Q3, Q7.",
+      "acceptance": [
+        "Capturing the generic form fixture after filling it produces HTML with no filled values and no script tags",
+        "Running capture with a non-dummy profile is refused",
+        "A capture containing a planted non-RFC-2606 email is flagged by the scan",
+        "100% per-file coverage"
+      ],
+      "estimate": 2,
+      "labels": [],
+      "dependsOn": [
+        "engine",
+        "fill-primitives"
+      ]
+    },
+    {
+      "key": "greenhouse",
+      "title": "Greenhouse driver: hosted form, react-select, location autocomplete, custom questions",
+      "description": "M3. Implement `src/drivers/greenhouse/` for the hosted form (R9, R10, R11, R12, R28).\n\n- Hosted (`job-boards.greenhouse.io` / `boards.greenhouse.io`) application form.\n- Fields: name, contact, resume upload, links, location autocomplete with hidden lat/long, react-select dropdowns, custom questions mapped via matcher (unknown required -> needs-input), using metadata questions as the expected-question plan when available.\n- `dangerousActions`: Submit Application and the email-verification 'send code' control. `verificationSenders`: synthetic placeholders (real ones seeded per Q6).\n- Sanitized fixture modeled on the Ordergroove test job (from public API data [33]) with react-select and location shims.\n- Per-driver files only: `src/drivers/greenhouse/` and `test/fixtures/greenhouse/`.\n\nRefs: [1][3][33].",
+      "acceptance": [
+        "Hosted Greenhouse fixture reaches `review` with every mapped field `filled` and the Submit button never clicked",
+        "Location autocomplete fills and the hidden lat/long inputs are set",
+        "An unknown required custom question yields exit 10; after answering, `apply resume` reaches review",
+        "Fixtures pass the PII scan; 100% per-file coverage"
+      ],
+      "estimate": 4,
+      "labels": [],
+      "dependsOn": [
+        "engine-resume",
+        "fill-primitives"
+      ]
+    },
+    {
+      "key": "greenhouse-embed",
+      "title": "Greenhouse embedded iframe flow and EEO/demographic questions",
+      "description": "M3. Extend the Greenhouse driver (R4 gh_jid embed end-to-end, R7, R9).\n\n- Company page with `gh_jid` + `grnhse_iframe`: navigate to the hosted apply URL (preferred) or fill inside the frame via frameLocator.\n- Compliance/EEO block (gender, race, Hispanic/Latino, veteran, disability) and `demographic_questions` from `profile.voluntary`, including 'Decline to self-identify' variants.\n- Fixtures: company-page embed with stub `embed/job_board/js` and a cross-origin iframe; EEO section added to the Greenhouse fixture.\n\nRefs: [33][39].",
+      "acceptance": [
+        "The embed fixture (company page + cross-origin iframe) resolves and reaches review",
+        "EEO and demographic fields fill from profile.voluntary including decline variants; Submit never clicked",
+        "Fixtures pass the PII scan; 100% per-file coverage"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "greenhouse"
+      ]
+    },
+    {
+      "key": "ashby",
+      "title": "Ashby driver: client-rendered form, resume autofill reconciliation, EEO",
+      "description": "M3. Implement `src/drivers/ashby/` (R9, R10, R11, R12, R13, R28).\n\n- `jobs.ashbyhq.com/<org>/<jobId>/application` form (client-rendered; fixture built from a rendered capture, not server HTML [36]).\n- Fields: name, email, phone, resume upload, links, location, yes/no and multiple-choice questions, custom questions via matcher (unknown required -> needs-input), EEO/voluntary block.\n- Resume 'autofill from resume' simulation: the shim overwrites some fields after upload; the driver waits for parse to finish, then re-fills from the profile so the profile wins (R13).\n- `dangerousActions`: Submit Application.\n- Sanitized fixture modeled on the Lyzr test job [36][38] with shims.\n\nRefs: [2][36][38], scope Q7, Q10.\n\n- Per-driver files only: `src/drivers/<ats>/` (index, selectors, synonyms) and `test/fixtures/<ats>/`; do not edit shared registries.",
+      "acceptance": [
+        "Ashby fixture reaches `review` with every mapped field `filled` and Submit never clicked",
+        "After the simulated resume parse overwrites fields, final read-back matches the profile values (asserted by the test, not logged)",
+        "An unknown required question yields exit 10 and resume reaches review",
+        "Fixtures pass the PII scan; 100% per-file coverage"
+      ],
+      "estimate": 4,
+      "labels": [],
+      "dependsOn": [
+        "engine-resume",
+        "fill-primitives"
+      ]
+    },
+    {
+      "key": "jobvite",
+      "title": "Jobvite driver: company-site embed resolution, form, upload and EEO",
+      "description": "M4. Implement `src/drivers/jobvite/` (R4 Jobvite rule end-to-end, R9, R10, R28).\n\n- Company site `?p=job/<id>/apply` with `div.jv-careersite[data-careersite]` -> hosted `jobs.jobvite.com/<careersite>/job/<id>/apply`, or fill inside the iframe via frameLocator.\n- Form fields, resume upload, custom questions via matcher, EEO block.\n- `dangerousActions`: Submit/Send Application.\n- Fixtures: hosted apply page modeled on the Opentrons test job, plus an embed fixture (jv-careersite div + stub `iframe.js`).\n\nRefs: [34].\n\n- Per-driver files only: `src/drivers/<ats>/` (index, selectors, synonyms) and `test/fixtures/<ats>/`; do not edit shared registries.",
+      "acceptance": [
+        "Hosted Jobvite fixture reaches `review` with every mapped field `filled` and Submit never clicked",
+        "The embed fixture (jv-careersite div + stub iframe.js) resolves and fills to review",
+        "Unknown required question yields exit 10 and resume reaches review",
+        "Fixtures pass the PII scan; 100% per-file coverage"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "engine-resume",
+        "fill-primitives"
+      ]
+    },
+    {
+      "key": "workday-core",
+      "title": "Workday driver core: step registry, navigation, validation-after-Next, widgets, My Information",
+      "description": "M5. Implement the base of `src/drivers/workday/` (R14, R10).\n\n- Per-step layout so later Workday tickets don't collide: `src/drivers/workday/steps/<step>.ts` each with its own selector map keyed by `data-automation-id` (ARIA role/label fallback), a step registry that discovers step files, and per-step fixture pages under `test/fixtures/workday/steps/`. Stubs for every step in scope R14 that fail loudly ('step not implemented') until filled in.\n- Step navigator: detect current step from markers, click Next via the guard, collect validation errors shown after Next and either fix (re-fill) or report them. Fail loudly when a step marker is missing (Q3).\n- Workday widgets: prompt/listbox popups, split dates, checkboxes (on fill primitives).\n- My Information step: name, address, phone, email, source, previous-worker questions.\n- Multi-step fixture shell (signed-in state) with step navigation and validation-after-Next shims.\n\nRefs: [10][35], scope Q3.",
+      "acceptance": [
+        "From the signed-in fixture, My Information is filled and Next advances to the next step",
+        "A validation error injected after Next is either fixed and re-advanced or reported in the result",
+        "A missing step marker fails loudly with the step name",
+        "Each R14 step has its own step file and fixture slot",
+        "Fixtures pass the PII scan; 100% per-file coverage"
+      ],
+      "estimate": 4,
+      "labels": [],
+      "dependsOn": [
+        "engine-resume",
+        "fill-primitives"
+      ]
+    },
+    {
+      "key": "workday-experience",
+      "title": "Workday My Experience: resume upload, parse simulation and repeater reconciliation",
+      "description": "M5. Add the My Experience step to the Workday driver (R13, R14).\n\n- Resume upload; wait for parse; work experience and education repeaters (add/edit/delete), skills multiselect, websites.\n- Reconciliation: entries the resume parser injected are matched to profile entries; duplicates and stale parsed values are removed or overwritten so the final set equals the profile (profile wins).\n- Fixture shim simulates `autofillWithResume` parsing that injects duplicate and stale entries.\n\nRefs: scope R13, Q10.\n\n- Edit only the My Experience step file and its fixture pages.",
+      "acceptance": [
+        "After the simulated parse injects duplicates, the step ends with exactly the profile's experience and education entries, no duplicates, no stale values",
+        "Split MM/YYYY dates and 'currently work here' checkboxes read back `filled`",
+        "Skills multiselect fills all profile skills present in the option list and reports others as skipped",
+        "100% per-file coverage"
+      ],
+      "estimate": 4,
+      "labels": [],
+      "dependsOn": [
+        "workday-core"
+      ]
+    },
+    {
+      "key": "workday-questions",
+      "title": "Workday Application Questions, Voluntary Disclosures, Self Identify (CC-305) and Review",
+      "description": "M5. Add the remaining Workday steps (R11, R12, R14).\n\n- Application Questions: questionnaire items mapped via matcher; unknown required -> needs-input.\n- Voluntary Disclosures: gender, race/ethnicity, Hispanic/Latino, veteran status from `profile.voluntary`, terms checkbox.\n- Self Identify: CC-305 disability form (name, date, disability choice) [43].\n- Review: detect the Review step and stop (dry-run and live); Submit is a dangerous action.\n- Extend the multi-step fixture with these steps and shims.\n\nRefs: [43], scope R14.\n\n- Edit only the step files and fixture pages for these steps.",
+      "acceptance": [
+        "Starting from the Application Questions fixture state, the flow fills Application Questions, Voluntary Disclosures and Self Identify and reaches `review`",
+        "Unknown required questionnaire item yields exit 10; resume continues at Application Questions",
+        "Voluntary and CC-305 choices fill from profile.voluntary including decline variants",
+        "Submit on Review is never clicked in dry-run; 100% per-file coverage"
+      ],
+      "estimate": 4,
+      "labels": [],
+      "dependsOn": [
+        "workday-core"
+      ]
+    },
+    {
+      "key": "workday-account",
+      "title": "Workday account gate: sign-in, create-account (live only), Keychain, guest apply, full flow",
+      "description": "M5. Implement Workday per-tenant accounts (R20) and the end-to-end Workday fixture run.\n\n- Detect sign-in / create-account / guest-apply screens. Dry-run: fill sign-in or create-account fields with dummy values, refuse submit via the guard, stop with `blocked:account-required`. Never send verification email.\n- Live: sign in with Keychain credentials (`job-applier:<tenant-host>`) or, only after an explicit candidate confirmation, create an account with a generated per-tenant password stored only in the Keychain. Guest apply is used when the tenant offers it.\n- Account verification email (live only) is a link per Q5: show sender/subject and ask the candidate.\n- Signed-out fixture state plus an end-to-end test from signed-out (live, fake keyring) to Review across every step.\n\nRefs: [7][8][9][27], scope Q1.",
+      "acceptance": [
+        "From the signed-out fixture in dry-run the run stops with `blocked:account-required`, sign-in fields filled, and the fixture records zero submit/create-account clicks",
+        "Live-mode account creation requires a confirmation callback and stores the password via the secrets adapter (fake keyring); the password never appears in state, logs or results",
+        "A guest-apply fixture variant proceeds without an account",
+        "End-to-end: the multi-step Workday fixture reaches Review from a signed-in state with no duplicate experience entries",
+        "100% per-file coverage"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "workday-experience",
+        "workday-questions",
+        "secrets"
+      ]
+    },
+    {
+      "key": "submit-gate",
+      "title": "Submission gate, live verification-code flow, audit log and `apply prune`",
+      "description": "M6. Implement real submission safety (R17, R21 integration, retention).\n\n- `apply submit <appId>` and the interactive prompt (retype company name and job ID) submit only when: profile is real (`dummy` absent/false), the confirmation matches, and review was reached in the current session (the state's recorded session pid is alive and `reviewReachedAt` belongs to it). `apply submit` connects to that live session over a local control channel (e.g. a Unix socket under ~/.job-applier, 0600) opened by the engine's keep-alive process, since a second process cannot open the locked persistent profile; the interactive path prompts in the session itself. Only this gate mints the guard's one-time SubmitAuthorization token. Otherwise refuse with a clear message.\n- After submit, if the ATS shows an email verification step, call the email-code reader with the driver's `verificationSenders` and the trigger timestamp; fill the code; on timeout or link-only mail, ask the candidate (show sender and subject only).\n- Append an audit entry (appId, ATS, jobId, timestamp, outcome) for every submission attempt.\n- Wire `apply prune --older-than <d>` to the state prune.\n- Tests with a fixture ATS page that has submit + verification-code step and the fake orca executable.\n\nRefs: scope R17, R21, Q5, Q9.",
+      "acceptance": [
+        "Submit is impossible with a dummy profile via `apply submit` and via the interactive path (no click recorded by the fixture)",
+        "With a real (synthetic, non-dummy) profile, submit requires the exact company name + job ID confirmation and a live session that reached review; a stale session (dead pid) is refused; success writes exactly one audit entry",
+        "A fixture verification step receives the code from the fake orca gmail; link-only mail produces an ask with sender/subject only",
+        "`apply prune --older-than 90d` removes old finished applications and keeps the audit log",
+        "100% per-file coverage"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "engine-resume",
+        "email-codes"
+      ]
+    },
+    {
+      "key": "live-qa",
+      "title": "Live QA dry runs on the six author test links and selector refresh",
+      "description": "M7. Run the dummy profile (`~/.job-applier/dummy/profile.json`) in dry-run against the six author test links (R31), one at a time with politeness limits (R19).\n\nExpected outcomes:\n1. Ashby (Lyzr): review.\n2. Jobvite (Opentrons): review.\n3. Greenhouse (Ordergroove): review.\n4. hackajob: `blocked:login-required`.\n5. Workday (Associate Accounts Payable Analyst, Pune, autofillWithResume): `blocked:account-required`, sign-in fields filled not submitted (or review if guest apply exists).\n6. Workday (Principal Software Development Engineer, NY Remote): same as 5.\n\n- Where sites have drifted, refresh selector maps using `apply capture` and update fixtures/tests (PII scan must pass) within this ticket if small; otherwise file follow-up tickets.\n- On a CAPTCHA/Cloudflare challenge: stop (exit 20), record it, do not retry or evade.\n- QA report cites statuses and local paths only (screenshots and steps.log stay under ~/.job-applier); no PII.\n\nRefs: scope R31, M7, Q1, Q4.\n\nAuthor test links (scope R31):\n1. https://jobs.ashbyhq.com/lyzr/4eebecc9-5d3c-4033-b0c3-bd0624abb272/application (Ashby)\n2. https://opentrons.com/about/jobs?p=job/ohFaBfwr/apply (Jobvite)\n3. https://www.ordergroove.com/jobs/?gh_jid=8752556002 (Greenhouse)\n4. https://hackajob.com/job/ab0fc12a-e8b8-11f1-b4a8-0a05e249917d-staff-software-engineer-forward-deployed (hackajob)\n5. https://workday.wd5.myworkdayjobs.com/en-US/Workday/job/IND.Pune/XMLNAME--GW--Associate-Accounts-Payable-Analyst_JR-0111903/apply/autofillWithResume (Workday)\n6. https://workday.wd5.myworkdayjobs.com/Workday/job/USA-NY-Remote/Principal-Software-Development-Engineer_JR-0112177 (Workday)",
+      "acceptance": [
+        "Each of the six links ends in its expected status, or a challenge is recorded as exit 20 with a follow-up ticket",
+        "No submit, create-account or send-verification actions appear in any steps.log (grep evidence in the report)",
+        "The QA report contains only statuses and local paths, no PII",
+        "Any selector-map changes ship with updated fixtures and keep 100% coverage; gaps are filed as follow-up tickets"
+      ],
+      "estimate": 3,
+      "labels": [],
+      "dependsOn": [
+        "greenhouse-embed",
+        "ashby",
+        "jobvite",
+        "workday-account",
+        "submit-gate",
+        "capture"
+      ]
+    }
+  ]
+}
