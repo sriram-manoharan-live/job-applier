@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { delimiter, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
@@ -15,7 +16,10 @@ describe('bin/apply.ts', () => {
   });
 
   it('runs through its shebang with no warnings on stderr', async () => {
-    const { stdout, stderr } = await run(BIN, ['--version']);
+    const { stdout, stderr } = await run(BIN, ['--version'], {
+      // The shebang resolves `node` through PATH; put the Node running this test first.
+      env: { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH ?? ''}` },
+    });
     expect(stdout).toBe(`${formatVersion()}\n`);
     expect(stderr).toBe('');
   });

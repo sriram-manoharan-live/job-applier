@@ -92,3 +92,10 @@ export type OutcomeExitCode = {
   unsupported: 30;
   error: 1;
 };
+
+/** Compile-time guard: OutcomeExitCode has exactly the Outcome keys, each an ExitCode. */
+export type OutcomeExitCodeIsComplete = OutcomeExitCode extends Record<Outcome, ExitCode>
+  ? Outcome extends keyof OutcomeExitCode
+    ? true
+    : never
+  : never;
