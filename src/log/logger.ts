@@ -84,7 +84,8 @@ export function createLogger(options: LoggerOptions): Logger {
     } catch (err) {
       if (!sinkFailed) {
         sinkFailed = true;
-        process.stderr.write(`step log write failed: ${err instanceof Error ? err.message : String(err)}\n`);
+        const why = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`step log write failed: ${text(why)}\n`);
       }
     }
   };

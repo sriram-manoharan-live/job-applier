@@ -27,18 +27,24 @@ const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\
 
 // Every pattern is anchored by a lookbehind so a long run without a match is scanned once,
 // not once per start position (the unanchored form was quadratic on long messages).
-const EMAIL = /(?<![\w.+-])[\w.+-]+(?:'[\w.+-]+)*@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+const EMAIL =
+  /(?<![\p{L}\p{N}_.+-])[\p{L}\p{N}_.+-]+(?:'[\p{L}\p{N}_.+-]+)*@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
 // [\w-] boundaries keep pieces of UUIDs and other identifiers intact.
 const SSN = /(?<![\w-])\d{3}[- ]?\d{2}[- ]?\d{4}(?![\w-])/g;
 const PHONE =
   /(?<![\w+-])(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)\s?|\d{3}[\s.-]?)\d{3}[\s.-]?\d{4}(?![\w-])|(?<![\w-])\d{3}-\d{4}(?![\w-])/g;
 
+// Separated forms only, for URL paths: plain digit runs there are job IDs and must survive.
+const SSN_SEPARATED = /(?<![\w-])\d{3}[- ]\d{2}[- ]\d{4}(?![\w-])/g;
+const PHONE_SEPARATED =
+  /(?<![\w+-])(?:\+?\d{1,3}[\s.-])?(?:\(\d{3}\)\s?\d{3}[\s.-]\d{4}|\d{3}[\s.-]\d{3}[\s.-]\d{4})(?![\w-])/g;
+
 export interface Redactor {
   /** Free text: sensitive values plus email, phone and SSN-like patterns. */
   text(s: string): string;
   /**
-   * URL paths: sensitive values and emails only. Phone/SSN patterns would destroy numeric job IDs,
-   * which are what make the logged URL useful for debugging.
+   * URL paths: sensitive values, emails, and only the separated forms of SSN and phone numbers.
+   * Bare digit runs would destroy numeric job IDs, which make the logged URL useful for debugging.
    */
   path(s: string): string;
   /** Adds values learned after creation (a loaded profile, a password, a verification code). */
@@ -60,8 +66,15 @@ const MIN_PHONE_DIGITS = 7;
 function valueSource(v: string): string {
   const digits = v.replace(/\D/g, '');
   if (PHONE_LIKE.test(v) && digits.length >= MIN_PHONE_DIGITS) {
-    return `(?<!\\d)${digits.split('').join('[\\s().+-]*')}(?!\\d)`;
+    // The country code is optional both ways, so +1 212 555 0142 and 2125550142 are one number.
+    const national = digits.slice(-10);
+    const cc = digits.length > 10 ? digits.slice(0, -10) : '1';
+    const gap = '[\\s().+-]*';
+    const spread = (d: string): string => d.split('').join(gap);
+    return `(?<!\\d)(?:\\+?${gap}${spread(cc)}${gap})?${spread(national)}(?!\\d)`;
   }
+  // Purely numeric values (years, postcodes) must not match inside longer numbers such as job IDs.
+  if (/^\d+$/.test(v)) return `(?<![\\p{L}\\p{N}])${v}(?![\\p{L}\\p{N}])`;
   const words = v.split(/\s+/).map(escapeRegExp).join('[\\s+._-]*');
   return `(?<!\\p{L})${words}(?!\\p{L})`;
 }
@@ -90,7 +103,11 @@ export function createRedactor(sensitive: string | Iterable<string> = []): Redac
   return {
     text: (s) =>
       scrubValues(s).replace(EMAIL, REDACTED).replace(SSN, REDACTED).replace(PHONE, REDACTED),
-    path: (s) => scrubValues(s).replace(EMAIL, REDACTED),
+    path: (s) =>
+      scrubValues(s)
+        .replace(EMAIL, REDACTED)
+        .replace(SSN_SEPARATED, REDACTED)
+        .replace(PHONE_SEPARATED, REDACTED),
     add,
   };
 }

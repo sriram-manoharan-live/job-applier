@@ -11,6 +11,7 @@ import {
   type LogEvent,
   type LogLevel,
   MAX_TEXT_LENGTH,
+  REDACTED,
 } from '../../../src/log/index.ts';
 
 const profile = {
@@ -215,6 +216,15 @@ describe('sinks', () => {
     bad.info({ step: 'c' });
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy.mock.calls[1]?.[0]).toBe('step log write failed: boom\n');
+    const leaky = createLogger({
+      sink: {
+        write: () => {
+          throw new Error('cannot write a@b.example');
+        },
+      },
+    });
+    leaky.info({ step: 'd' });
+    expect(spy.mock.calls[2]?.[0]).toBe(`step log write failed: cannot write ${REDACTED}\n`);
   });
 
   it('consoleSink writes to the given stream', () => {

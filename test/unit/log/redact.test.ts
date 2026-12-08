@@ -121,6 +121,34 @@ describe('createRedactor', () => {
     expect(redact("'a@b.example'")).toBe(`'${REDACTED}'`);
   });
 
+  it('path() redacts separated SSN and phone forms but not bare digit runs', () => {
+    const r = createRedactor();
+    expect(r.path(`/verify/${ssn}/call/212-555-0199/x/(212) 555-0199/+1-212-555-0199`)).toBe(
+      `/verify/${REDACTED}/call/${REDACTED}/x/${REDACTED}/${REDACTED}`,
+    );
+    expect(r.path('/jobs/4012345678/987654321')).toBe('/jobs/4012345678/987654321');
+  });
+
+  it('matches a phone value with or without its country code', () => {
+    const withCc = createRedactor(['+1 212 555 0142']);
+    expect(withCc.path('/u/2125550142/12125550142/+1-212-555-0142')).toBe(
+      `/u/${REDACTED}/${REDACTED}/${REDACTED}`,
+    );
+    const national = createRedactor(['212-555-0142']);
+    expect(national.path('/u/12125550142/2125550142')).toBe(`/u/${REDACTED}/${REDACTED}`);
+    expect(national.path('/jobs/92125550142')).toBe('/jobs/92125550142');
+  });
+
+  it('redacts emails with non-ASCII local parts', () => {
+    expect(createRedactor().text('to jos\u00e9@example.com')).toBe(`to ${REDACTED}`);
+  });
+
+  it('does not match numeric values inside longer numbers', () => {
+    const r = createRedactor(['2019']);
+    expect(r.path('/jobs/4020195555')).toBe('/jobs/4020195555');
+    expect(r.text('class of 2019, took 20190 ms')).toBe(`class of ${REDACTED}, took 20190 ms`);
+  });
+
   it('stays linear on long input without matches', () => {
     const r = createRedactor(['Zebulon']);
     const long = 'a'.repeat(200_000);
