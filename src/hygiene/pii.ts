@@ -10,6 +10,9 @@ import { resolveHomeRoot } from '../home/layout.ts';
  */
 export type PiiPattern = 'email' | 'phone' | 'ssn' | 'street-address' | 'profile-value' | 'too-large-to-scan';
 
+/** Patterns found by reading a file's text; `too-large-to-scan` is a file-level result. */
+type TextPattern = Exclude<PiiPattern, 'too-large-to-scan'>;
+
 export type PiiHit = { file: string; line: number; pattern: PiiPattern };
 
 export type AllowEntry = { glob: RegExp; line: number | null; pattern: PiiPattern };
@@ -59,16 +62,14 @@ function isReservedLine(exchange: string, lineNumber: string): boolean {
 }
 
 function hasPhone(line: string): boolean {
-  for (const m of line.matchAll(PHONE_FULL)) {
-    if (!isReservedLine(m[1] as string, m[2] as string)) return true;
-  }
-  for (const m of line.matchAll(PHONE_LOCAL)) {
-    if (!isReservedLine(m[1] as string, m[2] as string)) return true;
-  }
-  for (const m of line.matchAll(PHONE_E164)) {
-    if (!isReservedLine(m[1] as string, m[2] as string)) return true;
-  }
-  return false;
+  return [PHONE_FULL, PHONE_LOCAL, PHONE_E164].some((re) =>
+    [...line.matchAll(re)].some((m) => !isReservedLine(m[1] as string, m[2] as string)),
+  );
+}
+
+/** True for a Node "file not found" error. */
+export function isEnoent(e: unknown): boolean {
+  return (e as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
 export type ScanOptions = {
@@ -88,16 +89,15 @@ export function scanText(text: string, opts: ScanOptions): PiiHit[] {
   text.split(/\r?\n/).forEach((content, index) => {
     const line = index + 1;
     const lower = content.toLowerCase();
-    const found: Record<PiiPattern, boolean> = {
+    const found: Record<TextPattern, boolean> = {
       email: hasEmail(content),
       phone: hasPhone(content),
       ssn: SSN.test(content),
       'street-address': STREET.test(content),
       'profile-value': values.some((v) => containsStandalone(lower, v)),
-      'too-large-to-scan': false, // file-level, reported by scanFiles
     };
-    for (const pattern of PATTERNS) {
-      if (!found[pattern]) continue;
+    for (const [pattern, isFound] of Object.entries(found) as [TextPattern, boolean][]) {
+      if (!isFound) continue;
       if (allow.some((a) => a.pattern === pattern && (a.line === null || a.line === line))) continue;
       hits.push({ file: opts.file, line, pattern });
     }
@@ -186,7 +186,7 @@ export async function loadDummyProfileValues(
   try {
     raw = await readFile(path.join(home, 'dummy', 'profile.json'));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (isEnoent(e)) return [];
     throw e;
   }
   return profileValues(JSON.parse(raw));
@@ -216,7 +216,7 @@ export async function scanFiles(paths: readonly string[], opts: ScanFilesOptions
     try {
       buf = await read(file);
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      if (isEnoent(e)) continue;
       throw e;
     }
     if (!isProbablyText(buf)) continue;

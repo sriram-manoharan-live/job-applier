@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import {
   formatHits,
+  isEnoent,
   loadDummyProfileValues,
   parseAllowlist,
   scanFiles,
@@ -42,7 +43,7 @@ export async function loadAllowlist(cwd: string): Promise<AllowEntry[]> {
   try {
     return parseAllowlist(await readFile(path.join(cwd, ALLOWLIST_FILE), 'utf8'));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (isEnoent(e)) return [];
     throw e;
   }
 }

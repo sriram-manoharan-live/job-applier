@@ -126,5 +126,5 @@ describe('pii-scan CLI', () => {
     await sh('git', ['add', 'a b.txt'], { cwd: dir });
     expect(await stagedFiles(dir)).toEqual(['a b.txt']);
     expect(await trackedFiles(dir)).toEqual(['a b.txt']);
-  }, 20_000); // spawns real git, which is slow under a loaded parallel run
+  });
 });
