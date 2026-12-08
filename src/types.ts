@@ -1,0 +1,85 @@
+// Type-only shared contracts (scope §Data and interfaces). Excluded from coverage.
+// Extend these; do not fork them in other modules. No enums: erasable syntax only.
+import type { Page } from 'playwright';
+
+export type AtsName = 'workday' | 'greenhouse' | 'ashby' | 'jobvite';
+
+export interface AtsTarget {
+  ats: AtsName;
+  /** Workday tenant, or Jobvite careersite. */
+  tenant?: string;
+  /** Greenhouse board token or Ashby org. */
+  boardToken?: string;
+  jobId: string;
+  applyUrl: string;
+}
+
+export type BlockedReason =
+  | 'login-required'
+  | 'account-required'
+  | 'captcha'
+  | 'challenge'
+  | 'needs-employer-link';
+
+export interface FieldStatus {
+  key: string;
+  step: string;
+  status: 'filled' | 'mismatch' | 'skipped';
+  /** Why a field was skipped or mismatched. Never contains the field value. */
+  reason?: string;
+}
+
+export interface PendingQuestion {
+  /** Normalized question key used in profile.answers. */
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'select' | 'multiselect' | 'radio' | 'checkbox' | 'date' | 'file';
+  options?: string[];
+  required: boolean;
+}
+
+export type ActionClass = 'submit' | 'create-account' | 'send-verification' | 'sign-up' | 'safe';
+
+/** A driver's explicit description of a dangerous control (feeds the guard, R15). */
+export interface ActionMatcher {
+  class: Exclude<ActionClass, 'safe'>;
+  selector?: string;
+  role?: string;
+  name?: string | RegExp;
+}
+
+export type RunMode = 'dry-run' | 'live';
+
+export interface RunContext {
+  page: Page;
+  target: AtsTarget;
+  mode: RunMode;
+  appId: string;
+  /** Narrowed to the profile schema type by the profile module. */
+  profile: unknown;
+}
+
+export type StepResult =
+  | { kind: 'filled'; step: string; fields: FieldStatus[] }
+  | { kind: 'needs-input'; step: string; questions: PendingQuestion[] }
+  | { kind: 'blocked'; reason: BlockedReason; detail: string }
+  | { kind: 'review'; step: string };
+
+export interface AtsDriver {
+  readonly ats: AtsName;
+  /** URL rule. */
+  matches(url: URL): boolean;
+  /** DOM marker. */
+  confirm(page: Page): Promise<boolean>;
+  /** Fill step by step, yielding after each. */
+  steps(ctx: RunContext): AsyncIterable<StepResult>;
+  /** Feeds the guard (R15). */
+  dangerousActions: readonly ActionMatcher[];
+  /** Email allowlist (R22). */
+  verificationSenders: readonly string[];
+}
+
+export type Outcome = 'review' | 'needs-input' | 'blocked' | 'unsupported' | 'error';
+
+/** 0 review, 10 needs input, 20 blocked, 30 unsupported, 1 error (R1). */
+export type ExitCode = 0 | 10 | 20 | 30 | 1;
