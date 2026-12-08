@@ -11,11 +11,10 @@ playwright-report/
 !.env.example
 
 # Personal data: profiles, resumes, answers. These live under ~/.job-applier, never in the repo.
-# Synthetic JSON profiles under test/ are allowed (and PII-scanned). Binary fixtures are not: force-add one deliberately.
-profile.json
-profile.*.json
-!/test/**/profile*.json
-resume.*
+# Anchored to the root so source files such as src/fill/resume.ts or a profile.schema.json stay
+# trackable. Binary fixtures are ignored everywhere: force-add one deliberately.
+/profile*.json
+/resume.*
 resumes/
 *.pdf
 *.docx
@@ -27,7 +26,6 @@ resumes/
 /captures/
 /debug/
 user-data-dir/
-steps.log
 
 # Screenshots, logs, traces, HARs
 screenshots/

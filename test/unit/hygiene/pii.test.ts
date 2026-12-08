@@ -62,6 +62,7 @@ describe('scanText: phone', () => {
     ['seven digits', ['867', '5309'].join('-')],
     ['555 outside 01xx', ['555', '0200'].join('-')],
     ['line 0099, just below the reserved range', ['555', '0099'].join('-')],
+    ['E.164', ['+1', '212', '555', '1234'].join('')],
   ])('flags %s', (_name, value) => {
     expect(patterns(`call ${value} today`)).toEqual(['phone']);
   });
@@ -72,8 +73,17 @@ describe('scanText: phone', () => {
     ['555-0199', '555-0199'],
     ['full form', '(212) 555-0142'],
     ['dashed full form', '212-555-0100'],
+    ['E.164 form', '+12125550142'],
   ])('allows %s', (_name, value) => {
     expect(patterns(`call ${value} today`)).toEqual([]);
+  });
+
+  it('ignores numeric ranges whose second part cannot be a NANP exchange', () => {
+    expect(patterns('lines 120-1300, see 100-2000 ms, 212 100-2000')).toEqual([]);
+  });
+
+  it('ignores an E.164-like run glued to other digits or with a bad exchange', () => {
+    expect(patterns(`x${['+1', '212', '555', '1234'].join('')}9 +12121551234`)).toEqual([]);
   });
 
   it('ignores digit runs inside longer tokens', () => {
@@ -101,10 +111,11 @@ describe('scanText: ssn, address, profile values', () => {
   });
 
   it('flags profile values case-insensitively, standalone only, and ignores short ones', () => {
-    const extraValues = ['Zebulon Quux', 'ab', '94110'];
+    const extraValues = ['Zebulon Quux', 'ab', '94110', 'Q 94110'];
     const scan = (text: string) => scanText(text, { file: 'f', extraValues }).map((h) => h.pattern);
     expect(scan('hello zebulon QUUX!')).toEqual(['profile-value']);
-    expect(scan('zip 94110')).toEqual(['profile-value']);
+    expect(scan('zip 94110')).toEqual([]); // no letter: too generic to match on
+    expect(scan('at q 94110')).toEqual(['profile-value']);
     expect(scan('abc ab 941101')).toEqual([]);
     expect(scan('xZebulon Quux')).toEqual([]);
     expect(scan('zebulon quuxy then zebulon quux')).toEqual(['profile-value']);
@@ -157,6 +168,8 @@ describe('profileValues', () => {
       answers: { q: 'a' },
     };
     expect(profileValues(profile).sort()).toEqual(['Zed', 'Zeddy', 'e', 'g', 'l1', 'p', 's']);
+    const withZip = profileValues({ address: { postalCode: 'AB1 2CD' } });
+    expect(withZip).toEqual([]);
   });
 
   it('tolerates a malformed profile', () => {
@@ -181,14 +194,19 @@ describe('files', () => {
     expect(isProbablyText(Buffer.from([65, 0, 66]))).toBe(false);
   });
 
-  it('scanFiles reads relative to root, skips binary, missing and oversized files', async () => {
+  it('scanFiles reads relative to root, skips binary and missing files, reports oversized ones', async () => {
     await mkdir(path.join(dir, 'test/fixtures'), { recursive: true });
     await writeFile(path.join(dir, 'test/fixtures/a.html'), `<p>\n${email('jane', 'gmail.com')}</p>`);
     await writeFile(path.join(dir, 'ok.html'), email('someone', 'example.com'));
     await writeFile(path.join(dir, 'bin.dat'), Buffer.concat([Buffer.from([0]), Buffer.from(email('a', 'gmail.com'))]));
     await writeFile(path.join(dir, 'big.txt'), Buffer.alloc(2 * 1024 * 1024 + 1, 'a'));
     const hits = await scanFiles(['test/fixtures/a.html', 'ok.html', 'bin.dat', 'big.txt', 'gone.txt'], { root: dir });
-    expect(hits).toEqual([{ file: 'test/fixtures/a.html', line: 2, pattern: 'email' }]);
+    expect(hits).toEqual([
+      { file: 'test/fixtures/a.html', line: 2, pattern: 'email' },
+      { file: 'big.txt', line: 0, pattern: 'too-large-to-scan' },
+    ]);
+    const allowed = await scanFiles(['big.txt'], { root: dir, allow: parseAllowlist('big.txt:too-large-to-scan\nbig.txt:email') });
+    expect(allowed).toEqual([]);
   });
 
   it('scanFiles passes extraValues and allow through, and uses an injected reader', async () => {

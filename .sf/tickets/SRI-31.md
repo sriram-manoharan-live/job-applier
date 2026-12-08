@@ -99,4 +99,4 @@ Changed: `.gitignore`, `package.json` (`hooks:install`, `pii-scan`), `.github/wo
 - **Printing PII by accident**: hits carry no text field; tests assert the value is absent from output.
 - **gitleaks not installed locally**: hook degrades to our scanner; CI installs a pinned, checksummed
   binary. gitleaks default rules may flag something in history — run with `--redact`, tune config.
-- Line endings / huge files: skip files > 2 MiB and binaries.
+- Line endings / huge files: skip binaries; report text files > 2 MiB as `too-large-to-scan` (allowlistable) instead of passing them silently.

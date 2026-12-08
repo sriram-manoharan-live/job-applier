@@ -8,13 +8,20 @@ import { resolveHomeRoot } from '../home/layout.ts';
  * A hit carries the file, the line and the pattern name and nothing else: there is deliberately no
  * field for the matched text, so no caller can print it by accident.
  */
-export type PiiPattern = 'email' | 'phone' | 'ssn' | 'street-address' | 'profile-value';
+export type PiiPattern = 'email' | 'phone' | 'ssn' | 'street-address' | 'profile-value' | 'too-large-to-scan';
 
 export type PiiHit = { file: string; line: number; pattern: PiiPattern };
 
 export type AllowEntry = { glob: RegExp; line: number | null; pattern: PiiPattern };
 
-const PATTERNS: readonly PiiPattern[] = ['email', 'phone', 'ssn', 'street-address', 'profile-value'];
+const PATTERNS: readonly PiiPattern[] = [
+  'email',
+  'phone',
+  'ssn',
+  'street-address',
+  'profile-value',
+  'too-large-to-scan',
+];
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MIN_PROFILE_VALUE_LENGTH = 5;
@@ -23,10 +30,12 @@ const EMAIL = /[A-Za-z0-9._%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})/g;
 const RESERVED_DOMAINS = ['example.com', 'example.net', 'example.org'];
 const RESERVED_TLDS = ['test', 'example', 'invalid', 'localhost'];
 
-// 10-digit NANP numbers need a separator or parentheses; 7-digit ones need the dash.
+// 10-digit NANP numbers need a separator or parentheses; 7-digit ones need the dash; E.164 needs
+// the +1. A NANP exchange never starts with 0 or 1, which keeps ranges like 100-2000 out.
 const PHONE_FULL =
-  /(?<![\w.])(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\)[ .-]?|[2-9]\d{2}[ .-])(\d{3})[ .-](\d{4})(?![\w-])/g;
-const PHONE_LOCAL = /(?<![\w.-])(\d{3})-(\d{4})(?![\w-])/g;
+  /(?<![\w.])(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\)[ .-]?|[2-9]\d{2}[ .-])([2-9]\d{2})[ .-](\d{4})(?![\w-])/g;
+const PHONE_LOCAL = /(?<![\w.-])([2-9]\d{2})-(\d{4})(?![\w-])/g;
+const PHONE_E164 = /(?<![\w+])\+1[2-9]\d{2}([2-9]\d{2})(\d{4})(?!\d)/g;
 const SSN = /(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])/;
 const STREET =
   /\b\d{1,6}\s+(?:[A-Z][a-z]+\.?\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Way|Terrace|Parkway|Pkwy)\b/;
@@ -56,6 +65,9 @@ function hasPhone(line: string): boolean {
   for (const m of line.matchAll(PHONE_LOCAL)) {
     if (!isReservedLine(m[1] as string, m[2] as string)) return true;
   }
+  for (const m of line.matchAll(PHONE_E164)) {
+    if (!isReservedLine(m[1] as string, m[2] as string)) return true;
+  }
   return false;
 }
 
@@ -68,7 +80,8 @@ export type ScanOptions = {
 
 export function scanText(text: string, opts: ScanOptions): PiiHit[] {
   const values = (opts.extraValues ?? [])
-    .filter((v) => v.length >= MIN_PROFILE_VALUE_LENGTH)
+    // A value with no letter (a postal code, a bare number) would match unrelated numbers.
+    .filter((v) => v.length >= MIN_PROFILE_VALUE_LENGTH && /\p{L}/u.test(v))
     .map((v) => v.toLowerCase());
   const allow = (opts.allow ?? []).filter((a) => a.glob.test(opts.file));
   const hits: PiiHit[] = [];
@@ -81,6 +94,7 @@ export function scanText(text: string, opts: ScanOptions): PiiHit[] {
       ssn: SSN.test(content),
       'street-address': STREET.test(content),
       'profile-value': values.some((v) => containsStandalone(lower, v)),
+      'too-large-to-scan': false, // file-level, reported by scanFiles
     };
     for (const pattern of PATTERNS) {
       if (!found[pattern]) continue;
@@ -144,7 +158,7 @@ export function parseAllowlist(text: string): AllowEntry[] {
 const IDENTIFYING_FIELDS: readonly (readonly [string, readonly string[] | null])[] = [
   ['person', ['firstName', 'preferredName']],
   ['contact', ['email', 'phone']],
-  ['address', ['line1', 'line2', 'postalCode']],
+  ['address', ['line1', 'line2']],
   ['links', null], // every link
 ];
 
@@ -190,7 +204,10 @@ export type ScanFilesOptions = {
   allow?: readonly AllowEntry[];
 };
 
-/** Scan files by repo-relative path. Binary, oversized and missing files are skipped. */
+/**
+ * Scan files by repo-relative path. Binary and missing files are skipped. A text file too large to
+ * scan is reported as `too-large-to-scan` rather than passed silently (allowlist it if intended).
+ */
 export async function scanFiles(paths: readonly string[], opts: ScanFilesOptions): Promise<PiiHit[]> {
   const read = opts.readFile ?? ((p: string) => fsReadFile(path.resolve(opts.root, p)));
   const hits: PiiHit[] = [];
@@ -202,7 +219,12 @@ export async function scanFiles(paths: readonly string[], opts: ScanFilesOptions
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw e;
     }
-    if (buf.length > MAX_FILE_BYTES || !isProbablyText(buf)) continue;
+    if (!isProbablyText(buf)) continue;
+    if (buf.length > MAX_FILE_BYTES) {
+      const allowed = (opts.allow ?? []).some((a) => a.pattern === 'too-large-to-scan' && a.glob.test(file));
+      if (!allowed) hits.push({ file, line: 0, pattern: 'too-large-to-scan' });
+      continue;
+    }
     const scanOpts: ScanOptions = { file };
     if (opts.extraValues) scanOpts.extraValues = opts.extraValues;
     if (opts.allow) scanOpts.allow = opts.allow;
