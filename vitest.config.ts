@@ -7,6 +7,8 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['test/unit/**/*.test.ts'],
+          // Some unit tests spawn real git or scan every tracked file: allow for a loaded machine.
+          testTimeout: 60_000,
         },
       },
       {

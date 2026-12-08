@@ -1,7 +1,39 @@
 node_modules/
 .DS_Store
 coverage/
-.env
 test-results/
 playwright-report/
 *.tsbuildinfo
+
+# Secrets and environment
+.env
+.env.*
+!.env.example
+
+# Personal data: profiles, resumes, answers. These live under ~/.job-applier, never in the repo.
+# Anchored to the root so source files such as src/fill/resume.ts or a profile.schema.json stay
+# trackable. Binary fixtures are ignored everywhere: force-add one deliberately.
+/profile*.json
+/resume.*
+resumes/
+*.pdf
+*.docx
+
+# Runtime state, one-directory-per-purpose (anchored so src/browser etc. stay trackable)
+.job-applier/
+/applications/
+/browser/
+/captures/
+/debug/
+user-data-dir/
+
+# Screenshots, logs, traces, HARs
+screenshots/
+*.png
+*.jpg
+*.jpeg
+*.log
+logs/
+trace*.zip
+traces/
+*.har

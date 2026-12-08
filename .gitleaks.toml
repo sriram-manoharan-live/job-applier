@@ -1,0 +1,35 @@
+title = "job-applier"
+
+[extend]
+useDefault = true
+
+# Custom PII rules. They mirror src/hygiene/pii.ts, which is what the test suite and the
+# pre-commit hook enforce. Go RE2 has no lookbehind, so these are slightly looser.
+
+[[rules]]
+id = "pii-email"
+description = "Email address outside the RFC 2606 reserved domains"
+regex = '''(?i)[A-Za-z0-9._%+-]+(?:@|%40|&#0*64;|&commat;)(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}'''
+keywords = ["@", "%40", "&#", "&commat;"]
+[[rules.allowlists]]
+regexes = ['''(?i)(?:@|%40|&#0*64;|&commat;)(?:[a-z0-9-]+\.)*(?:example\.(?:com|net|org)|test|example|invalid|localhost)$''']
+
+[[rules]]
+id = "pii-phone-nanp"
+description = "US phone number outside 555-0100..0199"
+# A NANP exchange never starts with 0 or 1. Also matches E.164 (+1 and ten digits).
+regex = '''(?:(?:\(\d{3}\)\s?|\b\d{3}[-.\s])[2-9]\d{2}[-.\s]\d{4}\b|\+1[2-9]\d{2}[2-9]\d{6}\b)'''
+[[rules.allowlists]]
+regexes = ['''555[-.\s]?01\d{2}$''']
+
+[[rules]]
+id = "pii-ssn"
+description = "SSN-like string"
+regex = '''\b\d{3}-\d{2}-\d{4}\b'''
+
+[[allowlists]]
+description = "Lockfile hashes, and planning docs that quote the ticket's own examples"
+paths = [
+  '''package-lock\.json$''',
+  '''^\.sf/plan\.json$''',
+]
