@@ -27,3 +27,27 @@ Hard rules (non-negotiable):
 
 Engineering: TypeScript on Node 23, Playwright for the browser, deterministic scripts (the `apply` CLI: resolve, detect, fill, review, submit), per-application resumable state, screenshots per step. Tests run against saved, sanitized HTML fixtures of each ATS served locally (no live sites in unit tests), 100% line/branch/function coverage. Live QA = dry runs against the six test links above, recording screenshots locally and a non-PII step log.
 
+
+## Development setup
+
+Requires Node >= 23.6 (native TypeScript type stripping; no build step).
+
+```sh
+npm ci
+npx playwright install chromium   # needed once, for integration tests
+npm run check                     # typecheck + lint + tests with coverage
+node bin/apply.ts --version
+```
+
+| Script | What it does |
+|---|---|
+| `npm test` | all tests (unit and integration) |
+| `npm run test:unit` / `test:integration` | one Vitest project |
+| `npm run coverage` | tests with v8 coverage; fails below 100% per file |
+| `npm run typecheck` | `tsc --noEmit` (also rejects enums and parameter properties) |
+| `npm run lint` | ESLint with typescript-eslint |
+| `npm run check` | typecheck, lint and coverage |
+
+The `apply` bin points at a `.ts` file. Node will not strip types under `node_modules`, so use it from a checkout (`npm link` works); `npm install -g` from a registry does not.
+
+Note: Vitest 4 and ESLint 10 declare support for Node 20, 22 and 24+ (not 23), so `npm ci` prints `EBADENGINE` warnings on Node 23; everything runs fine. Conventions and the coverage rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
