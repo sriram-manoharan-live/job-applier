@@ -26,7 +26,7 @@ const profile = {
     phoneType: "mobile",
   },
   address: {
-    line1: "99 Imaginary Lane",
+    line1: "Imaginary Quarter Unit",
     city: "Faketown",
     postalCode: "00000",
     country: "Utopia",
