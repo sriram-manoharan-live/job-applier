@@ -4,7 +4,7 @@ import type { Profile } from './schema.ts';
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'answers' && key !== 'resumePath').sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)]));
+    return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'answers' && key !== 'resumePath').sort(([a], [b]) => a < b ? -1 : 1).map(([key, item]) => [key, canonical(item)]));
   }
   return value;
 }

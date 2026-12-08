@@ -39,8 +39,8 @@ export function formatIssue(issue: ZodIssue, actualInput?: unknown): ProfileIssu
     case 'invalid_type':
       message = input === undefined ? 'required' : `expected ${issue.expected}, received ${receivedType(input)}`;
       break;
-    case 'invalid_format': message = 'invalid format'; break;
-    case 'invalid_value': message = 'invalid value'; break;
+    case 'invalid_format': message = pathText === 'contact.email' ? 'expected an email address' : 'invalid format'; break;
+    case 'invalid_value': message = pathText === 'schemaVersion' ? 'unsupported schemaVersion' : 'invalid value'; break;
     case 'invalid_union': message = 'invalid value'; break;
     case 'too_small': message = 'value is too small'; break;
     case 'unrecognized_keys': message = `unrecognized keys: ${issue.keys.join(', ')}`; break;
@@ -63,10 +63,11 @@ export function parseProfile(data: unknown, source: string): LoadedProfile {
   return deepFreeze(profile);
 }
 
-function deepFreeze<T>(value: T): T {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
-    Object.freeze(value);
+function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
+  if (value !== null && typeof value === 'object' && !seen.has(value)) {
+    seen.add(value);
+    for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child, seen);
+    if (!Object.isFrozen(value)) Object.freeze(value);
   }
   return value;
 }

@@ -25,6 +25,14 @@ describe('profile schema, loading, and mode', () => {
     expect(profile.resumePath).toBe(path.join(dir, 'resume.pdf'));
     expect(Object.isFrozen(profile)).toBe(true);
     expect(Object.isFrozen(profile.person)).toBe(true);
+    const nested = { child: {} };
+    Object.freeze(nested);
+    const withFrozenExtra = parseProfile(syntheticProfile({ _note: nested }), 'profile');
+    expect(Object.isFrozen((withFrozenExtra['_note'] as { child: object }).child)).toBe(true);
+    const cyclic: Record<string, unknown> = {};
+    cyclic['self'] = cyclic;
+    const withCycle = parseProfile(syntheticProfile({ _note: cyclic }), 'profile');
+    expect(Object.isFrozen(withCycle['_note'])).toBe(true);
     expect(isDryRun(profile)).toBe(false);
     expect(isDryRun({ dummy: true })).toBe(true);
     expect(isDryRun({ dummy: false })).toBe(false);
@@ -40,7 +48,9 @@ describe('profile schema, loading, and mode', () => {
     expect(() => parseProfile(missing, '/safe/profile.json')).toThrow(/contact.email: required/);
     expect(() => parseProfile(syntheticProfile({ contact: { email: 42, phone: 'x' } }), 'profile')).toThrow(/contact.email: expected string, received number/);
     const sentinel = 'private-sentinel-8921';
-    for (const data of [syntheticProfile({ contact: { email: sentinel, phone: 'x' } }), syntheticProfile({ experience: [{ title: 'x', company: 'y', start: sentinel }] }), syntheticProfile({ schemaVersion: 9 })]) {
+    expect(() => parseProfile(syntheticProfile({ contact: { email: sentinel, phone: 'x' } }), 'profile')).toThrow('contact.email: expected an email address');
+    expect(() => parseProfile(syntheticProfile({ schemaVersion: 9 }), 'profile')).toThrow('schemaVersion: unsupported schemaVersion');
+    for (const data of [syntheticProfile({ experience: [{ title: 'x', company: 'y', start: sentinel }] })]) {
       try { parseProfile(data, 'profile'); throw new Error('expected invalid profile'); } catch (error) { expect(String(error)).not.toContain(sentinel); }
     }
     const cases = [
@@ -99,6 +109,7 @@ describe('question keys, fingerprints, and saved answers', () => {
     expect(profileFingerprint(b as never)).toBe(fa);
     expect(profileFingerprint(syntheticProfile({ person: { firstName: 'Other', lastName: 'Example' } }) as never)).not.toBe(fa);
     expect(fa).not.toContain('Taylor');
+    expect(profileFingerprint({ z: 1, 'é': 2, A: 3 } as never)).toBe(profileFingerprint({ A: 3, 'é': 2, z: 1 } as never));
   });
 
   it('saves validated answers atomically while preserving unknown keys and symlinks', async () => {
