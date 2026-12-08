@@ -83,3 +83,12 @@ export type Outcome = 'review' | 'needs-input' | 'blocked' | 'unsupported' | 'er
 
 /** 0 review, 10 needs input, 20 blocked, 30 unsupported, 1 error (R1). */
 export type ExitCode = 0 | 10 | 20 | 30 | 1;
+
+/** Which exit code each outcome maps to. The CLI's runtime map should be typed `satisfies OutcomeExitCode`. */
+export type OutcomeExitCode = {
+  review: 0;
+  'needs-input': 10;
+  blocked: 20;
+  unsupported: 30;
+  error: 1;
+};

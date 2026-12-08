@@ -43,6 +43,7 @@ Fixtures must contain no personal data. Profiles, resumes and screenshots of fil
 
 - The repo's `.npmrc` sets `legacy-peer-deps=true`: without it npm's resolver crashes on Vitest 4's peer set. Use `npm ci` for a clean install; `npm install <pkg>` works with the setting.
 - `bin/apply.ts` runs with `--disable-warning=ExperimentalWarning` in its shebang, which hides every experimental warning, not only the type-stripping one. Run `node bin/apply.ts` directly when you need to see them.
+- `@types/node` is 24.x (no 23.x types exist) while the runtime is Node 23. Check that a `node:` API exists in Node 23 before using it.
 - Lint is type-aware for `.ts` files (`no-floating-promises`, `no-misused-promises`): await every Playwright call or mark it `void`.
 
 ## Tests

@@ -14,6 +14,12 @@ describe('bin/apply.ts', () => {
     expect(stdout).toBe(`${formatVersion()}\n`);
   });
 
+  it('runs through its shebang with no warnings on stderr', async () => {
+    const { stdout, stderr } = await run(BIN, ['--version']);
+    expect(stdout).toBe(`${formatVersion()}\n`);
+    expect(stderr).toBe('');
+  });
+
   it('exits non-zero without arguments', async () => {
     await expect(run(process.execPath, [BIN])).rejects.toMatchObject({ code: 1 });
   });

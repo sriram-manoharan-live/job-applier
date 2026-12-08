@@ -2,12 +2,13 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['coverage/', 'node_modules/'] },
+  { ignores: ['coverage/', 'node_modules/', 'test-results/', 'playwright-report/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
     // Type-aware rules: an un-awaited Playwright call is the bug the type checker won't catch.
-    files: ['**/*.ts'],
+    // Keep in step with tsconfig.json "include": files outside it cannot be type-checked.
+    files: ['src/**/*.ts', 'bin/**/*.ts', 'test/**/*.ts', 'vitest.config.ts'],
     languageOptions: { parserOptions: { projectService: true } },
     rules: {
       '@typescript-eslint/no-floating-promises': 'error',
