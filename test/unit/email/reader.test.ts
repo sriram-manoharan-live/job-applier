@@ -466,6 +466,41 @@ describe("readVerificationCode", () => {
     expect(attempts).toBe(2);
   });
 
+  it("reserves a read slot for new refs when earlier refs keep failing", async () => {
+    const blocked = new Set(["head", "failure-1", "failure-2", "failure-3"]);
+    const refs = [...blocked, "code-ref"];
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => refs),
+      read: vi.fn(async (ref) => {
+        if (blocked.has(ref)) throw new Error("permanent read failure");
+        return [message("Your verification code is: 482691", { ref })];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({ kind: "code", code: "482691" });
+  });
+
+  it("reserves backlog capacity while several failed refs become retryable", async () => {
+    let current = 0;
+    const failed = new Set(["failure-1", "failure-2", "failure-3", "failure-4", "failure-5", "failure-6"]);
+    const refs = ["head", ...failed, "unvisited-1", "unvisited-2", "unvisited-3"];
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => refs),
+      read: vi.fn(async (ref) => {
+        if (failed.has(ref)) throw new Error("permanent read failure");
+        return [];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 100,
+      initialDelayMs: 1,
+      readTimeoutMs: 5,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "ask-candidate" });
+    expect(client.read).toHaveBeenCalledWith("unvisited-1", expect.any(Number), expect.any(AbortSignal));
+  });
+
   it("reads queued codes before returning an exact-subject link", async () => {
     const refs = ["link-ref", "other-1", "other-2", "other-3", "code-ref"];
     const client: OrcaGmailClient = {
@@ -474,6 +509,23 @@ describe("readVerificationCode", () => {
         if (ref === "link-ref") return [message("Continue here: https://ats.example/verify?token=synthetic", {
           ref: "gmail:msg:link", subject: "Your verification link",
         })];
+        if (ref === "code-ref") return [message("Your verification code is: 482691", { ref })];
+        return [];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({ kind: "code", code: "482691" });
+  });
+
+  it("does not return a re-read link before processing queued code refs", async () => {
+    const refs = ["link-thread", "other-1", "other-2", "other-3", "code-ref"];
+    const link = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:link", subjectIsExact: false,
+    });
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => refs),
+      read: vi.fn(async (ref) => {
+        if (ref === "link-thread") return [link];
+        if (ref === "gmail:msg:link") return [{ ...link, subject: "Exact link subject", subjectIsExact: true }];
         if (ref === "code-ref") return [message("Your verification code is: 482691", { ref })];
         return [];
       }),

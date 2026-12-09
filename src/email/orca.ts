@@ -43,6 +43,12 @@ const envelope = (value: unknown): JsonObject | undefined => {
 const text = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
+const coordinate = (value: unknown): number | undefined => {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return undefined;
+  return Number(value);
+};
+
 const timestamp = (value: unknown): string | undefined => {
   const raw = text(value);
   const numeric =
@@ -221,10 +227,11 @@ export function createOrcaGmailClient(
           const item = object(row);
           const part = object(item?.part);
           if (part) {
-            const from = typeof part.from === "number" ? part.from : Number(part.from);
-            const to = typeof part.to === "number" ? part.to : Number(part.to);
-            const total = typeof part.of === "number" ? part.of : Number(part.of);
+            const from = coordinate(part.from);
+            const to = coordinate(part.to);
+            const total = coordinate(part.of);
             if (
+              from === undefined || to === undefined || total === undefined ||
               !Number.isInteger(from) || !Number.isInteger(to) || !Number.isInteger(total) ||
               from < 0 || to <= from || total < to || message.body.length !== to - from
             ) return;

@@ -347,6 +347,18 @@ describe("createOrcaGmailClient", () => {
     expect(await client.read("unref")).toEqual([]);
   });
 
+  it("skips object-valued fragment coordinates without dropping valid messages", async () => {
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, JSON.stringify({ subject: "Thread", messages: [
+        { ref: "bad-fragment", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: "bad", part: { from: {}, to: 3, of: 3 } },
+        { ref: "valid", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: "Your verification code is: 482691" },
+      ] }));
+    }) as unknown as typeof execFile;
+    const messages = await createOrcaGmailClient("fake-orca", fakeExec).read("thread");
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.body).toContain("482691");
+  });
+
   it("does not replace a complete message with a later partial duplicate", async () => {
     const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
       callback(null, JSON.stringify({ subject: "Thread", messages: [

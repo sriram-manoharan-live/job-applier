@@ -103,6 +103,8 @@ export async function readVerificationCode(
   const deadline = now() + windowMs;
   const seenRefsBySender = new Map<string, Set<string>>();
   const failedRefsBySender = new Map<string, Set<string>>();
+  const retryAfterBatchBySender = new Map<string, Map<string, number>>();
+  const batchCountBySender = new Map<string, number>();
   const refsBySender = new Map<string, readonly string[]>();
   const batchesSinceSearchBySender = new Map<string, number>();
   const refCursorBySender = new Map<string, number>();
@@ -118,6 +120,10 @@ export async function readVerificationCode(
       seenRefsBySender.set(sender, seenRefs);
       const failedRefs = failedRefsBySender.get(sender) ?? new Set<string>();
       failedRefsBySender.set(sender, failedRefs);
+      const batchNumber = (batchCountBySender.get(sender) ?? 0) + 1;
+      batchCountBySender.set(sender, batchNumber);
+      const retryAfter = retryAfterBatchBySender.get(sender) ?? new Map<string, number>();
+      retryAfterBatchBySender.set(sender, retryAfter);
       const cachedRefs = refsBySender.get(sender);
       const hasCachedWork = cachedRefs?.some((ref) => !seenRefs.has(ref)) ?? false;
       const batchesSinceSearch = batchesSinceSearchBySender.get(sender) ?? 0;
@@ -145,22 +151,23 @@ export async function readVerificationCode(
       if (now() >= deadline) break;
       const usableRefs = refs.filter((ref): ref is string => typeof ref === "string" && ref.length > 0);
       if (usableRefs.length > 0) {
-        const selected = [usableRefs[0] as string];
+        const selected: string[] = [];
         const start = (refCursorBySender.get(sender) ?? 0) % usableRefs.length;
+        const head = usableRefs[0] as string;
+        if (!failedRefs.has(head)) selected.push(head);
+        const hasUnvisited = usableRefs.some((ref) => ref !== head && !seenRefs.has(ref) && !failedRefs.has(ref));
+        const failedLimit = hasUnvisited ? MAX_REFS_PER_SENDER_PER_PASS - 1 : MAX_REFS_PER_SENDER_PER_PASS;
         for (const ref of failedRefs) {
-          if (usableRefs.includes(ref) && !selected.includes(ref) && selected.length < MAX_REFS_PER_SENDER_PER_PASS) selected.push(ref);
+          const readyToRetry = batchNumber >= (retryAfter.get(ref) as number);
+          if (selected.length >= failedLimit) break;
+          if (!readyToRetry) continue;
+          selected.push(ref);
         }
         for (let offset = 0; offset < usableRefs.length && selected.length < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
           const ref = usableRefs[(start + offset) % usableRefs.length];
-          if (ref && !seenRefs.has(ref) && !selected.includes(ref)) selected.push(ref);
+          if (ref && !seenRefs.has(ref) && !failedRefs.has(ref) && !selected.includes(ref)) selected.push(ref);
         }
-        if (selected.length < MAX_REFS_PER_SENDER_PER_PASS) {
-          for (let offset = 0; offset < usableRefs.length && selected.length < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
-            const ref = usableRefs[(start + offset) % usableRefs.length];
-            if (ref && !selected.includes(ref)) selected.push(ref);
-          }
-        }
-        if (usableRefs.some((ref) => !seenRefs.has(ref) && !selected.includes(ref))) pendingWork = true;
+        if (usableRefs.some((ref) => !seenRefs.has(ref) && !failedRefs.has(ref) && !selected.includes(ref))) pendingWork = true;
         const lastIndex = usableRefs.indexOf(selected[selected.length - 1] as string);
         refCursorBySender.set(sender, (lastIndex + 1) % usableRefs.length);
         const reads = selected.map((ref) => {
@@ -177,9 +184,13 @@ export async function readVerificationCode(
         while (pending.size > 0 && now() < deadline) {
           const completed = await Promise.race([...pending].map(async (read) => ({ read, outcome: await read.result })));
           pending.delete(completed.read);
-          if (completed.outcome.failed) failedRefs.add(completed.read.ref);
+          if (completed.outcome.failed) {
+            failedRefs.add(completed.read.ref);
+            retryAfter.set(completed.read.ref, batchNumber + 2);
+          }
           else {
             failedRefs.delete(completed.read.ref);
+            retryAfter.delete(completed.read.ref);
             seenRefs.add(completed.read.ref);
           }
           for (const message of completed.outcome.messages) {
@@ -215,8 +226,7 @@ export async function readVerificationCode(
       candidate.subjectIsExact !== false &&
       candidate.subject.trim().length > 0,
     );
-    const hasFailedWork = [...failedRefsBySender.values()].some((refs) => refs.size > 0);
-    if (exactLink && !pendingWork && !hasFailedWork && now() < deadline) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+    if (exactLink && !pendingWork && now() < deadline) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
     if (linkCandidates.length > 0) {
       let candidate: OrcaMessage | undefined;
       for (let offset = 0; offset < linkCandidates.length; offset += 1) {
@@ -238,7 +248,9 @@ export async function readVerificationCode(
           if (now() >= deadline) break;
           const exact = exactMessages?.find((item) => item.ref === candidate.ref);
           if (exact && exact.subjectIsExact !== false && exact.subject.trim().length > 0) {
-            return { kind: "link", sender: candidate.sender, subject: exact.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+            candidate.subject = exact.subject;
+            candidate.subjectIsExact = true;
+            if (!pendingWork) return { kind: "link", sender: candidate.sender, subject: exact.subject.replace(/https?:\/\/\S+/gi, "[link]") };
           }
         } catch {
           // Try the next validated message when Orca cannot retrieve this subject.
