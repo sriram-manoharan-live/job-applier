@@ -1,3 +1,3 @@
-- [low] [src/profile/fingerprint.ts](/Users/srirammanoharan/orca/workspaces/job-applier/sri-32/src/profile/fingerprint.ts:7) — `canonical` removes every property named `answers` or `resumePath`, including nested properties in unknown loose profile data. That can make profiles with different non-answer data produce the same fingerprint. Exclude those fields only at the top level.
+- [medium] src/profile/answers.ts:16 — `saveAnswer` accepts any normalized nonempty key, so a key containing a dot or bracket can create a nested-looking label such as `contact.email`; consumers that interpret these keys as paths may treat it differently from an ordinary answer key. Reject path syntax or define and enforce a single key interpretation across the answers bank and matcher.
 
 VERDICT: CHANGES
