@@ -258,8 +258,8 @@ describe("createOrcaGmailClient", () => {
     const body = "Your verification code is: 482691";
     const split = 12;
     const outputs = [
-      JSON.stringify({ subject: "Thread", messages: [{ from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(0, split), part: { from: 0, to: split, of: body.length } }], nextOffset: 20 }),
-      JSON.stringify({ subject: "Thread", messages: [{ from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(split), part: { from: String(split), to: String(body.length), of: String(body.length) } }] }),
+      JSON.stringify({ subject: "Thread", messages: [{ ref: "message:fragment", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(0, split), part: { from: 0, to: split, of: body.length } }], nextOffset: 20 }),
+      JSON.stringify({ subject: "Thread", messages: [{ ref: "message:fragment", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(split), part: { from: String(split), to: String(body.length), of: String(body.length) } }] }),
     ];
     const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
       callback(null, outputs.shift() ?? "{}");
@@ -283,6 +283,10 @@ describe("createOrcaGmailClient", () => {
         { ref: "gap", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(5), part: { from: 5, to: body.length, of: body.length } },
         { ref: "invalid", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: "bad", part: { from: 2, to: 1, of: 3 } },
       ] }),
+      JSON.stringify({ subject: "Thread", messages: [
+        { from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(0, 4), part: { from: 0, to: 4, of: body.length } },
+        { from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(4), part: { from: 4, to: body.length, of: body.length } },
+      ] }),
     ];
     const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
       callback(null, outputs.shift() ?? "{}");
@@ -290,6 +294,7 @@ describe("createOrcaGmailClient", () => {
     const client = createOrcaGmailClient("fake-orca", fakeExec);
     expect(await client.read("mismatch")).toEqual([]);
     expect(await client.read("gap")).toEqual([]);
+    expect(await client.read("unref")).toEqual([]);
   });
 
   it("does not replace a complete message with a later partial duplicate", async () => {
@@ -312,6 +317,18 @@ describe("createOrcaGmailClient", () => {
     }) as unknown as typeof execFile;
     expect(await createOrcaGmailClient("fake-orca", fakeExec, () => firstPageReturned ? 2 : 0).search("query", 1)).toEqual([
       "thread:one",
+    ]);
+  });
+
+  it("keeps first-page refs when a later search page fails", async () => {
+    let call = 0;
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      call += 1;
+      if (call === 1) callback(null, '{"threads":[{"ref":"thread:first"}],"nextPageToken":"page-2"}');
+      else callback(new Error("later page failed"), "");
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec).search("query")).toEqual([
+      "thread:first",
     ]);
   });
 

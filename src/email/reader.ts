@@ -25,6 +25,7 @@ export interface ReaderOptions {
 const DEFAULT_WINDOW_MS = 180_000;
 const DEFAULT_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 30_000;
+const MAX_SEARCH_MS = 15_000;
 const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
 const withDeadline = async <T>(
@@ -93,9 +94,9 @@ export async function readVerificationCode(
   const deadline = now() + windowMs;
 
   while (now() < deadline) {
-    let linkCandidate: { sender: string; subject: string } | undefined;
+    let linkCandidate: OrcaMessage | undefined;
     for (const sender of config.senders) {
-      const searchTimeout = deadline - now();
+      const searchTimeout = Math.min(deadline - now(), MAX_SEARCH_MS);
       if (searchTimeout <= 0) break;
       let refs: readonly string[];
       try {
@@ -130,14 +131,31 @@ export async function readVerificationCode(
           if (code) return { kind: "code", code };
           if (config.linkPattern) config.linkPattern.lastIndex = 0;
           if (config.linkPattern && config.linkPattern.test(message.body) && LINK_PATTERN.test(message.body)) {
-            if (message.subjectIsExact !== false) {
-              linkCandidate ??= { sender: message.sender, subject: message.subject };
-            }
+            linkCandidate ??= message;
           }
         }
       }
     }
-    if (linkCandidate) return { kind: "link", ...linkCandidate };
+    if (linkCandidate) {
+      if (linkCandidate.subjectIsExact === false && linkCandidate.ref.startsWith("gmail:msg:")) {
+        const remainingMs = deadline - now();
+        if (remainingMs > 0) {
+          try {
+            const exactMessages = await withDeadline(remainingMs, (signal) => options.client.read(
+              linkCandidate.ref, remainingMs, signal,
+            ));
+            const exact = exactMessages?.find((item) => item.ref === linkCandidate.ref);
+            if (exact && exact.subjectIsExact !== false) {
+              return { kind: "link", sender: linkCandidate.sender, subject: exact.subject };
+            }
+          } catch {
+            // The validated link can still be handed off without an unverified subject.
+          }
+        }
+        return { kind: "link", sender: linkCandidate.sender, subject: "Verification link" };
+      }
+      return { kind: "link", sender: linkCandidate.sender, subject: linkCandidate.subject };
+    }
     const remaining = deadline - now();
     if (remaining <= 0) break;
     const waitMs = Math.min(delay, remaining);

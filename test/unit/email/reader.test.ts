@@ -41,7 +41,7 @@ describe("readVerificationCode", () => {
     expect(result).toEqual({ kind: "code", code: "482691" });
     expect(client.search).toHaveBeenCalledWith(
       "from:(verify@ats.example) newer_than:1d",
-      180_000,
+      15_000,
       expect.any(AbortSignal),
     );
   });
@@ -167,8 +167,23 @@ describe("readVerificationCode", () => {
 
   it("reads a verification code through the actual Orca adapter and fake executable", async () => {
     const client = createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca"));
+    const stdout = vi.spyOn(process.stdout, "write");
+    const stderr = vi.spyOn(process.stderr, "write");
+    try {
+      const result = await readVerificationCode(config, trigger, { client });
+      expect(result).toEqual({ kind: "code", code: "482691" });
+      const output = [...stdout.mock.calls, ...stderr.mock.calls].flat().map(String).join("\n");
+      expect(output).not.toContain("Your verification code is: 482691");
+    } finally {
+      stdout.mockRestore();
+      stderr.mockRestore();
+    }
+  });
+
+  it("gets a link subject from the message-scoped Orca JSON response", async () => {
+    const client = createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca-link"));
     expect(await readVerificationCode(config, trigger, { client })).toEqual({
-      kind: "code", code: "482691",
+      kind: "link", sender, subject: "Message-specific subject",
     });
   });
 
@@ -251,7 +266,51 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "link", sender, subject: "Verification subject" });
   });
 
-  it("does not return a link when only the thread-level subject is available", async () => {
+  it("re-reads a message-scoped Orca ref for its exact subject", async () => {
+    const threadMessage = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:123", subjectIsExact: false, subject: "Thread subject",
+    });
+    const exactMessage = { ...threadMessage, subject: "Message subject", subjectIsExact: undefined };
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["gmail:thread:456"]),
+      read: vi.fn(async (ref) => ref === "gmail:thread:456" ? [threadMessage] : [exactMessage]),
+    };
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({
+      kind: "link", sender, subject: "Message subject",
+    });
+    expect(client.read).toHaveBeenCalledTimes(2);
+    expect(client.read).toHaveBeenLastCalledWith("gmail:msg:123", expect.any(Number), expect.any(AbortSignal));
+  });
+
+  it("keeps the validated link result when its message-scoped subject read fails", async () => {
+    const threadMessage = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:123", subjectIsExact: false,
+    });
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["gmail:thread:456"]),
+      read: vi.fn().mockResolvedValueOnce([threadMessage]).mockRejectedValueOnce(new Error("read failed")),
+    };
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({
+      kind: "link", sender, subject: "Verification link",
+    });
+  });
+
+  it("keeps the link handoff when the deadline leaves no time for a subject lookup", async () => {
+    let calls = 0;
+    const threadMessage = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:123", subjectIsExact: false,
+    });
+    expect(await readVerificationCode(config, trigger, {
+      client: {
+        search: vi.fn(async () => ["gmail:thread:456"]),
+        read: vi.fn(async () => [threadMessage]),
+      },
+      pollWindowMs: 1,
+      now: () => (++calls >= 8 ? 1 : 0),
+    })).toEqual({ kind: "link", sender, subject: "Verification link" });
+  });
+
+  it("hands off a validated link without reusing a thread-level subject", async () => {
     let current = 0;
     const item = message("Continue here: https://ats.example/verify?token=synthetic", {
       subjectIsExact: false,
@@ -262,7 +321,7 @@ describe("readVerificationCode", () => {
       pollWindowMs: 1,
       initialDelayMs: 1,
       sleep: async (ms) => { current += ms; },
-    })).toEqual({ kind: "ask-candidate" });
+    })).toEqual({ kind: "link", sender, subject: "Verification link" });
   });
 
   it("backs off and returns ask-candidate at the three-minute deadline", async () => {
@@ -382,11 +441,14 @@ describe("readVerificationCode", () => {
       const resultPromise = readVerificationCode(config, trigger, {
         client,
         now: () => Date.now(),
-        pollWindowMs: 10,
-        initialDelayMs: 10,
+        pollWindowMs: 180_000,
+        initialDelayMs: 1_000,
       });
-      await vi.advanceTimersByTimeAsync(10);
+      await vi.advanceTimersByTimeAsync(180_000);
       expect(await resultPromise).toEqual({ kind: "ask-candidate" });
+      expect(client.search).toHaveBeenCalledTimes(10);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(client.search).toHaveBeenCalledTimes(10);
     } finally {
       vi.useRealTimers();
     }

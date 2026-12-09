@@ -125,7 +125,9 @@ const messageFrom = (
     receivedAt,
     body,
     ...(complete ? {} : { complete: false }),
-    ...(typeof item.subject === "string" ? {} : { subjectIsExact: false }),
+    ...(typeof item.subject === "string" || threadRef.startsWith("gmail:msg:")
+      ? {}
+      : { subjectIsExact: false }),
   };
 };
 
@@ -145,7 +147,13 @@ export function createOrcaGmailClient(
         const args = ["gmail", "search", query, "--limit", "50"];
         if (pageToken) args.push("--page", pageToken);
         args.push("--json");
-        const output = await run(execFile, executable, args, remaining(deadline, now), signal);
+        let output: string;
+        try {
+          output = await run(execFile, executable, args, remaining(deadline, now), signal);
+        } catch (error) {
+          if (refs.size > 0) return [...refs];
+          throw error;
+        }
         const result = parse(output);
         if (!result) return [...refs];
         const rows = Array.isArray(result.threads)
@@ -194,7 +202,8 @@ export function createOrcaGmailClient(
               !Number.isInteger(from) || !Number.isInteger(to) || !Number.isInteger(total) ||
               from < 0 || to <= from || total < to || message.body.length !== to - from
             ) return;
-            const identity = text(item?.ref) ?? `${message.sender}|${message.receivedAt}|${message.subject}`;
+            const identity = text(item?.ref);
+            if (!identity) return;
             const partial = fragments.get(identity) ?? { message, total, chunks: new Map() };
             if (partial.total !== total) return;
             partial.chunks.set(from, { end: to, body: message.body });
