@@ -94,6 +94,7 @@ export async function readVerificationCode(
     0,
     Math.min(options.pollWindowMs ?? DEFAULT_WINDOW_MS, DEFAULT_WINDOW_MS),
   );
+  const finalPassReserveMs = Math.min(FINAL_PASS_RESERVE_MS, Math.max(1, windowMs / 4));
   let delay = Math.max(
     1,
     Math.min(options.initialDelayMs ?? DEFAULT_DELAY_MS, MAX_DELAY_MS),
@@ -101,22 +102,28 @@ export async function readVerificationCode(
   const deadline = now() + windowMs;
   const seenRefsBySender = new Map<string, Set<string>>();
   const refsBySender = new Map<string, readonly string[]>();
+  const batchesSinceSearchBySender = new Map<string, number>();
   const refCursorBySender = new Map<string, number>();
   const linkCandidates: OrcaMessage[] = [];
   let linkCursor = 0;
+  let finalPassStarted = false;
 
   while (now() < deadline) {
+    if (deadline - now() <= finalPassReserveMs) finalPassStarted = true;
     let pendingWork = false;
     for (const sender of config.senders) {
       const seenRefs = seenRefsBySender.get(sender) ?? new Set<string>();
       seenRefsBySender.set(sender, seenRefs);
       const cachedRefs = refsBySender.get(sender);
       const hasCachedWork = cachedRefs?.some((ref) => !seenRefs.has(ref)) ?? false;
+      const batchesSinceSearch = batchesSinceSearchBySender.get(sender) ?? 0;
+      const reuseCached = hasCachedWork && batchesSinceSearch < 2 && deadline - now() > finalPassReserveMs;
       const searchTimeout = Math.min(deadline - now(), options.searchTimeoutMs ?? MAX_SEARCH_MS, MAX_SEARCH_MS);
       if (searchTimeout <= 0) break;
       let refs: readonly string[];
-      if (hasCachedWork && deadline - now() > FINAL_PASS_RESERVE_MS) {
+      if (reuseCached) {
         refs = cachedRefs as readonly string[];
+        batchesSinceSearchBySender.set(sender, batchesSinceSearch + 1);
       } else {
         try {
           const result = await withDeadline(Math.min(deadline - now(), searchTimeout + 250), (signal) => options.client.search(
@@ -126,6 +133,7 @@ export async function readVerificationCode(
           const queuedRefs = cachedRefs?.filter((ref) => !seenRefs.has(ref)) ?? [];
           refs = [...new Set([...freshRefs, ...queuedRefs])];
           refsBySender.set(sender, refs);
+          batchesSinceSearchBySender.set(sender, 0);
         } catch {
           continue;
         }
@@ -193,7 +201,8 @@ export async function readVerificationCode(
     }
     }
     const exactLink = linkCandidates.find((candidate) =>
-      candidate.subjectIsExact !== false && candidate.subject.trim().length > 0,
+      (candidate.subjectIsExact !== false || candidate.ref.startsWith("gmail:thread:")) &&
+      candidate.subject.trim().length > 0,
     );
     if (exactLink && now() < deadline) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
     if (linkCandidates.length > 0) {
@@ -227,10 +236,11 @@ export async function readVerificationCode(
     if (pendingWork) continue;
     const remaining = deadline - now();
     if (remaining <= 0) break;
-    const waitCeiling = remaining <= FINAL_PASS_RESERVE_MS
-      ? Math.min(1_000, remaining)
-      : remaining - FINAL_PASS_RESERVE_MS;
-    const waitMs = Math.max(1, Math.min(delay, waitCeiling));
+    if (finalPassStarted) {
+      await sleep(remaining);
+      break;
+    }
+    const waitMs = Math.max(1, Math.min(delay, remaining - finalPassReserveMs));
     await sleep(waitMs);
     delay = Math.min(delay * 2, MAX_DELAY_MS);
   }

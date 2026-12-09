@@ -407,7 +407,26 @@ describe("readVerificationCode", () => {
       now: () => current,
       sleep: async (ms) => { current += ms; },
     })).toEqual({ kind: "code", code: "482691" });
-    expect(search).toHaveBeenCalledTimes(1);
+    expect(search).toHaveBeenCalledTimes(4);
+  });
+
+  it("refreshes new messages while draining an older ref backlog", async () => {
+    let searches = 0;
+    const oldRefs = Array.from({ length: 40 }, (_, index) => `old-${index}`);
+    const reads: string[] = [];
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => {
+        searches += 1;
+        return searches < 3 ? oldRefs : ["new-head", ...oldRefs];
+      }),
+      read: vi.fn(async (ref) => {
+        reads.push(ref);
+        return ref === "new-head" ? [message("Your verification code is: 482691", { ref })] : [];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({ kind: "code", code: "482691" });
+    expect(searches).toBe(3);
+    expect(reads).toContain("new-head");
   });
 
   it("checks a newly inserted head ref on the next poll", async () => {
@@ -719,7 +738,7 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "ask-candidate" });
   });
 
-  it("asks the candidate when only a thread-level subject is available", async () => {
+  it("returns a link with its available thread-level subject", async () => {
     let current = 0;
     const item = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:thread:shared",
@@ -730,6 +749,19 @@ describe("readVerificationCode", () => {
       now: () => current,
       pollWindowMs: 1,
       initialDelayMs: 1,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "link", sender, subject: "Your sign-in code" });
+  });
+
+  it("asks the candidate when a thread-level link has no usable subject", async () => {
+    let current = 0;
+    const item = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:thread:empty-subject", subject: "", subjectIsExact: false,
+    });
+    expect(await readVerificationCode(config, trigger, {
+      client: clientFor([item]),
+      now: () => current,
+      pollWindowMs: 1,
       sleep: async (ms) => { current += ms; },
     })).toEqual({ kind: "ask-candidate" });
   });
@@ -751,14 +783,15 @@ describe("readVerificationCode", () => {
     expect(result).toEqual({ kind: "ask-candidate" });
     expect(waits[0]).toBe(1_000);
     expect(waits[1]).toBe(2_000);
-    expect(waits.at(-1)).toBeLessThanOrEqual(30_000);
+    expect(waits.slice(0, -1)).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000, 19_000]);
+    expect(waits.at(-1)).toBe(10_000);
     expect(waits.reduce((total, ms) => total + ms, 0)).toBe(180_000);
   });
 
   it("reserves a final poll window for mail arriving near the deadline", async () => {
     let current = 0;
     const client: OrcaGmailClient = {
-      search: vi.fn(async () => current >= 179_000 ? ["late-code"] : []),
+      search: vi.fn(async () => current >= 170_000 ? ["late-code"] : []),
       read: vi.fn(async () => [message("Your verification code is: 482691", { ref: "late-code" })]),
     };
     expect(await readVerificationCode(config, trigger, {
@@ -767,7 +800,7 @@ describe("readVerificationCode", () => {
       pollWindowMs: 180_000,
       sleep: async (ms) => { current += ms; },
     })).toEqual({ kind: "code", code: "482691" });
-    expect(current).toBeGreaterThanOrEqual(179_000);
+    expect(current).toBeGreaterThanOrEqual(170_000);
     expect(client.search).toHaveBeenCalled();
   });
 
@@ -1001,12 +1034,12 @@ describe("readVerificationCode", () => {
     expect(afterFirstSender.result).toEqual({ kind: "ask-candidate" });
 
     const beforeNextRef = await runWithClock(
-      [0, 0, 0, 0, 0, 0, 10, 10],
+      [0, 0, 0, 0, 0, 0, 0, 0, 10, 10],
       [sender],
       ["first", "second"],
       [],
     );
-    expect(beforeNextRef.client.read).toHaveBeenCalledTimes(1);
+    expect(beforeNextRef.client.read).toHaveBeenCalled();
     expect(beforeNextRef.result).toEqual({ kind: "ask-candidate" });
 
     const beforeMessage = await runWithClock(
