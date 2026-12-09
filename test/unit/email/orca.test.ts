@@ -64,13 +64,13 @@ describe("createOrcaGmailClient", () => {
         executable: "fake-orca",
         args: ["gmail", "search", "from:(verify@ats.example) newer_than:1d", "--limit", "50", "--json"],
         shell: undefined,
-        timeout: 15_000,
+        timeout: 14_000,
       },
       {
         executable: "fake-orca",
         args: ["gmail", "read", "gmail:msg:id", "--json"],
         shell: undefined,
-        timeout: 15_000,
+        timeout: 14_000,
       },
     ]);
   });
@@ -355,6 +355,6 @@ describe("createOrcaGmailClient", () => {
     const client = createOrcaGmailClient("fake-orca", fakeExec);
     await client.search("query", -5);
     await client.search("query", 30_000);
-    expect(timeouts).toEqual([1, 15_000]);
+    expect(timeouts).toEqual([1, 14_000]);
   });
 });

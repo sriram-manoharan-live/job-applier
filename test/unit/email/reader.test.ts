@@ -203,6 +203,28 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "code", code: "482691" });
   });
 
+  it("returns a first-page code when a later Orca read page fails", async () => {
+    let readCalls = 0;
+    const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      if (args[1] === "search") {
+        callback(null, '{"threads":[{"ref":"gmail:thread:paged"}]}');
+        return;
+      }
+      readCalls += 1;
+      if (readCalls === 1) {
+        callback(null, JSON.stringify({ subject: "Thread", messages: [
+          { ref: "gmail:msg:code", from: sender, subject: "Code", at: "2026-12-09T12:00:00Z", body: "Your verification code is: 482691" },
+        ], nextOffset: 20 }));
+      } else {
+        callback(new Error("later read page failed"), "");
+      }
+    }) as unknown as typeof execFile;
+    expect(await readVerificationCode(config, trigger, {
+      client: createOrcaGmailClient("fake-orca", fakeExec),
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(readCalls).toBe(2);
+  });
+
   it("returns at the deadline and aborts a client that never settles", async () => {
     let capturedSignal: AbortSignal | undefined;
     const client: OrcaGmailClient = {
@@ -308,6 +330,38 @@ describe("readVerificationCode", () => {
     });
     expect(client.read).toHaveBeenCalledTimes(2);
     expect(client.read).toHaveBeenLastCalledWith("gmail:msg:123", expect.any(Number), expect.any(AbortSignal));
+  });
+
+  it("prefers a later matching link whose subject is exact", async () => {
+    const first = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:first", subjectIsExact: false,
+    });
+    const second = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:second", subject: "Exact second subject",
+    });
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["gmail:thread:links"]),
+      read: vi.fn(async () => [first, second]),
+    };
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({
+      kind: "link", sender, subject: "Exact second subject",
+    });
+    expect(client.read).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps one link candidate for duplicate message refs", async () => {
+    const first = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:duplicate", subject: "First subject",
+    });
+    const second = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:duplicate", subject: "Second subject",
+    });
+    expect(await readVerificationCode(config, trigger, {
+      client: {
+        search: vi.fn(async () => ["gmail:thread:links"]),
+        read: vi.fn(async () => [first, second]),
+      },
+    })).toEqual({ kind: "link", sender, subject: "First subject" });
   });
 
   it("fails closed when its message-scoped subject read fails", async () => {

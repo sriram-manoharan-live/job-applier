@@ -19,7 +19,7 @@ export interface OrcaGmailClient {
 type JsonObject = Record<string, unknown>;
 type ExecFile = typeof nodeExecFile;
 const COMMAND_TIMEOUT_MS = 15_000;
-const MAX_OPERATION_TIMEOUT_MS = 180_000;
+const MAX_OPERATION_TIMEOUT_MS = 14_000;
 
 const object = (value: unknown): JsonObject | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
