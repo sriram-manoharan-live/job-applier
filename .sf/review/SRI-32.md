@@ -1,0 +1,3 @@
+- [medium] src/profile/answers.ts:16 — `saveAnswer` accepts any normalized nonempty key, so a key containing a dot or bracket can create a nested-looking label such as `contact.email`; consumers that interpret these keys as paths may treat it differently from an ordinary answer key. Reject path syntax or define and enforce a single key interpretation across the answers bank and matcher.
+
+VERDICT: CHANGES
