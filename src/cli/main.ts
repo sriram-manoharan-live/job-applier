@@ -53,6 +53,8 @@ function validateCommand(name: keyof typeof commandRegistry, args: string[], old
     if (args.length !== 1) throw new Error('apply requires exactly one http(s) URL');
     if (!/^https?:\/\//i.test(args[0]!)) throw new Error('apply requires exactly one http(s) URL');
   }
+  if (name === 'capture' && !/^https?:\/\//i.test(args[0]!))
+    throw new Error('capture requires exactly one http(s) URL');
   if (name === 'status' && args.length > 1) throw new Error('status accepts at most one appId');
   if (name === 'prune') {
     if (args.length) throw new Error('prune does not accept positional arguments');

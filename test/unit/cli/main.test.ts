@@ -182,7 +182,7 @@ describe('main', () => {
   it('validates all command forms and prune options', async () => {
     const invalid = [
       ['apply'], ['resolve'], ['apply', 'resolve'], ['apply', 'x', 'y'], ['apply', 'ftp://jobs.example/1'], ['apply', 'not-a-url'], ['not-a-url'],
-      ['status', 'a', 'b'], ['resume'], ['capture', 'a', 'b'], ['prune'], ['prune', '--older-than', 'x'], ['prune', 'old', '--older-than', '3'],
+      ['status', 'a', 'b'], ['resume'], ['capture'], ['capture', 'a', 'b'], ['capture', 'not-a-url'], ['prune'], ['prune', '--older-than', 'x'], ['prune', 'old', '--older-than', '3'],
       ['https://jobs.example/1', '--older-than', '3'], ['apply', 'unknown', 'x'],
     ];
     for (const args of invalid) {
