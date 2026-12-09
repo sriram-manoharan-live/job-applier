@@ -1,6 +1,6 @@
 #!/bin/sh
 if [ "$1" = "gmail" ] && [ "$2" = "search" ]; then
-  if [ "$3" != "from:(verify@ats.example) newer_than:1d" ] || [ "$4" != "--json" ]; then
+  if [ "$3" != "from:(verify@ats.example) newer_than:1d" ] || [ "$4" != "--limit" ] || [ "$5" != "50" ] || [ "$6" != "--json" ]; then
     printf '%s\n' 'unexpected synthetic search arguments' >&2
     exit 2
   fi

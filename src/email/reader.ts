@@ -10,6 +10,8 @@ export interface VerificationEmailConfig {
   senders: readonly string[];
   /** Must capture the code in group 1 and anchor the expected wording to a full line. */
   codePattern: RegExp;
+  /** Full-body pattern identifying an ATS verification link message. */
+  linkPattern?: RegExp;
 }
 
 export interface ReaderOptions {
@@ -25,6 +27,24 @@ const DEFAULT_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 30_000;
 const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
+const withDeadline = async <T>(
+  timeoutMs: number,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T | undefined> => {
+  const controller = new AbortController();
+  let timer!: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(undefined);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([run(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 const defaultSleep = (milliseconds: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -73,15 +93,16 @@ export async function readVerificationCode(
   const deadline = now() + windowMs;
 
   while (now() < deadline) {
+    let linkCandidate: { ref: string; sender: string } | undefined;
     for (const sender of config.senders) {
       const searchTimeout = deadline - now();
       if (searchTimeout <= 0) break;
       let refs: readonly string[];
       try {
-        refs = await options.client.search(
-          `from:(${sender}) newer_than:1d`,
-          searchTimeout,
-        );
+        const result = await withDeadline(searchTimeout, (signal) => options.client.search(
+          `from:(${sender}) newer_than:1d`, searchTimeout, signal,
+        ));
+        refs = result ?? [];
       } catch {
         continue;
       }
@@ -91,14 +112,15 @@ export async function readVerificationCode(
         if (readTimeout <= 0) break;
         let messages: readonly OrcaMessage[];
         try {
-          messages = await options.client.read(ref, readTimeout);
+          const result = await withDeadline(readTimeout, (signal) => options.client.read(ref, readTimeout, signal));
+          messages = result ?? [];
         } catch {
           continue;
         }
         if (now() >= deadline) break;
         for (const message of messages) {
           if (now() >= deadline) break;
-          if (
+          if (message.complete === false ||
             message.sender.toLowerCase() !== sender.toLowerCase() ||
             !isAfterTrigger(message, triggerMs)
           ) {
@@ -106,14 +128,26 @@ export async function readVerificationCode(
           }
           const code = codeFrom(message.body, config.codePattern);
           if (code) return { kind: "code", code };
-          if (LINK_PATTERN.test(message.body)) {
-            return {
-              kind: "link",
-              sender: message.sender,
-              subject: message.subject,
-            };
+          if (config.linkPattern) config.linkPattern.lastIndex = 0;
+          if (config.linkPattern && config.linkPattern.test(message.body) && LINK_PATTERN.test(message.body)) {
+            linkCandidate ??= { ref: message.ref, sender: message.sender };
           }
         }
+      }
+    }
+    if (linkCandidate) {
+      const remainingMs = deadline - now();
+      if (remainingMs <= 0) return { kind: "ask-candidate" };
+      try {
+        const result = await withDeadline(remainingMs, (signal) => options.client.read(
+          linkCandidate.ref, remainingMs, signal,
+        ));
+        if (now() < deadline) {
+          const matched = result?.find((item) => item.ref === linkCandidate?.ref);
+          if (matched) return { kind: "link", sender: linkCandidate.sender, subject: matched.subject };
+        }
+      } catch {
+        // A link without a verifiable message subject is left for the candidate flow.
       }
     }
     const remaining = deadline - now();

@@ -1,4 +1,5 @@
 import { execFile as nodeExecFile } from "node:child_process";
+import { performance } from "node:perf_hooks";
 
 export interface OrcaMessage {
   ref: string;
@@ -6,16 +7,18 @@ export interface OrcaMessage {
   subject: string;
   receivedAt: string;
   body: string;
+  complete?: boolean;
 }
 
 export interface OrcaGmailClient {
-  search(query: string, timeoutMs?: number): Promise<readonly string[]>;
-  read(ref: string, timeoutMs?: number): Promise<readonly OrcaMessage[]>;
+  search(query: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly string[]>;
+  read(ref: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly OrcaMessage[]>;
 }
 
 type JsonObject = Record<string, unknown>;
 type ExecFile = typeof nodeExecFile;
 const COMMAND_TIMEOUT_MS = 15_000;
+const MAX_OPERATION_TIMEOUT_MS = 180_000;
 
 const object = (value: unknown): JsonObject | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -50,7 +53,7 @@ const timestamp = (value: unknown): string | undefined => {
 
 const emailAddress = (sender: string): string => {
   const value = sender.trim();
-  const bracketed = value.match(/^[^<>]*<([^<>]+)>$/);
+  const bracketed = value.match(/^[^<>@,]*<([^<>@,]+@[^<>@,]+)>$/);
   return (bracketed?.[1] ?? value).trim();
 };
 
@@ -58,7 +61,8 @@ const run = (
   execFile: ExecFile,
   executable: string,
   args: string[],
-  timeoutMs = COMMAND_TIMEOUT_MS,
+  timeoutMs: number,
+  signal?: AbortSignal,
 ) =>
   new Promise<string>((resolve, reject) => {
     execFile(
@@ -66,8 +70,9 @@ const run = (
       args,
       {
         encoding: "utf8",
-        timeout: Math.max(1, Math.min(timeoutMs, COMMAND_TIMEOUT_MS)),
+        timeout: Math.ceil(Math.max(1, Math.min(timeoutMs, COMMAND_TIMEOUT_MS))),
         maxBuffer: 1_048_576,
+        ...(signal ? { signal } : {}),
       },
       (error, stdout) => {
         if (error) {
@@ -87,58 +92,99 @@ const parse = (raw: string): JsonObject | undefined => {
   }
 };
 
+const operationDeadline = (timeoutMs: number | undefined): number =>
+  performance.now() +
+  Math.max(
+    1,
+    Math.min(timeoutMs ?? COMMAND_TIMEOUT_MS, MAX_OPERATION_TIMEOUT_MS),
+  );
+
+const remaining = (deadline: number): number => deadline - performance.now();
+
+const messageFrom = (
+  threadRef: string,
+  row: unknown,
+  threadSubject: string | undefined,
+): OrcaMessage | undefined => {
+  const item = object(row);
+  if (!item) return undefined;
+  const senderValue = text(item.sender) ?? text(item.from);
+  const sender = senderValue ? emailAddress(senderValue) : undefined;
+  const subject = text(item.subject) ?? threadSubject;
+  // Gmail's Date header is sender-controlled; use only receipt-time fields.
+  const receivedAt = timestamp(item.receivedAt) ?? timestamp(item.at) ?? timestamp(item.internalDate);
+  const body = text(item.body) ?? text(item.text) ?? text(item.snippet);
+  if (!sender || !subject || !receivedAt || !body) return undefined;
+  const messageRef = text(item.ref) ?? threadRef;
+  const complete = item.part === undefined && item.snippet === undefined && typeof item.body === "string";
+  return { ref: messageRef, sender, subject, receivedAt, body, ...(complete ? {} : { complete: false }) };
+};
+
 /** Orca Gmail adapter. Arguments are passed directly to execFile, without a shell. */
 export function createOrcaGmailClient(
   executable = "orca",
   execFile: ExecFile = nodeExecFile,
 ): OrcaGmailClient {
   return {
-    async search(query, timeoutMs) {
-      const output = await run(execFile, executable, [
-        "gmail",
-        "search",
-        query,
-        "--json",
-      ], timeoutMs);
-      const result = parse(output);
-      if (!result) return [];
-      const rows = Array.isArray(result.threads)
-        ? result.threads
-        : Array.isArray(result.messages)
-          ? result.messages
-          : [];
-      return rows.flatMap((row) => {
-        const item = object(row);
-        const ref = text(item?.ref) ?? text(item?.id);
-        return ref ? [ref] : [];
-      });
+    async search(query, timeoutMs, signal) {
+      const deadline = operationDeadline(timeoutMs);
+      const refs = new Set<string>();
+      const seenTokens = new Set<string>();
+      let pageToken: string | undefined;
+      while (remaining(deadline) > 0) {
+        const args = ["gmail", "search", query, "--limit", "50"];
+        if (pageToken) args.push("--page", pageToken);
+        args.push("--json");
+        const output = await run(execFile, executable, args, remaining(deadline), signal);
+        const result = parse(output);
+        if (!result) return [...refs];
+        const rows = Array.isArray(result.threads)
+          ? result.threads
+          : Array.isArray(result.messages)
+            ? result.messages
+            : [];
+        for (const row of rows) {
+          const item = object(row);
+          const ref = text(item?.ref) ?? text(item?.id);
+          if (ref) refs.add(ref);
+        }
+        const next = text(result.nextPageToken);
+        if (!next || seenTokens.has(next)) return [...refs];
+        seenTokens.add(next);
+        pageToken = next;
+      }
+      return [...refs];
     },
-    async read(ref, timeoutMs) {
-      const output = await run(execFile, executable, [
-        "gmail",
-        "read",
-        ref,
-        "--json",
-      ], timeoutMs);
-      const result = parse(output);
-      const rows = Array.isArray(result?.messages)
-        ? result.messages
-        : [result];
-      return rows.flatMap((row) => {
-        const item = object(row);
-        if (!item) return [];
-        const senderValue = text(item.sender) ?? text(item.from);
-        const sender = senderValue ? emailAddress(senderValue) : undefined;
-        const subject = text(item.subject) ?? text(result?.subject);
-        const receivedAt =
-          timestamp(item.receivedAt) ??
-          timestamp(item.at) ??
-          timestamp(item.date) ??
-          timestamp(item.internalDate);
-        const body = text(item.body) ?? text(item.text) ?? text(item.snippet);
-        if (!sender || !subject || !receivedAt || !body) return [];
-        return [{ ref, sender, subject, receivedAt, body }];
-      });
+    async read(ref, timeoutMs, signal) {
+      const deadline = operationDeadline(timeoutMs);
+      const messages = new Map<string, OrcaMessage>();
+      const seenOffsets = new Set<string>();
+      let subject: string | undefined;
+      let offset: string | undefined;
+      while (remaining(deadline) > 0) {
+        const args = ["gmail", "read", ref];
+        if (offset) args.push("--offset", offset);
+        args.push("--json");
+        const output = await run(execFile, executable, args, remaining(deadline), signal);
+        const result = parse(output);
+        if (!result) break;
+        subject ??= text(result.subject);
+        const rows = Array.isArray(result.messages) ? result.messages : [result];
+        rows.forEach((row, index) => {
+          const message = messageFrom(ref, row, subject);
+          if (!message) return;
+          const key = message.ref || `${ref}:${index}`;
+          const prior = messages.get(key);
+          if (!prior || message.complete) messages.set(key, message);
+        });
+        const nextOffset = result.nextOffset;
+        if (typeof nextOffset !== "string" && typeof nextOffset !== "number") break;
+        const next = String(nextOffset);
+        if (!next || seenOffsets.has(next)) break;
+        seenOffsets.add(next);
+        offset = next;
+      }
+      return [...messages.values()];
     },
   };
 }

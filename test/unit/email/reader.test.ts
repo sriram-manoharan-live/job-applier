@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { resolve } from "node:path";
+import { createOrcaGmailClient } from "../../../src/email/orca.ts";
 import {
   readVerificationCode,
   type OrcaGmailClient,
@@ -9,6 +11,7 @@ const sender = "verify@ats.example";
 const config = {
   senders: [sender],
   codePattern: /^Your verification code is: (\d{6})$/,
+  linkPattern: /^Continue here: https:\/\/ats\.example\/verify\?token=[A-Za-z0-9]+$/,
 };
 const trigger = Date.parse("2026-12-09T11:59:00.000Z");
 const message = (body: string, overrides: Partial<OrcaMessage> = {}): OrcaMessage => ({
@@ -38,6 +41,7 @@ describe("readVerificationCode", () => {
     expect(client.search).toHaveBeenCalledWith(
       "from:(verify@ats.example) newer_than:1d",
       180_000,
+      expect.any(AbortSignal),
     );
   });
 
@@ -134,6 +138,7 @@ describe("readVerificationCode", () => {
   });
 
   it("returns link metadata only and never fetches the link", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
     const client = clientFor([
       message("Continue here: https://ats.example/verify?token=synthetic"),
     ]);
@@ -143,8 +148,132 @@ describe("readVerificationCode", () => {
       sender,
       subject: "Your sign-in code",
     });
-    expect(client.read).toHaveBeenCalledTimes(1);
+    expect(client.read).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(result)).not.toContain("https://");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("prefers a later verification code to an unrelated link in the same thread", async () => {
+    const client = clientFor([
+      message("Help: https://ats.example/help", { ref: "gmail:msg:help" }),
+      message("Your verification code is: 482691", { ref: "gmail:msg:code" }),
+    ]);
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({
+      kind: "code", code: "482691",
+    });
+  });
+
+  it("reads a verification code through the actual Orca adapter and fake executable", async () => {
+    const client = createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca"));
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({
+      kind: "code", code: "482691",
+    });
+  });
+
+  it("returns at the deadline and aborts a client that never settles", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    const client: OrcaGmailClient = {
+      search: vi.fn((_query, _timeout, signal) => {
+        capturedSignal = signal;
+        return new Promise<readonly string[]>(() => {});
+      }),
+      read: vi.fn(async () => []),
+    };
+    const started = Date.now();
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 10,
+    })).toEqual({ kind: "ask-candidate" });
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+
+  it("returns ask-candidate when a read never settles", async () => {
+    let readSignal: AbortSignal | undefined;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["gmail:msg:pending"]),
+      read: vi.fn((_ref, _timeout, signal) => {
+        readSignal = signal;
+        return new Promise<readonly OrcaMessage[]>(() => {});
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 10,
+    })).toEqual({ kind: "ask-candidate" });
+    expect(readSignal?.aborted).toBe(true);
+  });
+
+  it("does not classify arbitrary URLs as verification links without a link pattern", async () => {
+    let current = 0;
+    const result = await readVerificationCode(
+      { senders: [sender], codePattern: config.codePattern },
+      trigger,
+      {
+        client: clientFor([message("Help: https://ats.example/help")]),
+        now: () => current,
+        pollWindowMs: 1,
+        initialDelayMs: 1,
+        sleep: async (ms) => { current += ms; },
+      },
+    );
+    expect(result).toEqual({ kind: "ask-candidate" });
+  });
+
+  it("fails closed if exact-message subject lookup fails", async () => {
+    let current = 0;
+    const candidate = message("Continue here: https://ats.example/verify?token=synthetic");
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => [candidate.ref]),
+      read: vi.fn()
+        .mockResolvedValueOnce([candidate])
+        .mockRejectedValueOnce(new Error("read failed")),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 1,
+      initialDelayMs: 1,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "ask-candidate" });
+  });
+
+  it("stops when the deadline expires before exact-link subject lookup", async () => {
+    let calls = 0;
+    const candidate = message("Continue here: https://ats.example/verify?token=synthetic");
+    const client = clientFor([candidate]);
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 1,
+      now: () => (++calls >= 8 ? 1 : 0),
+    })).toEqual({ kind: "ask-candidate" });
+    expect(client.read).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards an exact-link lookup that finishes after the deadline", async () => {
+    let calls = 0;
+    const candidate = message("Continue here: https://ats.example/verify?token=synthetic");
+    const client = clientFor([candidate]);
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 1,
+      now: () => (++calls >= 9 ? 1 : 0),
+    })).toEqual({ kind: "ask-candidate" });
+  });
+
+  it("does not return a link if the exact-message read returns no matching message", async () => {
+    let calls = 0;
+    const candidate = message("Continue here: https://ats.example/verify?token=synthetic");
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => [candidate.ref]),
+      read: vi.fn().mockResolvedValueOnce([candidate]).mockResolvedValueOnce([]),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 1,
+      now: () => (++calls >= 10 ? 1 : 0),
+    })).toEqual({ kind: "ask-candidate" });
   });
 
   it("backs off and returns ask-candidate at the three-minute deadline", async () => {
@@ -247,7 +376,7 @@ describe("readVerificationCode", () => {
       },
     );
     expect(result).toEqual({ kind: "ask-candidate" });
-    expect(client.read).toHaveBeenCalledWith("gmail:msg:bad", 1);
+    expect(client.read).toHaveBeenCalledWith("gmail:msg:bad", 1, expect.any(AbortSignal));
     expect(JSON.stringify(result)).not.toContain(secretBody);
   });
 
