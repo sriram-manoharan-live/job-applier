@@ -100,6 +100,7 @@ export async function readVerificationCode(
   );
   const deadline = now() + windowMs;
   const seenRefsBySender = new Map<string, Set<string>>();
+  const refsBySender = new Map<string, readonly string[]>();
   const refCursorBySender = new Map<string, number>();
   const linkCandidates: OrcaMessage[] = [];
   let linkCursor = 0;
@@ -107,22 +108,31 @@ export async function readVerificationCode(
   while (now() < deadline) {
     let pendingWork = false;
     for (const sender of config.senders) {
+      const seenRefs = seenRefsBySender.get(sender) ?? new Set<string>();
+      seenRefsBySender.set(sender, seenRefs);
+      const cachedRefs = refsBySender.get(sender);
+      const hasCachedWork = cachedRefs?.some((ref) => !seenRefs.has(ref)) ?? false;
       const searchTimeout = Math.min(deadline - now(), options.searchTimeoutMs ?? MAX_SEARCH_MS, MAX_SEARCH_MS);
       if (searchTimeout <= 0) break;
       let refs: readonly string[];
-      try {
-        const result = await withDeadline(Math.min(deadline - now(), searchTimeout + 250), (signal) => options.client.search(
-          `from:(${sender}) newer_than:1d`, searchTimeout, signal,
-        ));
-        refs = result ?? [];
-      } catch {
-        continue;
+      if (hasCachedWork && deadline - now() > FINAL_PASS_RESERVE_MS) {
+        refs = cachedRefs as readonly string[];
+      } else {
+        try {
+          const result = await withDeadline(Math.min(deadline - now(), searchTimeout + 250), (signal) => options.client.search(
+            `from:(${sender}) newer_than:1d`, searchTimeout, signal,
+          ));
+          const freshRefs = result ?? [];
+          const queuedRefs = cachedRefs?.filter((ref) => !seenRefs.has(ref)) ?? [];
+          refs = [...new Set([...freshRefs, ...queuedRefs])];
+          refsBySender.set(sender, refs);
+        } catch {
+          continue;
+        }
       }
       if (now() >= deadline) break;
       const usableRefs = refs.filter((ref): ref is string => typeof ref === "string" && ref.length > 0);
       if (usableRefs.length > 0) {
-        const seenRefs = seenRefsBySender.get(sender) ?? new Set<string>();
-        seenRefsBySender.set(sender, seenRefs);
         const selected = [usableRefs[0] as string];
         const start = (refCursorBySender.get(sender) ?? 0) % usableRefs.length;
         for (let offset = 0; offset < usableRefs.length && selected.length < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
@@ -164,13 +174,12 @@ export async function readVerificationCode(
               for (const read of pending) read.controller.abort();
               return { kind: "code", code };
             }
-            const hasLink = LINK_PATTERN.test(message.body) || (message.links?.some((link) => LINK_PATTERN.test(link.url)) ?? false);
             const linkPattern = config.linkPattern && new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""));
-            const expectedLinkText = linkPattern && (
-              linkPattern.test(message.body) ||
-              (message.links ?? []).some((link) => linkPattern.test(`${link.text ?? ""} ${link.url}`))
+            const expectedLink = linkPattern && (
+              (LINK_PATTERN.test(message.body) && linkPattern.test(message.body)) ||
+              (message.links ?? []).some((link) => LINK_PATTERN.test(link.url) && linkPattern.test(`${link.text ?? ""} ${link.url}`))
             );
-            if (linkPattern && expectedLinkText && hasLink) {
+            if (linkPattern && expectedLink) {
               const duplicate = linkCandidates.findIndex((candidate) => candidate.ref === message.ref);
               if (duplicate < 0) linkCandidates.push(message);
               else if (

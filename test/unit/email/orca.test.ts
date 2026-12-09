@@ -163,6 +163,20 @@ describe("createOrcaGmailClient", () => {
     }]);
   });
 
+  it("replaces a partial row with a later complete duplicate", async () => {
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, JSON.stringify({ messages: [
+        { ref: "gmail:msg:dup", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", snippet: "Your verification" },
+        { ref: "gmail:msg:dup", from: "verify@ats.example", authenticatedSender: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Your verification code is: 123456" },
+      ] }));
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec).read("gmail:thread:dup")).toMatchObject([{
+      ref: "gmail:msg:dup",
+      body: "Your verification code is: 123456",
+      authenticatedSender: "verify@ats.example",
+    }]);
+  });
+
   it("normalizes Orca timestamps in ISO, epoch-seconds, and epoch-milliseconds form", async () => {
     const rows = [
       { ref: "msg-1", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: "text" },

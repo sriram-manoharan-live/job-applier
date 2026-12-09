@@ -249,7 +249,7 @@ export function createOrcaGmailClient(
           }
           const key = text(item?.ref) ?? `${offset ?? "first"}:${index}`;
           const prior = messages.get(key);
-          if (!prior || message.complete) messages.set(key, message);
+          if (!prior || prior.complete === false || message.complete === true) messages.set(key, message);
         });
         const nextOffset = result.nextOffset;
         if (typeof nextOffset !== "string" && typeof nextOffset !== "number") break;

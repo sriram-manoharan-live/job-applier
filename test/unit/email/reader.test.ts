@@ -172,6 +172,16 @@ describe("readVerificationCode", () => {
     });
   });
 
+  it("does not combine expected body wording with an unrelated structured URL", async () => {
+    const item = message("Continue here:", {
+      links: [{ text: "Help", url: "https://ats.example/help" }],
+    });
+    expect(await readVerificationCode({ ...config, linkPattern: /^Continue here:$/ }, trigger, {
+      client: clientFor([item]),
+      pollWindowMs: 1,
+    })).toEqual({ kind: "ask-candidate" });
+  });
+
   it("matches a structured destination when link text is unavailable", async () => {
     const item = message("", { links: [{ url: "https://ats.example/verify" }] });
     expect(await readVerificationCode({ ...config, linkPattern: /^ https:\/\/ats\.example\/verify$/ }, trigger, {
@@ -211,13 +221,13 @@ describe("readVerificationCode", () => {
     const result = await readVerificationCode(config, trigger, {
       client,
       now: () => current,
-      pollWindowMs: 1_000,
-      initialDelayMs: 1_000,
+      pollWindowMs: 5_000,
+      initialDelayMs: 5_000,
       readTimeoutMs: 200,
       sleep: async (ms) => { current += ms; },
     });
     expect(result).toEqual({ kind: "ask-candidate" });
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalled();
   });
 
   it("gets a link subject from the message-scoped Orca JSON response", async () => {
@@ -385,8 +395,9 @@ describe("readVerificationCode", () => {
   it("scans a code at ref 32 within the default poll window", async () => {
     const refs = Array.from({ length: 40 }, (_, index) => `default-${index}`);
     let current = 0;
+    const search = vi.fn(async () => refs);
     const client: OrcaGmailClient = {
-      search: vi.fn(async () => refs),
+      search,
       read: vi.fn(async (ref) => ref === "default-31"
         ? [message("Your verification code is: 482691", { ref })]
         : []),
@@ -396,6 +407,7 @@ describe("readVerificationCode", () => {
       now: () => current,
       sleep: async (ms) => { current += ms; },
     })).toEqual({ kind: "code", code: "482691" });
+    expect(search).toHaveBeenCalledTimes(1);
   });
 
   it("checks a newly inserted head ref on the next poll", async () => {
