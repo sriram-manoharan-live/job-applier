@@ -93,7 +93,7 @@ export async function readVerificationCode(
   const deadline = now() + windowMs;
 
   while (now() < deadline) {
-    let linkCandidate: { ref: string; sender: string } | undefined;
+    let linkCandidate: { sender: string; subject: string } | undefined;
     for (const sender of config.senders) {
       const searchTimeout = deadline - now();
       if (searchTimeout <= 0) break;
@@ -130,26 +130,14 @@ export async function readVerificationCode(
           if (code) return { kind: "code", code };
           if (config.linkPattern) config.linkPattern.lastIndex = 0;
           if (config.linkPattern && config.linkPattern.test(message.body) && LINK_PATTERN.test(message.body)) {
-            linkCandidate ??= { ref: message.ref, sender: message.sender };
+            if (message.subjectIsExact !== false) {
+              linkCandidate ??= { sender: message.sender, subject: message.subject };
+            }
           }
         }
       }
     }
-    if (linkCandidate) {
-      const remainingMs = deadline - now();
-      if (remainingMs <= 0) return { kind: "ask-candidate" };
-      try {
-        const result = await withDeadline(remainingMs, (signal) => options.client.read(
-          linkCandidate.ref, remainingMs, signal,
-        ));
-        if (now() < deadline) {
-          const matched = result?.find((item) => item.ref === linkCandidate?.ref);
-          if (matched) return { kind: "link", sender: linkCandidate.sender, subject: matched.subject };
-        }
-      } catch {
-        // A link without a verifiable message subject is left for the candidate flow.
-      }
-    }
+    if (linkCandidate) return { kind: "link", ...linkCandidate };
     const remaining = deadline - now();
     if (remaining <= 0) break;
     const waitMs = Math.min(delay, remaining);

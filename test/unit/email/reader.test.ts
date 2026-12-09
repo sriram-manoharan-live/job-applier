@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
 import { createOrcaGmailClient } from "../../../src/email/orca.ts";
+import { execFile } from "node:child_process";
 import {
   readVerificationCode,
   type OrcaGmailClient,
@@ -148,7 +149,7 @@ describe("readVerificationCode", () => {
       sender,
       subject: "Your sign-in code",
     });
-    expect(client.read).toHaveBeenCalledTimes(2);
+    expect(client.read).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(result)).not.toContain("https://");
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
@@ -169,6 +170,22 @@ describe("readVerificationCode", () => {
     expect(await readVerificationCode(config, trigger, { client })).toEqual({
       kind: "code", code: "482691",
     });
+  });
+
+  it("keeps an unreferenced code message when a later thread reply follows", async () => {
+    const outputs = [
+      '{"threads":[{"ref":"gmail:thread:reply"}]}',
+      JSON.stringify({ subject: "Thread subject", messages: [
+        { from: sender, subject: "Verification code", at: "2026-12-09T12:00:00Z", body: "Your verification code is: 482691" },
+        { from: sender, subject: "Unrelated reply", at: "2026-12-09T12:00:01Z", body: "Thanks" },
+      ] }),
+    ];
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, outputs.shift() ?? "{}");
+    }) as unknown as typeof execFile;
+    expect(await readVerificationCode(config, trigger, {
+      client: createOrcaGmailClient("fake-orca", fakeExec),
+    })).toEqual({ kind: "code", code: "482691" });
   });
 
   it("returns at the deadline and aborts a client that never settles", async () => {
@@ -221,58 +238,30 @@ describe("readVerificationCode", () => {
     expect(result).toEqual({ kind: "ask-candidate" });
   });
 
-  it("fails closed if exact-message subject lookup fails", async () => {
-    let current = 0;
-    const candidate = message("Continue here: https://ats.example/verify?token=synthetic");
-    const client: OrcaGmailClient = {
-      search: vi.fn(async () => [candidate.ref]),
-      read: vi.fn()
-        .mockResolvedValueOnce([candidate])
-        .mockRejectedValueOnce(new Error("read failed")),
-    };
+  it("uses the subject from the same matching message when rows share a thread ref", async () => {
+    const older = message("Earlier notice", { ref: "gmail:thread:shared", subject: "Old subject" });
+    const match = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:thread:shared", subject: "Verification subject",
+    });
     expect(await readVerificationCode(config, trigger, {
-      client,
+      client: {
+        search: vi.fn(async () => ["gmail:thread:shared"]),
+        read: vi.fn(async () => [older, match]),
+      },
+    })).toEqual({ kind: "link", sender, subject: "Verification subject" });
+  });
+
+  it("does not return a link when only the thread-level subject is available", async () => {
+    let current = 0;
+    const item = message("Continue here: https://ats.example/verify?token=synthetic", {
+      subjectIsExact: false,
+    });
+    expect(await readVerificationCode(config, trigger, {
+      client: clientFor([item]),
       now: () => current,
       pollWindowMs: 1,
       initialDelayMs: 1,
       sleep: async (ms) => { current += ms; },
-    })).toEqual({ kind: "ask-candidate" });
-  });
-
-  it("stops when the deadline expires before exact-link subject lookup", async () => {
-    let calls = 0;
-    const candidate = message("Continue here: https://ats.example/verify?token=synthetic");
-    const client = clientFor([candidate]);
-    expect(await readVerificationCode(config, trigger, {
-      client,
-      pollWindowMs: 1,
-      now: () => (++calls >= 8 ? 1 : 0),
-    })).toEqual({ kind: "ask-candidate" });
-    expect(client.read).toHaveBeenCalledTimes(1);
-  });
-
-  it("discards an exact-link lookup that finishes after the deadline", async () => {
-    let calls = 0;
-    const candidate = message("Continue here: https://ats.example/verify?token=synthetic");
-    const client = clientFor([candidate]);
-    expect(await readVerificationCode(config, trigger, {
-      client,
-      pollWindowMs: 1,
-      now: () => (++calls >= 9 ? 1 : 0),
-    })).toEqual({ kind: "ask-candidate" });
-  });
-
-  it("does not return a link if the exact-message read returns no matching message", async () => {
-    let calls = 0;
-    const candidate = message("Continue here: https://ats.example/verify?token=synthetic");
-    const client: OrcaGmailClient = {
-      search: vi.fn(async () => [candidate.ref]),
-      read: vi.fn().mockResolvedValueOnce([candidate]).mockResolvedValueOnce([]),
-    };
-    expect(await readVerificationCode(config, trigger, {
-      client,
-      pollWindowMs: 1,
-      now: () => (++calls >= 10 ? 1 : 0),
     })).toEqual({ kind: "ask-candidate" });
   });
 
@@ -354,6 +343,8 @@ describe("readVerificationCode", () => {
 
   it("skips failed searches and reads without returning their error text", async () => {
     const secretBody = "PRIVATE-BODY-CONTENT";
+    const stderr = vi.spyOn(process.stderr, "write");
+    const stdout = vi.spyOn(process.stdout, "write");
     const client: OrcaGmailClient = {
       search: vi
         .fn()
@@ -378,6 +369,10 @@ describe("readVerificationCode", () => {
     expect(result).toEqual({ kind: "ask-candidate" });
     expect(client.read).toHaveBeenCalledWith("gmail:msg:bad", 1, expect.any(AbortSignal));
     expect(JSON.stringify(result)).not.toContain(secretBody);
+    const output = [...stderr.mock.calls, ...stdout.mock.calls].flat().map(String).join("\n");
+    expect(output).not.toContain(secretBody);
+    stderr.mockRestore();
+    stdout.mockRestore();
   });
 
   it("uses the default sleep function", async () => {

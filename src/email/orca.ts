@@ -8,6 +8,7 @@ export interface OrcaMessage {
   receivedAt: string;
   body: string;
   complete?: boolean;
+  subjectIsExact?: boolean;
 }
 
 export interface OrcaGmailClient {
@@ -92,14 +93,14 @@ const parse = (raw: string): JsonObject | undefined => {
   }
 };
 
-const operationDeadline = (timeoutMs: number | undefined): number =>
-  performance.now() +
+const operationDeadline = (timeoutMs: number | undefined, now: () => number): number =>
+  now() +
   Math.max(
     1,
     Math.min(timeoutMs ?? COMMAND_TIMEOUT_MS, MAX_OPERATION_TIMEOUT_MS),
   );
 
-const remaining = (deadline: number): number => deadline - performance.now();
+const remaining = (deadline: number, now: () => number): number => deadline - now();
 
 const messageFrom = (
   threadRef: string,
@@ -117,25 +118,34 @@ const messageFrom = (
   if (!sender || !subject || !receivedAt || !body) return undefined;
   const messageRef = text(item.ref) ?? threadRef;
   const complete = item.part === undefined && item.snippet === undefined && typeof item.body === "string";
-  return { ref: messageRef, sender, subject, receivedAt, body, ...(complete ? {} : { complete: false }) };
+  return {
+    ref: messageRef,
+    sender,
+    subject,
+    receivedAt,
+    body,
+    ...(complete ? {} : { complete: false }),
+    ...(typeof item.subject === "string" ? {} : { subjectIsExact: false }),
+  };
 };
 
 /** Orca Gmail adapter. Arguments are passed directly to execFile, without a shell. */
 export function createOrcaGmailClient(
   executable = "orca",
   execFile: ExecFile = nodeExecFile,
+  now: () => number = () => performance.now(),
 ): OrcaGmailClient {
   return {
     async search(query, timeoutMs, signal) {
-      const deadline = operationDeadline(timeoutMs);
+      const deadline = operationDeadline(timeoutMs, now);
       const refs = new Set<string>();
       const seenTokens = new Set<string>();
       let pageToken: string | undefined;
-      while (remaining(deadline) > 0) {
+      while (remaining(deadline, now) > 0) {
         const args = ["gmail", "search", query, "--limit", "50"];
         if (pageToken) args.push("--page", pageToken);
         args.push("--json");
-        const output = await run(execFile, executable, args, remaining(deadline), signal);
+        const output = await run(execFile, executable, args, remaining(deadline, now), signal);
         const result = parse(output);
         if (!result) return [...refs];
         const rows = Array.isArray(result.threads)
@@ -156,16 +166,17 @@ export function createOrcaGmailClient(
       return [...refs];
     },
     async read(ref, timeoutMs, signal) {
-      const deadline = operationDeadline(timeoutMs);
+      const deadline = operationDeadline(timeoutMs, now);
       const messages = new Map<string, OrcaMessage>();
+      const fragments = new Map<string, { message: OrcaMessage; total: number; chunks: Map<number, { end: number; body: string }> }>();
       const seenOffsets = new Set<string>();
       let subject: string | undefined;
       let offset: string | undefined;
-      while (remaining(deadline) > 0) {
+      while (remaining(deadline, now) > 0) {
         const args = ["gmail", "read", ref];
         if (offset) args.push("--offset", offset);
         args.push("--json");
-        const output = await run(execFile, executable, args, remaining(deadline), signal);
+        const output = await run(execFile, executable, args, remaining(deadline, now), signal);
         const result = parse(output);
         if (!result) break;
         subject ??= text(result.subject);
@@ -173,7 +184,35 @@ export function createOrcaGmailClient(
         rows.forEach((row, index) => {
           const message = messageFrom(ref, row, subject);
           if (!message) return;
-          const key = message.ref || `${ref}:${index}`;
+          const item = object(row);
+          const part = object(item?.part);
+          if (part) {
+            const from = typeof part.from === "number" ? part.from : Number(part.from);
+            const to = typeof part.to === "number" ? part.to : Number(part.to);
+            const total = typeof part.of === "number" ? part.of : Number(part.of);
+            if (
+              !Number.isInteger(from) || !Number.isInteger(to) || !Number.isInteger(total) ||
+              from < 0 || to <= from || total < to || message.body.length !== to - from
+            ) return;
+            const identity = text(item?.ref) ?? `${message.sender}|${message.receivedAt}|${message.subject}`;
+            const partial = fragments.get(identity) ?? { message, total, chunks: new Map() };
+            if (partial.total !== total) return;
+            partial.chunks.set(from, { end: to, body: message.body });
+            fragments.set(identity, partial);
+            const chunks = [...partial.chunks.entries()].sort(([a], [b]) => a - b);
+            let cursor = 0;
+            let assembled = "";
+            for (const [start, chunk] of chunks) {
+              if (start !== cursor) break;
+              assembled += chunk.body;
+              cursor = chunk.end;
+            }
+            if (cursor === total && assembled.length === total) {
+              messages.set(identity, { ...message, body: assembled, complete: true });
+            }
+            return;
+          }
+          const key = text(item?.ref) ?? `${offset ?? "first"}:${index}`;
           const prior = messages.get(key);
           if (!prior || message.complete) messages.set(key, message);
         });

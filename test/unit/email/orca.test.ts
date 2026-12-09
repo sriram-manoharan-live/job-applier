@@ -16,6 +16,7 @@ describe("createOrcaGmailClient", () => {
       subject: "Your sign-in code",
       receivedAt: "2026-12-09T12:00:00.000Z",
       body: "Your verification code is: 482691",
+      subjectIsExact: false,
     }]);
     await expect(client.search("wrong-query")).rejects.toThrow(
       "Orca Gmail command failed",
@@ -242,11 +243,74 @@ describe("createOrcaGmailClient", () => {
     expect(messages[0]?.body).toBe("Complete body");
   });
 
-  it("stops pagination when the operation deadline expires", async () => {
+  it("preserves each message without an individual ref", async () => {
     const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
-      setTimeout(() => callback(null, '{"threads":[{"ref":"thread:one"}],"nextPageToken":"page-2"}'), 5);
+      callback(null, JSON.stringify({ subject: "Thread", messages: [
+        { from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: "Your verification code is: 482691" },
+        { from: "verify@ats.example", subject: "Reply", at: "2026-12-09T12:00:01Z", body: "A later unrelated reply" },
+      ] }));
     }) as unknown as typeof execFile;
-    expect(await createOrcaGmailClient("fake-orca", fakeExec).search("query", 1)).toEqual([
+    const messages = await createOrcaGmailClient("fake-orca", fakeExec).read("thread");
+    expect(messages.map(({ subject }) => subject)).toEqual(["Code", "Reply"]);
+  });
+
+  it("assembles contiguous body fragments across read offsets", async () => {
+    const body = "Your verification code is: 482691";
+    const split = 12;
+    const outputs = [
+      JSON.stringify({ subject: "Thread", messages: [{ from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(0, split), part: { from: 0, to: split, of: body.length } }], nextOffset: 20 }),
+      JSON.stringify({ subject: "Thread", messages: [{ from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(split), part: { from: String(split), to: String(body.length), of: String(body.length) } }] }),
+    ];
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, outputs.shift() ?? "{}");
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec).read("thread")).toMatchObject([{
+      body, complete: true,
+    }]);
+  });
+
+  it("ignores inconsistent and noncontiguous fragments", async () => {
+    const body = "Your code is here";
+    const outputs = [
+      JSON.stringify({ subject: "Thread", messages: [
+        { ref: "mismatch", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(0, 4), part: { from: 0, to: 4, of: body.length } },
+      ], nextOffset: 10 }),
+      JSON.stringify({ subject: "Thread", messages: [
+        { ref: "mismatch", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(4, 8), part: { from: 4, to: 8, of: body.length + 1 } },
+      ] }),
+      JSON.stringify({ subject: "Thread", messages: [
+        { ref: "gap", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(0, 4), part: { from: 0, to: 4, of: body.length } },
+        { ref: "gap", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: body.slice(5), part: { from: 5, to: body.length, of: body.length } },
+        { ref: "invalid", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: "bad", part: { from: 2, to: 1, of: 3 } },
+      ] }),
+    ];
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, outputs.shift() ?? "{}");
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
+    expect(await client.read("mismatch")).toEqual([]);
+    expect(await client.read("gap")).toEqual([]);
+  });
+
+  it("does not replace a complete message with a later partial duplicate", async () => {
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, JSON.stringify({ subject: "Thread", messages: [
+        { ref: "shared", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: "Complete" },
+        { ref: "shared", from: "verify@ats.example", subject: "Code", at: "2026-12-09T12:00:00Z", body: "fragment", snippet: "fragment" },
+      ] }));
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec).read("thread")).toMatchObject([
+      { body: "Complete" },
+    ]);
+  });
+
+  it("stops pagination when the operation deadline expires", async () => {
+    let firstPageReturned = false;
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      firstPageReturned = true;
+      callback(null, '{"threads":[{"ref":"thread:one"}],"nextPageToken":"page-2"}');
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec, () => firstPageReturned ? 2 : 0).search("query", 1)).toEqual([
       "thread:one",
     ]);
   });
