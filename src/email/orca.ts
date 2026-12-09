@@ -184,7 +184,13 @@ export function createOrcaGmailClient(
         const args = ["gmail", "read", ref];
         if (offset) args.push("--offset", offset);
         args.push("--json");
-        const output = await run(execFile, executable, args, remaining(deadline, now), signal);
+        let output: string;
+        try {
+          output = await run(execFile, executable, args, remaining(deadline, now), signal);
+        } catch (error) {
+          if (messages.size > 0) return [...messages.values()];
+          throw error;
+        }
         const result = parse(output);
         if (!result) break;
         subject ??= text(result.subject);

@@ -41,7 +41,7 @@ describe("readVerificationCode", () => {
     expect(result).toEqual({ kind: "code", code: "482691" });
     expect(client.search).toHaveBeenCalledWith(
       "from:(verify@ats.example) newer_than:1d",
-      15_000,
+      30_000,
       expect.any(AbortSignal),
     );
   });
@@ -237,6 +237,34 @@ describe("readVerificationCode", () => {
     expect(readSignal?.aborted).toBe(true);
   });
 
+  it("checks later refs after an independently capped thread read", async () => {
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["slow-thread", "code-thread"]),
+      read: vi.fn((ref) => ref === "slow-thread"
+        ? new Promise<readonly OrcaMessage[]>(() => {})
+        : Promise.resolve([message("Your verification code is: 482691")])),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 100,
+      readTimeoutMs: 5,
+    })).toEqual({ kind: "code", code: "482691" });
+  });
+
+  it("processes refs already collected when a later search page is slow", async () => {
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => new Promise<readonly string[]>((resolve) => {
+        setTimeout(() => resolve(["first-page-match"]), 20);
+      })),
+      read: vi.fn(async () => [message("Your verification code is: 482691")]),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 1_000,
+      searchTimeoutMs: 5,
+    })).toEqual({ kind: "code", code: "482691" });
+  });
+
   it("does not classify arbitrary URLs as verification links without a link pattern", async () => {
     let current = 0;
     const result = await readVerificationCode(
@@ -282,7 +310,7 @@ describe("readVerificationCode", () => {
     expect(client.read).toHaveBeenLastCalledWith("gmail:msg:123", expect.any(Number), expect.any(AbortSignal));
   });
 
-  it("keeps the validated link result when its message-scoped subject read fails", async () => {
+  it("fails closed when its message-scoped subject read fails", async () => {
     const threadMessage = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:123", subjectIsExact: false,
     });
@@ -290,12 +318,10 @@ describe("readVerificationCode", () => {
       search: vi.fn(async () => ["gmail:thread:456"]),
       read: vi.fn().mockResolvedValueOnce([threadMessage]).mockRejectedValueOnce(new Error("read failed")),
     };
-    expect(await readVerificationCode(config, trigger, { client })).toEqual({
-      kind: "link", sender, subject: "Verification link",
-    });
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({ kind: "ask-candidate" });
   });
 
-  it("keeps the link handoff when the deadline leaves no time for a subject lookup", async () => {
+  it("fails closed when the deadline leaves no time for a subject lookup", async () => {
     let calls = 0;
     const threadMessage = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:123", subjectIsExact: false,
@@ -306,13 +332,14 @@ describe("readVerificationCode", () => {
         read: vi.fn(async () => [threadMessage]),
       },
       pollWindowMs: 1,
-      now: () => (++calls >= 8 ? 1 : 0),
-    })).toEqual({ kind: "link", sender, subject: "Verification link" });
+      now: () => (++calls >= 9 ? 1 : 0),
+    })).toEqual({ kind: "ask-candidate" });
   });
 
-  it("hands off a validated link without reusing a thread-level subject", async () => {
+  it("asks the candidate when only a thread-level subject is available", async () => {
     let current = 0;
     const item = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:thread:shared",
       subjectIsExact: false,
     });
     expect(await readVerificationCode(config, trigger, {
@@ -321,7 +348,7 @@ describe("readVerificationCode", () => {
       pollWindowMs: 1,
       initialDelayMs: 1,
       sleep: async (ms) => { current += ms; },
-    })).toEqual({ kind: "link", sender, subject: "Verification link" });
+    })).toEqual({ kind: "ask-candidate" });
   });
 
   it("backs off and returns ask-candidate at the three-minute deadline", async () => {
@@ -588,5 +615,27 @@ describe("readVerificationCode", () => {
       [message("Your verification code is: 482691")],
     );
     expect(beforeMessage.result).toEqual({ kind: "ask-candidate" });
+  });
+
+  it("skips a ref when the remaining budget reaches zero before reading", async () => {
+    let calls = 0;
+    const client = clientFor([message("Your verification code is: 482691")]);
+    const result = await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 1,
+      now: () => (++calls >= 6 ? 1 : 0),
+    });
+    expect(result).toEqual({ kind: "ask-candidate" });
+    expect(client.read).not.toHaveBeenCalled();
+  });
+
+  it("does not accept a message after the poll deadline", async () => {
+    let calls = 0;
+    const client = clientFor([message("Your verification code is: 482691")]);
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 1,
+      now: () => (++calls >= 8 ? 1 : 0),
+    })).toEqual({ kind: "ask-candidate" });
   });
 });

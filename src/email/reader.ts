@@ -20,12 +20,16 @@ export interface ReaderOptions {
   sleep?: (milliseconds: number) => Promise<void>;
   pollWindowMs?: number;
   initialDelayMs?: number;
+  /** Per-thread cap; primarily allows the reader to continue to later refs. */
+  readTimeoutMs?: number;
+  /** Per-search cap; the caller still enforces the overall poll deadline. */
+  searchTimeoutMs?: number;
 }
 
 const DEFAULT_WINDOW_MS = 180_000;
 const DEFAULT_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 30_000;
-const MAX_SEARCH_MS = 15_000;
+const MAX_SEARCH_MS = 30_000;
 const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
 const withDeadline = async <T>(
@@ -96,11 +100,11 @@ export async function readVerificationCode(
   while (now() < deadline) {
     let linkCandidate: OrcaMessage | undefined;
     for (const sender of config.senders) {
-      const searchTimeout = Math.min(deadline - now(), MAX_SEARCH_MS);
+      const searchTimeout = Math.min(deadline - now(), options.searchTimeoutMs ?? MAX_SEARCH_MS, MAX_SEARCH_MS);
       if (searchTimeout <= 0) break;
       let refs: readonly string[];
       try {
-        const result = await withDeadline(searchTimeout, (signal) => options.client.search(
+        const result = await withDeadline(Math.min(deadline - now(), searchTimeout + 250), (signal) => options.client.search(
           `from:(${sender}) newer_than:1d`, searchTimeout, signal,
         ));
         refs = result ?? [];
@@ -109,7 +113,7 @@ export async function readVerificationCode(
       }
       if (now() >= deadline) break;
       for (const ref of refs) {
-        const readTimeout = deadline - now();
+        const readTimeout = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? 15_000, 15_000)));
         if (readTimeout <= 0) break;
         let messages: readonly OrcaMessage[];
         try {
@@ -137,22 +141,24 @@ export async function readVerificationCode(
       }
     }
     if (linkCandidate) {
-      if (linkCandidate.subjectIsExact === false && linkCandidate.ref.startsWith("gmail:msg:")) {
-        const remainingMs = deadline - now();
-        if (remainingMs > 0) {
-          try {
-            const exactMessages = await withDeadline(remainingMs, (signal) => options.client.read(
-              linkCandidate.ref, remainingMs, signal,
-            ));
-            const exact = exactMessages?.find((item) => item.ref === linkCandidate.ref);
-            if (exact && exact.subjectIsExact !== false) {
-              return { kind: "link", sender: linkCandidate.sender, subject: exact.subject };
+      if (linkCandidate.subjectIsExact === false) {
+        if (linkCandidate.ref.startsWith("gmail:msg:")) {
+          const remainingMs = deadline - now();
+          if (remainingMs > 0) {
+            try {
+              const exactMessages = await withDeadline(remainingMs, (signal) => options.client.read(
+                linkCandidate.ref, remainingMs, signal,
+              ));
+              const exact = exactMessages?.find((item) => item.ref === linkCandidate.ref);
+              if (exact && exact.subjectIsExact !== false) {
+                return { kind: "link", sender: linkCandidate.sender, subject: exact.subject };
+              }
+            } catch {
+              // Without a message-scoped subject, leave the final choice to the candidate.
             }
-          } catch {
-            // The validated link can still be handed off without an unverified subject.
           }
         }
-        return { kind: "link", sender: linkCandidate.sender, subject: "Verification link" };
+        return { kind: "ask-candidate" };
       }
       return { kind: "link", sender: linkCandidate.sender, subject: linkCandidate.subject };
     }
