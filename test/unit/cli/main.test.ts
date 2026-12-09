@@ -1,49 +1,215 @@
 import { describe, expect, it, vi } from 'vitest';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { main } from '../../../src/cli/main.ts';
-import { formatVersion } from '../../../src/version.ts';
+import { startHome } from '../../../src/home/startup.ts';
+import { commandRegistry } from '../../../src/cli/commands/index.ts';
+import { syntheticProfile } from '../profile/fixture.ts';
+import { parseProfile } from '../../../src/profile/load.ts';
+import type { CommandHandler, CommandOutcome } from '../../../src/cli/commands/types.ts';
 
-function sinks() {
-  return { out: { write: vi.fn() }, err: { write: vi.fn() } };
+const profile = parseProfile(syntheticProfile({ dummy: true }), 'test profile');
+function setup(handler: CommandHandler = () => ({ kind: 'review', step: 'review' })) {
+  const out = { write: vi.fn() };
+  const err = { write: vi.fn() };
+  const start = vi.fn(async () => undefined);
+  const load = vi.fn(async () => profile);
+  const invoke = vi.fn(handler);
+  return { out, err, start, load, invoke, deps: { start, load, registry: { apply: invoke } } };
 }
 
+describe('CLI command registry', () => {
+  it('provides a not-implemented stub for every command', async () => {
+    const names = Object.keys(commandRegistry) as (keyof typeof commandRegistry)[];
+    expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
+    for (const name of names) {
+      const outcome = await commandRegistry[name]({ command: name, args: [], options: {}, mode: 'dry-run', profilePath: '/p' });
+      expect(outcome).toMatchObject({ kind: 'error', step: name, message: `not implemented: ${name}` });
+    }
+  });
+});
+
 describe('main', () => {
-  it('prints the version for --version', async () => {
-    const { out, err } = sinks();
-    expect(await main(['--version'], out, err)).toBe(0);
-    expect(out.write).toHaveBeenCalledWith(`${formatVersion()}\n`);
-    expect(err.write).not.toHaveBeenCalled();
-  });
+  it('starts before parsing and prints help/version', async () => {
+    const help = setup();
+    expect(await main(['--help'], help.out, help.err, help.deps)).toBe(0);
+    expect(help.start).toHaveBeenCalledOnce();
+    expect(help.out.write).toHaveBeenCalledWith(expect.stringContaining('Usage: apply'));
+    expect(help.load).not.toHaveBeenCalled();
 
-  it('prints usage and fails with no arguments', async () => {
-    const { out, err } = sinks();
-    expect(await main([], out, err)).toBe(1);
-    expect(err.write).toHaveBeenCalledWith(expect.stringContaining('usage: apply'));
-    expect(out.write).not.toHaveBeenCalled();
-  });
+    const version = setup();
+    const versionDeps = { ...version.deps, version: () => 'v-test' };
+    expect(await main(['--version'], version.out, version.err, versionDeps)).toBe(0);
+    expect(version.out.write).toHaveBeenCalledWith('v-test\n');
 
-  it('reports unknown options', async () => {
-    const { out, err } = sinks();
-    expect(await main(['--nope'], out, err)).toBe(1);
-    expect(err.write).toHaveBeenCalledWith(expect.stringContaining('--nope'));
-  });
-
-  it('writes to the process streams by default', async () => {
-    const spy = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    const defaultVersion = setup();
+    const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     try {
-      expect(await main(['--version'])).toBe(0);
-      expect(spy).toHaveBeenCalledWith(`${formatVersion()}\n`);
+      expect(await main(['--version'], undefined, undefined, { start: defaultVersion.start })).toBe(0);
+      expect(stdout).toHaveBeenCalledWith('apply 0.1.0\n');
+      expect(await main([], undefined, undefined, { start: defaultVersion.start })).toBe(1);
+      expect(stderr).toHaveBeenCalled();
+      const temp = await mkdtemp(path.join(tmpdir(), 'ja-cli-default-start-'));
+      const previous = process.env['JOB_APPLIER_HOME'];
+      const oldUmask = process.umask();
+      process.env['JOB_APPLIER_HOME'] = path.join(temp, 'home');
+      try {
+        expect(await main(['--help'], help.out, help.err)).toBe(0);
+      } finally {
+        process.umask(oldUmask);
+        if (previous === undefined) delete process.env['JOB_APPLIER_HOME'];
+        else process.env['JOB_APPLIER_HOME'] = previous;
+        await rm(temp, { recursive: true, force: true });
+      }
+    } finally { stdout.mockRestore(); stderr.mockRestore(); }
+  });
+
+  it('prints a usage error for invalid arguments and missing commands', async () => {
+    const unknown = setup();
+    expect(await main(['--nope'], unknown.out, unknown.err, unknown.deps)).toBe(1);
+    expect(unknown.err.write).toHaveBeenCalledWith(expect.stringContaining('--nope'));
+
+    const missing = setup();
+    expect(await main([], missing.out, missing.err, missing.deps)).toBe(1);
+    expect(missing.err.write).toHaveBeenCalledWith(expect.stringContaining('command or URL'));
+  });
+
+  it('dispatches URL shorthand and nested commands with global options', async () => {
+    const direct = setup();
+    expect(await main(['https://jobs.example/1', '--json'], direct.out, direct.err, direct.deps)).toBe(0);
+    expect(direct.invoke).toHaveBeenCalledWith(expect.objectContaining({ command: 'apply', args: ['https://jobs.example/1'], mode: 'dry-run' }));
+
+    const nested = setup();
+    const deps = { ...nested.deps, registry: { ...commandRegistry, resolve: nested.invoke } };
+    expect(await main(['apply', 'resolve', 'app-1', '--profile', '/tmp/p', '--live'], nested.out, nested.err, deps)).toBe(0);
+    expect(nested.invoke).toHaveBeenCalledWith(expect.objectContaining({ command: 'resolve', args: ['app-1'], profilePath: '/tmp/p', mode: 'dry-run' }));
+  });
+
+  it('loads the default profile and uses the default registry and result fields', async () => {
+    const temp = await mkdtemp(path.join(tmpdir(), 'ja-cli-profile-'));
+    const previous = process.env['JOB_APPLIER_HOME'];
+    process.env['JOB_APPLIER_HOME'] = temp;
+    try {
+      await writeFile(path.join(temp, 'profile.json'), JSON.stringify(syntheticProfile()), { mode: 0o600 });
+      const out = { write: vi.fn() };
+      const err = { write: vi.fn() };
+      expect(await main(['https://jobs.example/1', '--json'], out, err, { start: async () => undefined })).toBe(1);
+      expect(JSON.parse(out.write.mock.calls[0]?.[0] as string)).toMatchObject({ appId: null, status: 'error', step: 'apply', exitCode: 1, screenshotDir: null });
+      expect(err.write).toHaveBeenCalledWith('not implemented: apply\n');
     } finally {
-      spy.mockRestore();
+      if (previous === undefined) delete process.env['JOB_APPLIER_HOME'];
+      else process.env['JOB_APPLIER_HOME'] = previous;
+      await rm(temp, { recursive: true, force: true });
     }
   });
 
-  it('writes errors to stderr by default', async () => {
-    const spy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  it('maps every outcome to its code and emits the documented redacted JSON shape', async () => {
+    const cases = [
+      { kind: 'review', code: 0 },
+      { kind: 'needs-input', code: 10, pendingQuestions: [{ key: 'q', label: 'Taylor Example', type: 'text', required: true }] },
+      { kind: 'blocked', code: 20, blocked: { reason: 'captcha', detail: 'Taylor Example' } },
+      { kind: 'unsupported', code: 30 },
+      { kind: 'error', code: 1 },
+    ] as const;
+    for (const item of cases) {
+      const pendingQuestions = 'pendingQuestions' in item ? [...item.pendingQuestions] : undefined;
+      const run = setup(() => ({ ...item, pendingQuestions, step: 'step', appId: 'app-1', screenshotDir: '/tmp/capture' }) as CommandOutcome);
+      const code = await main(['https://jobs.example/1', '--json'], run.out, run.err, run.deps);
+      expect(code).toBe(item.code);
+      const payload = JSON.parse(run.out.write.mock.calls[0]?.[0] as string) as Record<string, unknown>;
+      expect(payload).toMatchObject({ appId: 'app-1', status: item.kind, step: 'step', exitCode: item.code, screenshotDir: '/tmp/capture' });
+      expect(JSON.stringify(payload)).not.toContain('Taylor Example');
+      expect(run.err.write).not.toHaveBeenCalled();
+      if ('pendingQuestions' in item) expect(payload['pendingQuestions']).toEqual([{ key: 'q', label: '[REDACTED] [REDACTED]', type: 'text', required: true }]);
+      if ('blocked' in item) expect(payload['blocked']).toEqual({ reason: 'captcha', detail: '[REDACTED] [REDACTED]' });
+    }
+  });
+
+  it('prints not-implemented errors and still returns error code', async () => {
+    const run = setup(commandRegistry.apply);
+    expect(await main(['https://jobs.example/1', '--json'], run.out, run.err, { ...run.deps, registry: commandRegistry })).toBe(1);
+    expect(run.err.write).toHaveBeenCalledWith('not implemented: apply\n');
+    expect(JSON.parse(run.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ status: 'error', exitCode: 1 });
+
+    const thrown = setup(async () => { throw new Error('Taylor Example'); });
+    expect(await main(['https://jobs.example/1', '--json'], thrown.out, thrown.err, thrown.deps)).toBe(1);
+    expect(thrown.err.write).toHaveBeenCalledWith('[REDACTED] [REDACTED]\n');
+  });
+
+  it('keeps dummy profiles dry-run, and allows live mode for non-dummy profiles', async () => {
+    const dummy = setup();
+    expect(await main(['https://jobs.example/1', '--live'], dummy.out, dummy.err, dummy.deps)).toBe(0);
+    expect(dummy.invoke).toHaveBeenCalledWith(expect.objectContaining({ mode: 'dry-run' }));
+
+    const realProfile = parseProfile(syntheticProfile(), 'test profile');
+    const live = setup();
+    expect(await main(['https://jobs.example/1', '--live'], live.out, live.err, { ...live.deps, load: async () => realProfile })).toBe(0);
+    expect(live.invoke).toHaveBeenCalledWith(expect.objectContaining({ mode: 'live' }));
+
+    const safe = setup();
+    expect(await main(['https://jobs.example/1'], safe.out, safe.err, { ...safe.deps, load: async () => realProfile })).toBe(0);
+    expect(safe.invoke).toHaveBeenCalledWith(expect.objectContaining({ mode: 'dry-run' }));
+  });
+
+  it('validates all command forms and prune options', async () => {
+    const invalid = [
+      ['apply'], ['apply', 'resolve'], ['apply', 'x', 'y'], ['apply', 'ftp://jobs.example/1'], ['apply', 'not-a-url'], ['not-a-url'],
+      ['status', 'a', 'b'], ['resume'], ['capture', 'a', 'b'], ['prune'], ['prune', '--older-than', 'x'], ['prune', 'old', '--older-than', '3'],
+      ['https://jobs.example/1', '--older-than', '3'], ['apply', 'unknown', 'x'],
+    ];
+    for (const args of invalid) {
+      const run = setup();
+      expect(await main(args, run.out, run.err, run.deps)).toBe(1);
+      expect(run.load).not.toHaveBeenCalled();
+    }
+    for (const [args, name] of [
+      [['apply', 'detect', 'job-1'], 'detect'], [['apply', 'fill', 'job-1'], 'fill'],
+      [['apply', 'review', 'job-1'], 'review'], [['apply', 'submit', 'job-1'], 'submit'],
+      [['status'], 'status'], [['resume', 'job-1'], 'resume'], [['capture', 'https://jobs.example/1'], 'capture'],
+      [['prune', '--older-than', '7'], 'prune'],
+    ] as const) {
+      const run = setup();
+      const invoke = vi.fn(() => ({ kind: 'review' as const, step: name }));
+      expect(await main([...args, '--json'], run.out, run.err, { ...run.deps, registry: { ...commandRegistry, [name]: invoke } })).toBe(0);
+      expect(invoke).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('reports startup and profile-load failures as errors', async () => {
+    const startup = setup();
+    expect(await main(['--json'], startup.out, startup.err, { ...startup.deps, start: async () => { throw new Error('secure home failed'); } })).toBe(1);
+    expect(JSON.parse(startup.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ status: 'error', exitCode: 1 });
+    expect(startup.load).not.toHaveBeenCalled();
+
+    const loading = setup();
+    expect(await main(['https://jobs.example/1'], loading.out, loading.err, { ...loading.deps, load: async () => { throw new Error('profile unavailable'); } })).toBe(1);
+    expect(loading.err.write).toHaveBeenCalledWith(expect.stringContaining('profile unavailable'));
+
+    const nonError = setup();
+    expect(await main(['--json'], nonError.out, nonError.err, { ...nonError.deps, start: async () => { throw 'opaque'; } })).toBe(1);
+    expect(nonError.err.write).toHaveBeenCalledWith(expect.stringContaining('unexpected CLI error'));
+  });
+
+  it('fails startup on a 0755 home directory with a chmod fix-it', async () => {
+    const temp = await mkdtemp(path.join(tmpdir(), 'ja-cli-startup-'));
+    const home = path.join(temp, 'home');
+    const oldUmask = process.umask(0o022);
     try {
-      expect(await main([])).toBe(1);
-      expect(spy).toHaveBeenCalled();
+      await mkdir(home, { mode: 0o755 });
+      await chmod(home, 0o755);
+      const run = setup();
+      const code = await main(['--json'], run.out, run.err, {
+        ...run.deps,
+        start: () => startHome({ env: { JOB_APPLIER_HOME: home } }),
+      });
+      expect(code).toBe(1);
+      expect(run.err.write).toHaveBeenCalledWith(expect.stringContaining(`chmod 700 '${home}'`));
+      expect(run.load).not.toHaveBeenCalled();
     } finally {
-      spy.mockRestore();
+      process.umask(oldUmask);
+      await rm(temp, { recursive: true, force: true });
     }
   });
 });
