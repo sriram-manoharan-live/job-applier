@@ -32,4 +32,6 @@ description = "Lockfile hashes, and planning docs that quote the ticket's own ex
 paths = [
   '''package-lock\.json$''',
   '''^\.sf/plan\.json$''',
+  # Mirrors .pii-allowlist: the SRI-31 review quotes `git@github.com` and an `icon@2x.png` asset name.
+  '''^\.sf/review/SRI-31\.md$''',
 ]
