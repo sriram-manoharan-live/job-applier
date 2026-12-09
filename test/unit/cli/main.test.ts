@@ -83,7 +83,7 @@ describe('main', () => {
 
     const nested = setup();
     const deps = { ...nested.deps, registry: { ...commandRegistry, resolve: nested.invoke } };
-    expect(await main(['apply', 'resolve', 'app-1', '--profile', '/tmp/p', '--live'], nested.out, nested.err, deps)).toBe(0);
+    expect(await main(['resolve', 'app-1', '--profile', '/tmp/p', '--live'], nested.out, nested.err, deps)).toBe(0);
     expect(nested.invoke).toHaveBeenCalledWith(expect.objectContaining({ command: 'resolve', args: ['app-1'], profilePath: '/tmp/p', mode: 'dry-run' }));
   });
 
@@ -119,12 +119,36 @@ describe('main', () => {
       const code = await main(['https://jobs.example/1', '--json'], run.out, run.err, run.deps);
       expect(code).toBe(item.code);
       const payload = JSON.parse(run.out.write.mock.calls[0]?.[0] as string) as Record<string, unknown>;
-      expect(payload).toMatchObject({ appId: 'app-1', status: item.kind, step: 'step', exitCode: item.code, screenshotDir: '/tmp/capture' });
+      expect(payload).toMatchObject({ appId: 'app-1', status: item.kind, mode: 'dry-run', step: 'step', exitCode: item.code, screenshotDir: '/tmp/capture' });
       expect(JSON.stringify(payload)).not.toContain('Taylor Example');
       expect(run.err.write).not.toHaveBeenCalled();
       if ('pendingQuestions' in item) expect(payload['pendingQuestions']).toEqual([{ key: 'q', label: '[REDACTED] [REDACTED]', type: 'text', required: true }]);
       if ('blocked' in item) expect(payload['blocked']).toEqual({ reason: 'captcha', detail: '[REDACTED] [REDACTED]' });
     }
+  });
+
+  it('preserves contract enums while hiding exact short profile values', async () => {
+    const privateProfile = parseProfile(syntheticProfile({
+      answers: { outcome: 'review', status: 'blocked', initial: 'M', state: 'NY', questionType: 'text', blockReason: 'captcha', empty: '' },
+    }), 'test profile');
+    const run = setup(() => ({ kind: 'review', step: 'M', appId: 'NY', message: 'profile M is missing' }));
+    expect(await main(['https://jobs.example/1', '--json'], run.out, run.err, { ...run.deps, load: async () => privateProfile })).toBe(0);
+    expect(JSON.parse(run.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ status: 'review', step: '[REDACTED]', appId: '[REDACTED]' });
+    expect(run.err.write).toHaveBeenCalledWith('profile [REDACTED] is missing\n');
+
+    const thrown = setup(async () => { throw new Error('profile M is missing'); });
+    expect(await main(['https://jobs.example/1', '--json'], thrown.out, thrown.err, { ...thrown.deps, load: async () => privateProfile })).toBe(1);
+    expect(thrown.err.write).toHaveBeenCalledWith('profile [REDACTED] is missing\n');
+
+    const enums = setup(() => ({
+      kind: 'blocked', step: 'review',
+      pendingQuestions: [{ key: 'q', label: 'Question', type: 'text', required: true }],
+      blocked: { reason: 'captcha', detail: 'needs review' },
+    }));
+    expect(await main(['https://jobs.example/1', '--json'], enums.out, enums.err, { ...enums.deps, load: async () => privateProfile })).toBe(20);
+    expect(JSON.parse(enums.out.write.mock.calls[0]?.[0] as string)).toMatchObject({
+      status: 'blocked', pendingQuestions: [{ type: 'text' }], blocked: { reason: 'captcha' },
+    });
   });
 
   it('prints not-implemented errors and still returns error code', async () => {
@@ -140,13 +164,15 @@ describe('main', () => {
 
   it('keeps dummy profiles dry-run, and allows live mode for non-dummy profiles', async () => {
     const dummy = setup();
-    expect(await main(['https://jobs.example/1', '--live'], dummy.out, dummy.err, dummy.deps)).toBe(0);
+    expect(await main(['https://jobs.example/1', '--live', '--json'], dummy.out, dummy.err, dummy.deps)).toBe(0);
     expect(dummy.invoke).toHaveBeenCalledWith(expect.objectContaining({ mode: 'dry-run' }));
+    expect(JSON.parse(dummy.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ mode: 'dry-run' });
 
     const realProfile = parseProfile(syntheticProfile(), 'test profile');
     const live = setup();
-    expect(await main(['https://jobs.example/1', '--live'], live.out, live.err, { ...live.deps, load: async () => realProfile })).toBe(0);
+    expect(await main(['https://jobs.example/1', '--live', '--json'], live.out, live.err, { ...live.deps, load: async () => realProfile })).toBe(0);
     expect(live.invoke).toHaveBeenCalledWith(expect.objectContaining({ mode: 'live' }));
+    expect(JSON.parse(live.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ mode: 'live' });
 
     const safe = setup();
     expect(await main(['https://jobs.example/1'], safe.out, safe.err, { ...safe.deps, load: async () => realProfile })).toBe(0);
@@ -155,7 +181,7 @@ describe('main', () => {
 
   it('validates all command forms and prune options', async () => {
     const invalid = [
-      ['apply'], ['apply', 'resolve'], ['apply', 'x', 'y'], ['apply', 'ftp://jobs.example/1'], ['apply', 'not-a-url'], ['not-a-url'],
+      ['apply'], ['resolve'], ['apply', 'resolve'], ['apply', 'x', 'y'], ['apply', 'ftp://jobs.example/1'], ['apply', 'not-a-url'], ['not-a-url'],
       ['status', 'a', 'b'], ['resume'], ['capture', 'a', 'b'], ['prune'], ['prune', '--older-than', 'x'], ['prune', 'old', '--older-than', '3'],
       ['https://jobs.example/1', '--older-than', '3'], ['apply', 'unknown', 'x'],
     ];
@@ -165,8 +191,8 @@ describe('main', () => {
       expect(run.load).not.toHaveBeenCalled();
     }
     for (const [args, name] of [
-      [['apply', 'detect', 'job-1'], 'detect'], [['apply', 'fill', 'job-1'], 'fill'],
-      [['apply', 'review', 'job-1'], 'review'], [['apply', 'submit', 'job-1'], 'submit'],
+      [['detect', 'job-1'], 'detect'], [['fill', 'job-1'], 'fill'],
+      [['review', 'job-1'], 'review'], [['submit', 'job-1'], 'submit'],
       [['status'], 'status'], [['resume', 'job-1'], 'resume'], [['capture', 'https://jobs.example/1'], 'capture'],
       [['prune', '--older-than', '7'], 'prune'],
     ] as const) {
@@ -187,6 +213,14 @@ describe('main', () => {
     expect(await main(['https://jobs.example/1'], loading.out, loading.err, { ...loading.deps, load: async () => { throw new Error('profile unavailable'); } })).toBe(1);
     expect(loading.err.write).toHaveBeenCalledWith(expect.stringContaining('profile unavailable'));
 
+    const pathRun = setup();
+    const selectedProfilePath = '/tmp/Taylor/profile.json';
+    const pathLoader = vi.fn(async (profilePath: string) => { throw new Error(`profile unavailable: ${profilePath}`); });
+    expect(await main(['https://jobs.example/1', '--profile', selectedProfilePath], pathRun.out, pathRun.err, { ...pathRun.deps, load: pathLoader })).toBe(1);
+    const pathDiagnostic = pathRun.err.write.mock.calls[0]?.[0] as string;
+    expect(pathDiagnostic).not.toContain(selectedProfilePath);
+    expect(pathDiagnostic).toContain('[REDACTED]');
+
     const nonError = setup();
     expect(await main(['--json'], nonError.out, nonError.err, { ...nonError.deps, start: async () => { throw 'opaque'; } })).toBe(1);
     expect(nonError.err.write).toHaveBeenCalledWith(expect.stringContaining('unexpected CLI error'));
@@ -205,7 +239,11 @@ describe('main', () => {
         start: () => startHome({ env: { JOB_APPLIER_HOME: home } }),
       });
       expect(code).toBe(1);
-      expect(run.err.write).toHaveBeenCalledWith(expect.stringContaining(`chmod 700 '${home}'`));
+      expect(run.err.write).toHaveBeenCalledWith(
+        `Refusing to run: 1 path(s) under ${home} have unsafe permissions (accessible to other users, or a directory you cannot fully access).\n` +
+        `Fix with:\n  chmod 700 '${home}'\n` +
+        `Or fix everything at once: chmod -R go-rwx '${home}${path.sep}'\n`,
+      );
       expect(run.load).not.toHaveBeenCalled();
     } finally {
       process.umask(oldUmask);

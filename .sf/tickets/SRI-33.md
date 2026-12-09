@@ -17,7 +17,7 @@ not-implemented error. Use the shared `Outcome`/`ExitCode` contracts from `src/t
 Load the selected profile after secure startup. Derive run mode from `isDryRun(profile)` so a dummy
 profile always remains dry-run even when a live-mode flag is supplied; do not add a CLI override for
 that invariant. For `--json`, map each handler outcome to the documented result shape
-`{ appId, status, step, exitCode, pendingQuestions?, blocked?, screenshotDir }`. Keep stdout for
+`{ appId, status, mode, step, exitCode, pendingQuestions?, blocked?, screenshotDir }`. Keep stdout for
 the result and use stderr for diagnostics. Construct the redacting logger with the profile's
 `stringLeaves` as sensitive values and use that same value set to strip/refuse profile data in JSON
 output; never serialize the profile itself.

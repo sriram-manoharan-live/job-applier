@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { delimiter, dirname } from 'node:path';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
@@ -37,5 +38,23 @@ describe('bin/apply.ts', () => {
     try {
       await expect(run(process.execPath, [BIN], { env: { ...process.env, JOB_APPLIER_HOME: `${home}/home` } })).rejects.toMatchObject({ code: 1 });
     } finally { await rm(home, { recursive: true, force: true }); }
+  });
+
+  it('dispatches the documented nested command from executable argv', async () => {
+    const temp = await mkdtemp(`${tmpdir()}/ja-bin-`);
+    const home = path.join(temp, 'home');
+    try {
+      await mkdir(home, { mode: 0o700 });
+      const profilePath = path.join(home, 'profile.json');
+      await writeFile(profilePath, JSON.stringify({
+        person: { firstName: 'Taylor', lastName: 'Example' },
+        contact: { email: 'taylor@example.com', phone: '+1 555-0142' },
+        workAuthorization: { authorizedUS: true, requiresSponsorship: false },
+        voluntary: { gender: 'Decline', race: 'Decline', hispanicLatino: 'Decline', veteran: 'Decline', disability: 'Decline' },
+      }), { mode: 0o600 });
+      await expect(run(process.execPath, [BIN, 'resolve', 'app-1'], {
+        env: { ...process.env, JOB_APPLIER_HOME: home },
+      })).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('not implemented: resolve') });
+    } finally { await rm(temp, { recursive: true, force: true }); }
   });
 });

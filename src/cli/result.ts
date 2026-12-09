@@ -1,8 +1,9 @@
-import type { BlockedReason, ExitCode, Outcome, PendingQuestion } from '../types.ts';
+import type { BlockedReason, ExitCode, Outcome, PendingQuestion, RunMode } from '../types.ts';
 
 export interface CliResult {
   appId: string | null;
   status: Outcome;
+  mode: RunMode;
   step: string;
   exitCode: ExitCode;
   pendingQuestions?: PendingQuestion[];
@@ -19,11 +20,42 @@ export const OUTCOME_EXIT_CODE = {
 } as const satisfies Record<Outcome, ExitCode>;
 
 /** Scrub every result string using the exact values registered with the run logger. */
-export function redactResult<T>(value: T, redact: (text: string) => string): T {
-  if (typeof value === 'string') return redact(value) as T;
-  if (Array.isArray(value)) return value.map((item) => redactResult(item, redact)) as T;
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactResult(item, redact)])) as T;
+const CONTRACT_FIELDS = new Set(['status', 'mode', 'type', 'reason']);
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export function redactText(text: string, redact: (text: string) => string, sensitiveValues: string[]): string {
+  let result = redact(text);
+  const shortValues = [...new Set(sensitiveValues
+    .map((item) => item.normalize('NFC').trim())
+    .filter((item) => item.length > 0 && item.length < 3))]
+    .sort((a, b) => b.length - a.length);
+  if (shortValues.length) {
+    const alternatives = shortValues.map((value) => value.split(/\s+/).map(escapeRegExp).join('\\s+')).join('|');
+    const token = new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives})(?![\\p{L}\\p{N}])`, 'giu');
+    result = result.replace(token, '[REDACTED]');
   }
-  return value;
+  return result;
+}
+
+export function redactResult<T>(
+  value: T,
+  redact: (text: string) => string,
+  sensitiveValues: string[] = [],
+): T {
+  const exactValues = new Set(sensitiveValues
+    .map((item) => item.normalize('NFC').trim().toLowerCase())
+    .filter((item) => item.length > 0));
+  const visit = (item: unknown, field?: string): unknown => {
+    // These fields carry protocol enums. Their values come from fixed CLI contracts, not free text.
+    if (field && CONTRACT_FIELDS.has(field)) return item;
+    if (typeof item === 'string') return exactValues.has(item.normalize('NFC').trim().toLowerCase())
+      ? '[REDACTED]'
+      : redactText(item, redact, sensitiveValues);
+    if (Array.isArray(item)) return item.map((child) => visit(child));
+    if (item && typeof item === 'object') {
+      return Object.fromEntries(Object.entries(item).map(([key, child]) => [key, visit(child, key)]));
+    }
+    return item;
+  };
+  return visit(value) as T;
 }
