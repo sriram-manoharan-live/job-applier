@@ -211,8 +211,8 @@ describe("readVerificationCode", () => {
     const result = await readVerificationCode(config, trigger, {
       client,
       now: () => current,
-      pollWindowMs: 5_000,
-      initialDelayMs: 5_000,
+      pollWindowMs: 1_000,
+      initialDelayMs: 1_000,
       readTimeoutMs: 200,
       sleep: async (ms) => { current += ms; },
     });
@@ -382,12 +382,12 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "code", code: "482691" });
   });
 
-  it("scans a code at ref 22 within the default poll window", async () => {
-    const refs = Array.from({ length: 30 }, (_, index) => `default-${index}`);
+  it("scans a code at ref 32 within the default poll window", async () => {
+    const refs = Array.from({ length: 40 }, (_, index) => `default-${index}`);
     let current = 0;
     const client: OrcaGmailClient = {
       search: vi.fn(async () => refs),
-      read: vi.fn(async (ref) => ref === "default-21"
+      read: vi.fn(async (ref) => ref === "default-31"
         ? [message("Your verification code is: 482691", { ref })]
         : []),
     };
@@ -527,14 +527,18 @@ describe("readVerificationCode", () => {
   });
 
   it("checks later refs after a message-scoped subject lookup stalls", async () => {
+    let lookups = 0;
     const link = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:link", subjectIsExact: false,
     });
     const client: OrcaGmailClient = {
-      search: vi.fn(async () => ["link-thread", "other-1", "other-2", "code-thread"]),
+      search: vi.fn(async () => ["link-thread", "other-1", "other-2", "other-3", "code-thread"]),
       read: vi.fn((ref) => {
         if (ref === "link-thread") return Promise.resolve([link]);
-        if (ref === "gmail:msg:link") return new Promise<readonly OrcaMessage[]>(() => {});
+        if (ref === "gmail:msg:link") {
+          lookups += 1;
+          return new Promise<readonly OrcaMessage[]>(() => {});
+        }
         if (ref === "code-thread") return Promise.resolve([message("Your verification code is: 482691")]);
         return Promise.resolve([]);
       }),
@@ -545,6 +549,7 @@ describe("readVerificationCode", () => {
       initialDelayMs: 1,
       readTimeoutMs: 5,
     })).toEqual({ kind: "code", code: "482691" });
+    expect(lookups).toBeGreaterThan(0);
   });
 
   it("rotates past an unresolved link candidate to a later retrievable subject", async () => {
@@ -738,6 +743,22 @@ describe("readVerificationCode", () => {
     expect(waits.reduce((total, ms) => total + ms, 0)).toBe(180_000);
   });
 
+  it("reserves a final poll window for mail arriving near the deadline", async () => {
+    let current = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => current >= 179_000 ? ["late-code"] : []),
+      read: vi.fn(async () => [message("Your verification code is: 482691", { ref: "late-code" })]),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 180_000,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(current).toBeGreaterThanOrEqual(179_000);
+    expect(client.search).toHaveBeenCalled();
+  });
+
   it("does not allow callers to extend the poll window beyond three minutes", async () => {
     const client = clientFor([]);
     let current = 0;
@@ -831,6 +852,7 @@ describe("readVerificationCode", () => {
     vi.useFakeTimers();
     try {
       const client = clientFor([]);
+      const search = vi.spyOn(client, "search");
       const resultPromise = readVerificationCode(config, trigger, {
         client,
         now: () => Date.now(),
@@ -839,9 +861,10 @@ describe("readVerificationCode", () => {
       });
       await vi.advanceTimersByTimeAsync(180_000);
       expect(await resultPromise).toEqual({ kind: "ask-candidate" });
-      expect(client.search).toHaveBeenCalledTimes(10);
+      const searches = search.mock.calls.length;
+      expect(searches).toBeGreaterThan(10);
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(client.search).toHaveBeenCalledTimes(10);
+      expect(search).toHaveBeenCalledTimes(searches);
     } finally {
       vi.useRealTimers();
     }

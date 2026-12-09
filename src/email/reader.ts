@@ -32,6 +32,7 @@ const MAX_DELAY_MS = 30_000;
 const MAX_SEARCH_MS = 5_000;
 const MAX_READ_MS = 5_000;
 const MAX_REFS_PER_SENDER_PER_PASS = 4;
+const FINAL_PASS_RESERVE_MS = MAX_SEARCH_MS + MAX_READ_MS;
 const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
 const withDeadline = async <T>(
@@ -104,6 +105,7 @@ export async function readVerificationCode(
   let linkCursor = 0;
 
   while (now() < deadline) {
+    let pendingWork = false;
     for (const sender of config.senders) {
       const searchTimeout = Math.min(deadline - now(), options.searchTimeoutMs ?? MAX_SEARCH_MS, MAX_SEARCH_MS);
       if (searchTimeout <= 0) break;
@@ -133,6 +135,7 @@ export async function readVerificationCode(
             if (ref && !selected.includes(ref)) selected.push(ref);
           }
         }
+        if (usableRefs.some((ref) => !seenRefs.has(ref) && !selected.includes(ref))) pendingWork = true;
         const lastIndex = usableRefs.indexOf(selected[selected.length - 1] as string);
         refCursorBySender.set(sender, (lastIndex + 1) % usableRefs.length);
         const reads = selected.map((ref) => {
@@ -212,9 +215,13 @@ export async function readVerificationCode(
         }
       }
     }
+    if (pendingWork) continue;
     const remaining = deadline - now();
     if (remaining <= 0) break;
-    const waitMs = Math.min(delay, remaining);
+    const waitCeiling = remaining <= FINAL_PASS_RESERVE_MS
+      ? Math.min(1_000, remaining)
+      : remaining - FINAL_PASS_RESERVE_MS;
+    const waitMs = Math.max(1, Math.min(delay, waitCeiling));
     await sleep(waitMs);
     delay = Math.min(delay * 2, MAX_DELAY_MS);
   }
