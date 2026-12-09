@@ -254,6 +254,17 @@ describe("createOrcaGmailClient", () => {
     expect(messages.map(({ subject }) => subject)).toEqual(["Code", "Reply"]);
   });
 
+  it("preserves code messages without a subject", async () => {
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, JSON.stringify({ messages: [
+        { ref: "message:no-subject", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Your verification code is: 482691" },
+      ] }));
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec).read("thread")).toMatchObject([
+      { subject: "", body: "Your verification code is: 482691" },
+    ]);
+  });
+
   it("assembles contiguous body fragments across read offsets", async () => {
     const body = "Your verification code is: 482691";
     const split = 12;

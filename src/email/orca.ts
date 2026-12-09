@@ -111,11 +111,12 @@ const messageFrom = (
   if (!item) return undefined;
   const senderValue = text(item.sender) ?? text(item.from);
   const sender = senderValue ? emailAddress(senderValue) : undefined;
-  const subject = text(item.subject) ?? threadSubject;
+  const messageSubject = text(item.subject)?.trim();
+  const subject = messageSubject ?? threadSubject ?? "";
   // Gmail's Date header is sender-controlled; use only receipt-time fields.
   const receivedAt = timestamp(item.receivedAt) ?? timestamp(item.at) ?? timestamp(item.internalDate);
   const body = text(item.body) ?? text(item.text) ?? text(item.snippet);
-  if (!sender || !subject || !receivedAt || !body) return undefined;
+  if (!sender || !receivedAt || !body) return undefined;
   const messageRef = text(item.ref) ?? threadRef;
   const complete = item.part === undefined && item.snippet === undefined && typeof item.body === "string";
   return {
@@ -125,7 +126,7 @@ const messageFrom = (
     receivedAt,
     body,
     ...(complete ? {} : { complete: false }),
-    ...(typeof item.subject === "string" || threadRef.startsWith("gmail:msg:")
+    ...(messageSubject || threadRef.startsWith("gmail:msg:")
       ? {}
       : { subjectIsExact: false }),
   };

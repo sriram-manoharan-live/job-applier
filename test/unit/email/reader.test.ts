@@ -273,6 +273,40 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "code", code: "482691" });
   });
 
+  it("checks a later sender after the first sender's thread stalls", async () => {
+    const client: OrcaGmailClient = {
+      search: vi.fn(async (query) => query.includes("backup@ats.example")
+        ? ["backup-code"]
+        : ["slow-thread", "later-first-sender-thread"]),
+      read: vi.fn((ref) => ref === "slow-thread"
+        ? new Promise<readonly OrcaMessage[]>(() => {})
+        : Promise.resolve([message("Your verification code is: 482691", {
+          sender: "backup@ats.example", ref,
+        })])),
+    };
+    expect(await readVerificationCode({ ...config, senders: [sender, "backup@ats.example"] }, trigger, {
+      client,
+      pollWindowMs: 100,
+      readTimeoutMs: 5,
+    })).toEqual({ kind: "code", code: "482691" });
+  });
+
+  it("skips a sparse ref list returned by a malformed client", async () => {
+    let current = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => new Array<string>(1)),
+      read: vi.fn(async () => []),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 1,
+      initialDelayMs: 1,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "ask-candidate" });
+    expect(client.read).not.toHaveBeenCalled();
+  });
+
   it("processes refs already collected when a later search page is slow", async () => {
     const client: OrcaGmailClient = {
       search: vi.fn(async () => new Promise<readonly string[]>((resolve) => {
@@ -364,15 +398,45 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "link", sender, subject: "First subject" });
   });
 
-  it("fails closed when its message-scoped subject read fails", async () => {
+  it("prefers the exact subject when Orca rows without message refs share a thread ref", async () => {
+    const outputs = [
+      '{"threads":[{"ref":"gmail:thread:shared-links"}]}',
+      JSON.stringify({ subject: "Thread subject", messages: [
+        { from: sender, at: "2026-12-09T12:00:00Z", body: "Continue here: https://ats.example/verify?token=synthetic" },
+        { from: sender, subject: "Exact message subject", at: "2026-12-09T12:00:01Z", body: "Continue here: https://ats.example/verify?token=synthetic" },
+      ] }),
+    ];
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, outputs.shift() ?? "{}");
+    }) as unknown as typeof execFile;
+    expect(await readVerificationCode(config, trigger, {
+      client: createOrcaGmailClient("fake-orca", fakeExec),
+    })).toEqual({ kind: "link", sender, subject: "Exact message subject" });
+  });
+
+  it("retries a failed message-scoped subject lookup during the poll window", async () => {
+    let current = 0;
+    let lookups = 0;
     const threadMessage = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:123", subjectIsExact: false,
     });
+    const exactMessage = { ...threadMessage, subject: "Message subject", subjectIsExact: undefined };
     const client: OrcaGmailClient = {
       search: vi.fn(async () => ["gmail:thread:456"]),
-      read: vi.fn().mockResolvedValueOnce([threadMessage]).mockRejectedValueOnce(new Error("read failed")),
+      read: vi.fn(async (ref) => {
+        if (ref === "gmail:thread:456") return [threadMessage];
+        lookups += 1;
+        if (lookups === 1) throw new Error("read failed");
+        return [exactMessage];
+      }),
     };
-    expect(await readVerificationCode(config, trigger, { client })).toEqual({ kind: "ask-candidate" });
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 5_000,
+      initialDelayMs: 1,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "link", sender, subject: "Message subject" });
   });
 
   it("fails closed when the deadline leaves no time for a subject lookup", async () => {

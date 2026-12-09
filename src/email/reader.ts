@@ -96,6 +96,7 @@ export async function readVerificationCode(
     Math.min(options.initialDelayMs ?? DEFAULT_DELAY_MS, MAX_DELAY_MS),
   );
   const deadline = now() + windowMs;
+  const refCursorBySender = new Map<string, number>();
 
   while (now() < deadline) {
     const linkCandidates: OrcaMessage[] = [];
@@ -112,9 +113,16 @@ export async function readVerificationCode(
         continue;
       }
       if (now() >= deadline) break;
-      for (const ref of refs) {
+      if (refs.length > 0) {
+        const start = (refCursorBySender.get(sender) ?? 0) % refs.length;
+        const perSenderLimit = Math.min(refs.length, 3);
+        for (let index = 0; index < perSenderLimit; index += 1) {
+        const cursor = (start + index) % refs.length;
+        const ref = refs[cursor];
+        refCursorBySender.set(sender, (cursor + 1) % refs.length);
+        if (!ref) continue;
         const readTimeout = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? 15_000, 15_000)));
-        if (readTimeout <= 0) break;
+        if (readTimeout <= 0) continue;
         let messages: readonly OrcaMessage[];
         try {
           const result = await withDeadline(readTimeout, (signal) => options.client.read(ref, readTimeout, signal));
@@ -135,14 +143,23 @@ export async function readVerificationCode(
           if (code) return { kind: "code", code };
           if (config.linkPattern) config.linkPattern.lastIndex = 0;
           if (config.linkPattern && config.linkPattern.test(message.body) && LINK_PATTERN.test(message.body)) {
-            if (!linkCandidates.some((candidate) => candidate.ref === message.ref)) {
+            const duplicate = linkCandidates.findIndex((candidate) => candidate.ref === message.ref);
+            if (duplicate < 0) {
               linkCandidates.push(message);
+            } else if (
+              linkCandidates[duplicate]?.subjectIsExact === false &&
+              message.subjectIsExact !== false && message.subject.trim()
+            ) {
+              linkCandidates[duplicate] = message;
             }
           }
         }
       }
+        }
     }
-    const exactLink = linkCandidates.find((candidate) => candidate.subjectIsExact !== false);
+    const exactLink = linkCandidates.find((candidate) =>
+      candidate.subjectIsExact !== false && candidate.subject.trim().length > 0,
+    );
     if (exactLink) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject };
     for (const candidate of linkCandidates) {
       if (!candidate.ref.startsWith("gmail:msg:")) continue;
@@ -153,14 +170,16 @@ export async function readVerificationCode(
           candidate.ref, remainingMs, signal,
         ));
         const exact = exactMessages?.find((item) => item.ref === candidate.ref);
-        if (exact && exact.subjectIsExact !== false) {
+        if (exact && exact.subjectIsExact !== false && exact.subject.trim().length > 0) {
           return { kind: "link", sender: candidate.sender, subject: exact.subject };
         }
       } catch {
         // Try the next validated message when Orca cannot retrieve this subject.
       }
     }
-    if (linkCandidates.length > 0) return { kind: "ask-candidate" };
+    if (linkCandidates.some((candidate) => !candidate.ref.startsWith("gmail:msg:"))) {
+      return { kind: "ask-candidate" };
+    }
     const remaining = deadline - now();
     if (remaining <= 0) break;
     const waitMs = Math.min(delay, remaining);
