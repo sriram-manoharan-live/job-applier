@@ -33,6 +33,7 @@ const MAX_SEARCH_MS = 5_000;
 const MAX_READ_MS = 5_000;
 const MAX_REFS_PER_SENDER_PER_PASS = 4;
 const FINAL_PASS_RESERVE_MS = MAX_SEARCH_MS + MAX_READ_MS;
+const FINAL_POLL_INTERVAL_MS = 2_500;
 const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
 const withDeadline = async <T>(
@@ -201,7 +202,7 @@ export async function readVerificationCode(
     }
     }
     const exactLink = linkCandidates.find((candidate) =>
-      (candidate.subjectIsExact !== false || candidate.ref.startsWith("gmail:thread:")) &&
+      candidate.subjectIsExact !== false &&
       candidate.subject.trim().length > 0,
     );
     if (exactLink && now() < deadline) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
@@ -237,8 +238,9 @@ export async function readVerificationCode(
     const remaining = deadline - now();
     if (remaining <= 0) break;
     if (finalPassStarted) {
-      await sleep(remaining);
-      break;
+      delay = Math.min(delay, FINAL_POLL_INTERVAL_MS);
+      await sleep(Math.min(delay, remaining));
+      continue;
     }
     const waitMs = Math.max(1, Math.min(delay, remaining - finalPassReserveMs));
     await sleep(waitMs);

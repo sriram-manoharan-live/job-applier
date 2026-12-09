@@ -738,7 +738,7 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "ask-candidate" });
   });
 
-  it("returns a link with its available thread-level subject", async () => {
+  it("fails closed when only the thread-level subject is available", async () => {
     let current = 0;
     const item = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:thread:shared",
@@ -750,7 +750,7 @@ describe("readVerificationCode", () => {
       pollWindowMs: 1,
       initialDelayMs: 1,
       sleep: async (ms) => { current += ms; },
-    })).toEqual({ kind: "link", sender, subject: "Your sign-in code" });
+    })).toEqual({ kind: "ask-candidate" });
   });
 
   it("asks the candidate when a thread-level link has no usable subject", async () => {
@@ -783,15 +783,14 @@ describe("readVerificationCode", () => {
     expect(result).toEqual({ kind: "ask-candidate" });
     expect(waits[0]).toBe(1_000);
     expect(waits[1]).toBe(2_000);
-    expect(waits.slice(0, -1)).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000, 19_000]);
-    expect(waits.at(-1)).toBe(10_000);
+    expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000, 19_000, 2_500, 2_500, 2_500, 2_500]);
     expect(waits.reduce((total, ms) => total + ms, 0)).toBe(180_000);
   });
 
   it("reserves a final poll window for mail arriving near the deadline", async () => {
     let current = 0;
     const client: OrcaGmailClient = {
-      search: vi.fn(async () => current >= 170_000 ? ["late-code"] : []),
+      search: vi.fn(async () => current >= 175_000 ? ["late-code"] : []),
       read: vi.fn(async () => [message("Your verification code is: 482691", { ref: "late-code" })]),
     };
     expect(await readVerificationCode(config, trigger, {
@@ -800,7 +799,7 @@ describe("readVerificationCode", () => {
       pollWindowMs: 180_000,
       sleep: async (ms) => { current += ms; },
     })).toEqual({ kind: "code", code: "482691" });
-    expect(current).toBeGreaterThanOrEqual(170_000);
+    expect(current).toBeGreaterThanOrEqual(175_000);
     expect(client.search).toHaveBeenCalled();
   });
 
