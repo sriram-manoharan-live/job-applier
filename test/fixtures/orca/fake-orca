@@ -1,8 +1,16 @@
 #!/bin/sh
 if [ "$1" = "gmail" ] && [ "$2" = "search" ]; then
-  printf '%s\n' '{"result":{"threads":[{"ref":"gmail:msg:synthetic-1"}]}}'
+  if [ "$3" != "from:(verify@ats.example) newer_than:1d" ] || [ "$4" != "--json" ]; then
+    printf '%s\n' 'unexpected synthetic search arguments' >&2
+    exit 2
+  fi
+  printf '%s\n' '{"result":{"threads":[{"ref":"gmail:thread:synthetic-1"}]}}'
 elif [ "$1" = "gmail" ] && [ "$2" = "read" ]; then
-  printf '%s\n' '{"result":{"sender":"verify@ats.example","subject":"Your sign-in code","receivedAt":"2026-12-09T12:00:00.000Z","body":"Your verification code is: 482691"}}'
+  if [ "$3" != "gmail:thread:synthetic-1" ] || [ "$4" != "--json" ]; then
+    printf '%s\n' 'unexpected synthetic message ref' >&2
+    exit 2
+  fi
+  printf '%s\n' '{"result":{"subject":"Your sign-in code","messages":[{"from":"ATS Support <verify@ats.example>","at":"2026-12-09T12:00:00.000Z","body":"Your verification code is: 482691"}]}}'
 else
   exit 2
 fi

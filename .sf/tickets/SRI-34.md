@@ -39,20 +39,21 @@ submission.
 
 ## Tests
 
-- Fake Orca returns a code from an allowlisted sender received after the trigger; reader returns
-  only that code.
+- Fake Orca returns the CLI's `threads[].ref` / `messages[].{from,at,body}` shape with a code from
+  an allowlisted sender received after the trigger; reader returns only that code. Timestamp
+  normalization accepts ISO values and epoch seconds or milliseconds.
 - Reject non-allowlisted senders, messages at/before the trigger, malformed output, and code-like
   strings outside the anchored expected wording (including prompt-injection text).
 - Link-only mail returns sender and subject without exposing or fetching its URL.
 - Fake timers verify exponential polling stops at three minutes with `ask-candidate`.
-- Assert message bodies never reach logger output, including command errors; cover `execFile`
-  arguments and failures without spawning a shell.
+- Assert message bodies and command error text never appear in public results; the reader has no
+  logging or persistence path. Cover `execFile` arguments and failures without a shell.
 - Meet 100% per-file coverage for all new `src/**` files; run `npm run check`.
 
 ## Risks
 
-- Orca Gmail JSON field names and timestamp formats must be confirmed against the CLI output
-  contract during implementation; isolate normalization in the adapter and reject ambiguous data.
+- Orca Gmail's local CLI JSON contract uses `threads[].ref` and `messages[].{from,at,body}`;
+  normalize it in the adapter and reject incomplete records.
 - ATS wording and sender configuration are not yet centralized. Keep each allowlist entry paired
   with its anchored regex and make missing/invalid configuration fail closed.
 - Gmail search is a coarse server-side filter; always re-check sender, timestamp, and wording

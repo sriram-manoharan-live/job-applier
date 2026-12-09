@@ -9,12 +9,13 @@ export interface OrcaMessage {
 }
 
 export interface OrcaGmailClient {
-  search(query: string): Promise<readonly string[]>;
-  read(ref: string): Promise<OrcaMessage | undefined>;
+  search(query: string, timeoutMs?: number): Promise<readonly string[]>;
+  read(ref: string, timeoutMs?: number): Promise<readonly OrcaMessage[]>;
 }
 
 type JsonObject = Record<string, unknown>;
 type ExecFile = typeof nodeExecFile;
+const COMMAND_TIMEOUT_MS = 15_000;
 
 const object = (value: unknown): JsonObject | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -29,12 +30,45 @@ const envelope = (value: unknown): JsonObject | undefined => {
 const text = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
-const run = (execFile: ExecFile, executable: string, args: string[]) =>
+const timestamp = (value: unknown): string | undefined => {
+  const raw = text(value);
+  const numeric =
+    typeof value === "number"
+      ? value
+      : raw && /^\d{10,}$/.test(raw)
+        ? Number(raw)
+        : undefined;
+  if (numeric !== undefined) {
+    const milliseconds = Math.abs(numeric) < 100_000_000_000 ? numeric * 1000 : numeric;
+    const date = new Date(milliseconds);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+  }
+  if (!raw) return undefined;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined;
+};
+
+const emailAddress = (sender: string): string => {
+  const value = sender.trim();
+  const bracketed = value.match(/^[^<>]*<([^<>]+)>$/);
+  return (bracketed?.[1] ?? value).trim();
+};
+
+const run = (
+  execFile: ExecFile,
+  executable: string,
+  args: string[],
+  timeoutMs = COMMAND_TIMEOUT_MS,
+) =>
   new Promise<string>((resolve, reject) => {
     execFile(
       executable,
       args,
-      { encoding: "utf8", timeout: 15_000, maxBuffer: 1_048_576 },
+      {
+        encoding: "utf8",
+        timeout: Math.max(1, Math.min(timeoutMs, COMMAND_TIMEOUT_MS)),
+        maxBuffer: 1_048_576,
+      },
       (error, stdout) => {
         if (error) {
           reject(new Error("Orca Gmail command failed"));
@@ -59,13 +93,13 @@ export function createOrcaGmailClient(
   execFile: ExecFile = nodeExecFile,
 ): OrcaGmailClient {
   return {
-    async search(query) {
+    async search(query, timeoutMs) {
       const output = await run(execFile, executable, [
         "gmail",
         "search",
         query,
         "--json",
-      ]);
+      ], timeoutMs);
       const result = parse(output);
       if (!result) return [];
       const rows = Array.isArray(result.threads)
@@ -79,26 +113,32 @@ export function createOrcaGmailClient(
         return ref ? [ref] : [];
       });
     },
-    async read(ref) {
+    async read(ref, timeoutMs) {
       const output = await run(execFile, executable, [
         "gmail",
         "read",
         ref,
         "--json",
-      ]);
+      ], timeoutMs);
       const result = parse(output);
-      const messages = Array.isArray(result?.messages)
+      const rows = Array.isArray(result?.messages)
         ? result.messages
         : [result];
-      const item = object(messages[0]);
-      if (!item) return undefined;
-      const sender = text(item.sender) ?? text(item.from);
-      const subject = text(item.subject);
-      const receivedAt =
-        text(item.receivedAt) ?? text(item.date) ?? text(item.internalDate);
-      const body = text(item.body) ?? text(item.text) ?? text(item.snippet);
-      if (!sender || !subject || !receivedAt || !body) return undefined;
-      return { ref, sender, subject, receivedAt, body };
+      return rows.flatMap((row) => {
+        const item = object(row);
+        if (!item) return [];
+        const senderValue = text(item.sender) ?? text(item.from);
+        const sender = senderValue ? emailAddress(senderValue) : undefined;
+        const subject = text(item.subject) ?? text(result?.subject);
+        const receivedAt =
+          timestamp(item.receivedAt) ??
+          timestamp(item.at) ??
+          timestamp(item.date) ??
+          timestamp(item.internalDate);
+        const body = text(item.body) ?? text(item.text) ?? text(item.snippet);
+        if (!sender || !subject || !receivedAt || !body) return [];
+        return [{ ref, sender, subject, receivedAt, body }];
+      });
     },
   };
 }
