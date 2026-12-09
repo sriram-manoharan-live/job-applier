@@ -5,9 +5,9 @@ if [ "$1" = "gmail" ] && [ "$2" = "search" ]; then
   fi
   printf '%s\n' '{"result":{"threads":[{"ref":"gmail:thread:link"}]}}'
 elif [ "$1" = "gmail" ] && [ "$2" = "read" ] && [ "$3" = "gmail:thread:link" ]; then
-  printf '%s\n' '{"result":{"subject":"Thread subject","messages":[{"ref":"gmail:msg:link","from":"verify@ats.example","authenticatedSender":"verify@ats.example","at":"2026-12-09T12:00:00Z","body":"Continue here:","links":["https://ats.example/verify?token=synthetic"]}]}}'
+  printf '%s\n' '{"result":{"subject":"Thread subject","messages":[{"ref":"gmail:msg:link","from":"verify@ats.example","authenticatedSender":"verify@ats.example","at":"2026-12-09T12:00:00Z","links":[{"text":"Continue here:","href":"https://ats.example/verify?token=synthetic"}]}]}}'
 elif [ "$1" = "gmail" ] && [ "$2" = "read" ] && [ "$3" = "gmail:msg:link" ]; then
-  printf '%s\n' '{"result":{"subject":"Message-specific subject","messages":[{"from":"verify@ats.example","authenticatedSender":"verify@ats.example","at":"2026-12-09T12:00:00Z","body":"Continue here:","links":["https://ats.example/verify?token=synthetic"]}]}}'
+  printf '%s\n' '{"result":{"subject":"Message-specific subject","messages":[{"from":"verify@ats.example","authenticatedSender":"verify@ats.example","at":"2026-12-09T12:00:00Z","links":[{"text":"Continue here:","href":"https://ats.example/verify?token=synthetic"}]}]}}'
 else
   exit 2
 fi

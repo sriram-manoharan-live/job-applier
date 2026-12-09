@@ -143,12 +143,23 @@ describe("createOrcaGmailClient", () => {
     const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
       callback(null, JSON.stringify({ messages: [{
         from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Continue here:",
-        authenticatedSender: "verify@ats.example", links: ["https://ats.example/verify", 4],
+        authenticatedSender: "verify@ats.example", links: [
+          { text: "Verify", href: "https://ats.example/verify" },
+          { url: "https://ats.example/continue" },
+          { href: "https://ats.example/approve" },
+          "https://ats.example/plain",
+          {}, 4,
+        ],
       }] }));
     }) as unknown as typeof execFile;
     expect(await createOrcaGmailClient("fake-orca", fakeExec).read("gmail:msg:metadata")).toMatchObject([{
       authenticatedSender: "verify@ats.example",
-      links: ["https://ats.example/verify"],
+      links: [
+        { url: "https://ats.example/verify", text: "Verify" },
+        { url: "https://ats.example/continue" },
+        { url: "https://ats.example/approve" },
+        { url: "https://ats.example/plain" },
+      ],
     }]);
   });
 

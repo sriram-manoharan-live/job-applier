@@ -12,7 +12,12 @@ export interface OrcaMessage {
   /** RFC5322 address Orca independently verifies for this message (DKIM/DMARC aligned). */
   authenticatedSender?: string;
   /** URLs extracted from this message's HTML link attributes by Orca. */
-  links?: readonly string[];
+  links?: readonly OrcaLink[];
+}
+
+export interface OrcaLink {
+  url: string;
+  text?: string;
 }
 
 export interface OrcaGmailClient {
@@ -119,10 +124,18 @@ const messageFrom = (
   const subject = messageSubject ?? threadSubject ?? "";
   // Gmail's Date header is sender-controlled; use only receipt-time fields.
   const receivedAt = timestamp(item.receivedAt) ?? timestamp(item.at) ?? timestamp(item.internalDate);
-  const body = text(item.body) ?? text(item.text) ?? text(item.snippet);
-  if (!sender || !receivedAt || !body) return undefined;
+  const links = Array.isArray(item.links)
+    ? item.links.flatMap((link): OrcaLink[] => {
+      if (typeof link === "string") return [{ url: link }];
+      const value = object(link);
+      const url = text(value?.url) ?? text(value?.href);
+      return url ? [{ url, ...(text(value?.text) ? { text: text(value?.text) } : {}) }] : [];
+    })
+    : undefined;
+  const body = text(item.body) ?? text(item.text) ?? text(item.snippet) ?? (links && links.length > 0 ? "" : undefined);
+  if (!sender || !receivedAt || body === undefined) return undefined;
   const messageRef = text(item.ref) ?? threadRef;
-  const complete = item.part === undefined && item.snippet === undefined && typeof item.body === "string";
+  const complete = item.part === undefined && item.snippet === undefined && (typeof item.body === "string" || (links?.length ?? 0) > 0);
   return {
     ref: messageRef,
     sender,
@@ -131,9 +144,7 @@ const messageFrom = (
     body,
     ...(complete ? {} : { complete: false }),
     ...(text(item.authenticatedSender) ? { authenticatedSender: emailAddress(text(item.authenticatedSender) as string) } : {}),
-    ...(Array.isArray(item.links)
-      ? { links: item.links.filter((link): link is string => typeof link === "string") }
-      : {}),
+    ...(links ? { links } : {}),
     ...(messageSubject || threadRef.startsWith("gmail:msg:")
       ? {}
       : { subjectIsExact: false }),

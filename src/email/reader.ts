@@ -101,6 +101,7 @@ export async function readVerificationCode(
   const seenRefsBySender = new Map<string, Set<string>>();
   const refCursorBySender = new Map<string, number>();
   const linkCandidates: OrcaMessage[] = [];
+  let linkCursor = 0;
 
   while (now() < deadline) {
     for (const sender of config.senders) {
@@ -134,71 +135,81 @@ export async function readVerificationCode(
         }
         const lastIndex = usableRefs.indexOf(selected[selected.length - 1] as string);
         refCursorBySender.set(sender, (lastIndex + 1) % usableRefs.length);
-        const results = await Promise.all(selected.map(async (ref) => {
+        const reads = selected.map((ref) => {
+          const controller = new AbortController();
           seenRefs.add(ref);
           const readBudget = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
-          if (readBudget <= 0) return [] as readonly OrcaMessage[];
+          if (readBudget <= 0) return { controller, result: Promise.resolve([] as readonly OrcaMessage[]) };
           const readTimeout = Math.max(1, readBudget - Math.min(100, readBudget / 4));
-          try {
-            const result = await withDeadline(readBudget, (signal) => options.client.read(ref, readTimeout, signal));
-            return result ?? [];
-          } catch {
-            return [];
-          }
-        }));
-        if (now() >= deadline) break;
-        for (const messages of results) {
-        for (const message of messages) {
-          if (now() >= deadline) break;
-          if (message.complete === false ||
-            message.sender.toLowerCase() !== sender.toLowerCase() ||
-            !isAfterTrigger(message, triggerMs)
-          ) {
-            continue;
-          }
-          if (message.authenticatedSender?.toLowerCase() !== message.sender.toLowerCase()) continue;
-          const code = codeFrom(message.body, config.codePattern);
-          if (code) return { kind: "code", code };
-          const hasLink = LINK_PATTERN.test(message.body) || (message.links?.some((link) => LINK_PATTERN.test(link)) ?? false);
-          const linkPattern = config.linkPattern && new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""));
-          const expectedLinkText = linkPattern && (
-            linkPattern.test(message.body) ||
-            (message.links ?? []).some((link) => linkPattern.test(`${message.body.trim()} ${link}`))
-          );
-          if (linkPattern && expectedLinkText && hasLink) {
-            const duplicate = linkCandidates.findIndex((candidate) => candidate.ref === message.ref);
-            if (duplicate < 0) {
-              linkCandidates.push(message);
-            } else if (
-              (linkCandidates[duplicate]?.subjectIsExact === false || !linkCandidates[duplicate]?.subject.trim()) &&
-              message.subjectIsExact !== false && message.subject.trim()
-            ) {
-              linkCandidates[duplicate] = message;
+          const result = withDeadline(readBudget, (signal) => options.client.read(
+            ref, readTimeout, AbortSignal.any([signal, controller.signal]),
+          )).then((messages) => messages ?? []).catch(() => [] as readonly OrcaMessage[]);
+          return { controller, result };
+        });
+        const pending = new Set(reads);
+        while (pending.size > 0 && now() < deadline) {
+          const completed = await Promise.race([...pending].map(async (read) => ({ read, messages: await read.result })));
+          pending.delete(completed.read);
+          for (const message of completed.messages) {
+            if (now() >= deadline || message.complete === false ||
+              message.sender.toLowerCase() !== sender.toLowerCase() ||
+              !isAfterTrigger(message, triggerMs) ||
+              message.authenticatedSender?.toLowerCase() !== message.sender.toLowerCase()
+            ) continue;
+            const code = codeFrom(message.body, config.codePattern);
+            if (code) {
+              for (const read of pending) read.controller.abort();
+              return { kind: "code", code };
+            }
+            const hasLink = LINK_PATTERN.test(message.body) || (message.links?.some((link) => LINK_PATTERN.test(link.url)) ?? false);
+            const linkPattern = config.linkPattern && new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""));
+            const expectedLinkText = linkPattern && (
+              linkPattern.test(message.body) ||
+              (message.links ?? []).some((link) => linkPattern.test(`${link.text ?? ""} ${link.url}`))
+            );
+            if (linkPattern && expectedLinkText && hasLink) {
+              const duplicate = linkCandidates.findIndex((candidate) => candidate.ref === message.ref);
+              if (duplicate < 0) linkCandidates.push(message);
+              else if (
+                (linkCandidates[duplicate]?.subjectIsExact === false || !linkCandidates[duplicate]?.subject.trim()) &&
+                message.subjectIsExact !== false && message.subject.trim()
+              ) linkCandidates[duplicate] = message;
             }
           }
         }
-      }
+        if (now() >= deadline) break;
     }
     }
     const exactLink = linkCandidates.find((candidate) =>
       candidate.subjectIsExact !== false && candidate.subject.trim().length > 0,
     );
     if (exactLink && now() < deadline) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
-    for (const candidate of linkCandidates.slice(0, 1)) {
-      if (!candidate.ref.startsWith("gmail:msg:")) continue;
-      const remainingMs = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
-      if (remainingMs <= 0) break;
-      try {
-        const exactMessages = await withDeadline(remainingMs, (signal) => options.client.read(
-          candidate.ref, remainingMs, signal,
-        ));
-        if (now() >= deadline) break;
-        const exact = exactMessages?.find((item) => item.ref === candidate.ref);
-        if (exact && exact.subjectIsExact !== false && exact.subject.trim().length > 0) {
-          return { kind: "link", sender: candidate.sender, subject: exact.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+    if (linkCandidates.length > 0) {
+      let candidate: OrcaMessage | undefined;
+      for (let offset = 0; offset < linkCandidates.length; offset += 1) {
+        const index = (linkCursor + offset) % linkCandidates.length;
+        const possible = linkCandidates[index];
+        if (possible?.ref.startsWith("gmail:msg:")) {
+          candidate = possible;
+          linkCursor = (index + 1) % linkCandidates.length;
+          break;
         }
-      } catch {
-        // Try the next validated message when Orca cannot retrieve this subject.
+      }
+      if (candidate) {
+        const remainingMs = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
+        if (remainingMs <= 0) break;
+        try {
+          const exactMessages = await withDeadline(remainingMs, (signal) => options.client.read(
+            candidate.ref, remainingMs, signal,
+          ));
+          if (now() >= deadline) break;
+          const exact = exactMessages?.find((item) => item.ref === candidate.ref);
+          if (exact && exact.subjectIsExact !== false && exact.subject.trim().length > 0) {
+            return { kind: "link", sender: candidate.sender, subject: exact.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+          }
+        } catch {
+          // Try the next validated message when Orca cannot retrieve this subject.
+        }
       }
     }
     const remaining = deadline - now();
