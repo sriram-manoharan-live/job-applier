@@ -29,7 +29,7 @@ export interface ReaderOptions {
 const DEFAULT_WINDOW_MS = 180_000;
 const DEFAULT_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 30_000;
-const MAX_SEARCH_MS = 30_000;
+const MAX_SEARCH_MS = 5_000;
 const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
 const withDeadline = async <T>(
@@ -115,7 +115,7 @@ export async function readVerificationCode(
       if (now() >= deadline) break;
       if (refs.length > 0) {
         const start = (refCursorBySender.get(sender) ?? 0) % refs.length;
-        const perSenderLimit = Math.min(refs.length, 3);
+        const perSenderLimit = Math.min(refs.length, 1);
         for (let index = 0; index < perSenderLimit; index += 1) {
         const cursor = (start + index) % refs.length;
         const ref = refs[cursor];
@@ -176,9 +176,6 @@ export async function readVerificationCode(
       } catch {
         // Try the next validated message when Orca cannot retrieve this subject.
       }
-    }
-    if (linkCandidates.some((candidate) => !candidate.ref.startsWith("gmail:msg:"))) {
-      return { kind: "ask-candidate" };
     }
     const remaining = deadline - now();
     if (remaining <= 0) break;

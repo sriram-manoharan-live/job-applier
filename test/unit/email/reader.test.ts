@@ -41,7 +41,7 @@ describe("readVerificationCode", () => {
     expect(result).toEqual({ kind: "code", code: "482691" });
     expect(client.search).toHaveBeenCalledWith(
       "from:(verify@ats.example) newer_than:1d",
-      30_000,
+      5_000,
       expect.any(AbortSignal),
     );
   });
@@ -268,7 +268,7 @@ describe("readVerificationCode", () => {
     };
     expect(await readVerificationCode(config, trigger, {
       client,
-      pollWindowMs: 100,
+      pollWindowMs: 2_000,
       readTimeoutMs: 5,
     })).toEqual({ kind: "code", code: "482691" });
   });
