@@ -1,0 +1,8 @@
+#!/bin/sh
+if [ "$1" = "gmail" ] && [ "$2" = "search" ]; then
+  printf '%s\n' '{"result":{"threads":[{"ref":"gmail:msg:synthetic-1"}]}}'
+elif [ "$1" = "gmail" ] && [ "$2" = "read" ]; then
+  printf '%s\n' '{"result":{"sender":"verify@ats.example","subject":"Your sign-in code","receivedAt":"2026-12-09T12:00:00.000Z","body":"Your verification code is: 482691"}}'
+else
+  exit 2
+fi
