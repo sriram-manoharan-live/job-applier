@@ -1,20 +1,19 @@
-- [high] src/email/orca.ts:112 — The allowlist trusts the message’s `From` header. A spoofed message that reaches the inbox can satisfy the sender, timestamp, and wording checks and supply a false code — Require trusted, message-scoped authentication aligned with the allowlisted address. Extend Orca’s contract to expose that result and fall back to `ask-candidate` when it is unavailable.
-- [medium] src/email/reader.ts:145 — Verification buttons whose URLs appear only in HTML `href` attributes are missed because Orca supplies converted text and the reader requires a literal URL in that text — Use message-scoped link metadata from Orca and add an HTML-only fixture that verifies the reader returns sender and subject without fetching or exposing the URL.
-- [medium] src/email/reader.ts:10 — The reader defines a caller-supplied policy type, but the change provides no per-ATS configuration that pairs senders with expected wording — Add a trusted ATS policy lookup and test that each ATS uses its own configured sender and pattern. Missing policies should fall back to `ask-candidate`.
-- [medium] src/email/reader.ts:118 — The three-ref cap limits work per sender but leaves senders scheduled serially. Three preceding senders can each spend roughly 56 seconds on search and reads, leaving a healthy fourth sender too little time to be checked — Interleave sender work or allocate a fair share of the remaining deadline, and test multiple stalled senders ahead of a healthy one.
-- [medium] src/email/reader.ts:180 — A matching link with only a thread-level subject ends polling immediately even though the reader cannot return the required link metadata. This can skip a valid code or link in the next batch of refs — Keep polling after an unresolved link candidate and add a test with a valid message beyond the first three refs.
+- [high] src/email/orca.ts:112 — The sender allowlist trusts the message’s `From` header. A forged message that reaches the inbox can pass the sender, timestamp, and wording checks and supply a false code — Require Orca to expose a trusted, message-scoped sender identity that can be checked against the allowlist. Fall back to `ask-candidate` when that identity is unavailable.
+- [medium] src/email/reader.ts:10 — The reader accepts a caller-supplied policy, but the change supplies no per-ATS configuration pairing approved senders with verified wording — Add a trusted ATS policy lookup, test policy selection, and fall back to `ask-candidate` when a policy is missing.
+- [medium] src/email/reader.ts:119 — The reader checks only one ref per sender before sleeping. With the default backoff, even instantaneous calls inspect at most ten refs per sender in three minutes. A newly arrived message can also be skipped when it appears ahead of the saved numeric cursor — Track work by ref and check newly discovered refs promptly within a bounded, fair polling pass. Test both a code beyond the tenth ref and a code inserted at the head between polls.
+- [medium] src/email/reader.ts:145 — A verification button whose URL appears only in an HTML `href` is missed when Orca’s text conversion drops the destination — Use message-scoped link metadata from Orca and add an HTML-only fixture that verifies the result contains sender and subject without fetching or returning the URL.
+- [medium] src/email/reader.ts:148 — When link candidates share a thread ref, an earlier row with an empty subject can suppress a later row with a usable subject. The replacement condition only checks whether the earlier subject was marked inexact — Prefer any candidate with a nonempty, exact subject over one without usable metadata, and add a regression test with a whitespace-only subject on the first row.
+- [medium] src/email/reader.ts:170 — The subject lookup passes the entire remaining poll window to `withDeadline`. A stalled lookup can prevent later refs from being checked. The success path can also return a link after the deadline because it never rechecks the clock after the await — Apply the per-read cap to subject lookups, recheck the deadline before returning, and test both a stalled lookup followed by a valid ref and a lookup that finishes after expiry.
 
 VERDICT: CHANGES
 
 ## Resolution after this review
 
-- Accept code messages without subjects; require a non-empty message-scoped subject only for link results.
-- Retry transient message-scoped subject lookups across the remaining poll window, keep polling when a thread-level subject cannot be verified, and prefer a later exact-subject candidate when rows share a thread ref.
-- Read at most one ref per sender per polling pass and rotate refs so a stalled first thread cannot monopolize all later refs or senders.
+- Track discovered refs and prioritize the newest ref each pass, then scan three refs per sender while rotating across the rest. Tests cover a code beyond the tenth ref and a new head ref between polls.
+- Prefer non-empty exact message subjects over whitespace-only or thread-level subjects, and retry bounded subject lookups while rechecking the deadline.
 - `npm run check` passes: 263 tests, 100% statements, branches, functions, and lines.
 
-## Unresolved scope dependencies
+## Remaining integration requirements
 
-- Sender spoof resistance needs trusted sender-authentication metadata from Orca. The installed JSON contract exposes only the message's `From` value.
-- HTML-only button links need message-scoped link metadata from Orca; converted message text does not retain their `href` values.
-- Production policy requires an employer-scoped configuration source. No trusted source for per-employer sender addresses or verified wording patterns exists in this repository; callers can pass the explicit policy type, but concrete production mappings cannot be safely invented here.
+- Trusted sender authentication and HTML-only link metadata are not present in the installed Orca JSON contract; safe support needs an Orca contract change.
+- Concrete production policies need an authoritative employer-scoped sender and wording source. This repository has no such source, and no policy values were guessed.

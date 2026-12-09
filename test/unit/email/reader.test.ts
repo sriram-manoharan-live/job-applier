@@ -294,7 +294,7 @@ describe("readVerificationCode", () => {
   it("skips a sparse ref list returned by a malformed client", async () => {
     let current = 0;
     const client: OrcaGmailClient = {
-      search: vi.fn(async () => new Array<string>(1)),
+      search: vi.fn(async () => ["", undefined] as unknown as readonly string[]),
       read: vi.fn(async () => []),
     };
     expect(await readVerificationCode(config, trigger, {
@@ -305,6 +305,40 @@ describe("readVerificationCode", () => {
       sleep: async (ms) => { current += ms; },
     })).toEqual({ kind: "ask-candidate" });
     expect(client.read).not.toHaveBeenCalled();
+  });
+
+  it("reaches a code beyond the first ten refs during a bounded polling window", async () => {
+    const refs = Array.from({ length: 15 }, (_, index) => `thread-${index}`);
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => refs),
+      read: vi.fn(async (ref) => ref === "thread-10"
+        ? [message("Your verification code is: 482691", { ref })]
+        : []),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 10_000,
+      initialDelayMs: 1,
+    })).toEqual({ kind: "code", code: "482691" });
+  });
+
+  it("checks a newly inserted head ref on the next poll", async () => {
+    let searches = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => {
+        searches += 1;
+        return searches === 1 ? ["old-head", "older"] : ["new-head", "old-head", "older"];
+      }),
+      read: vi.fn(async (ref) => ref === "new-head"
+        ? [message("Your verification code is: 482691", { ref })]
+        : []),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 5_000,
+      initialDelayMs: 1,
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(searches).toBe(2);
   });
 
   it("processes refs already collected when a later search page is slow", async () => {
@@ -366,6 +400,60 @@ describe("readVerificationCode", () => {
     expect(client.read).toHaveBeenLastCalledWith("gmail:msg:123", expect.any(Number), expect.any(AbortSignal));
   });
 
+  it("discards a subject lookup that finishes after the poll deadline", async () => {
+    let calls = 0;
+    const candidate = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:late", subjectIsExact: false,
+    });
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["gmail:thread:late"]),
+      read: vi.fn(async () => [candidate]),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 1,
+      now: () => (++calls >= 12 ? 1 : 0),
+    })).toEqual({ kind: "ask-candidate" });
+  });
+
+  it("does not return a link when the subject read completes after expiry", async () => {
+    let calls = 0;
+    const candidate = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:late", subjectIsExact: false,
+    });
+    const exact = { ...candidate, subject: "Late subject", subjectIsExact: undefined };
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["gmail:thread:late"]),
+      read: vi.fn(async (ref) => ref === "gmail:thread:late" ? [candidate] : [exact]),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 1,
+      now: () => (++calls >= 10 ? 1 : 0),
+    })).toEqual({ kind: "ask-candidate" });
+  });
+
+  it("checks later refs after a message-scoped subject lookup stalls", async () => {
+    const link = message("Continue here: https://ats.example/verify?token=synthetic", {
+      ref: "gmail:msg:link", subjectIsExact: false,
+    });
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["link-thread", "other-1", "other-2", "code-thread"]),
+      read: vi.fn((ref) => {
+        if (ref === "link-thread") return Promise.resolve([link]);
+        if (ref === "gmail:msg:link") return new Promise<readonly OrcaMessage[]>(() => {});
+        if (ref === "code-thread") return Promise.resolve([message("Your verification code is: 482691")]);
+        return Promise.resolve([]);
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 3_000,
+      initialDelayMs: 1,
+      readTimeoutMs: 5,
+    })).toEqual({ kind: "code", code: "482691" });
+  });
+
   it("prefers a later matching link whose subject is exact", async () => {
     const first = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:first", subjectIsExact: false,
@@ -402,7 +490,7 @@ describe("readVerificationCode", () => {
     const outputs = [
       '{"threads":[{"ref":"gmail:thread:shared-links"}]}',
       JSON.stringify({ subject: "Thread subject", messages: [
-        { from: sender, at: "2026-12-09T12:00:00Z", body: "Continue here: https://ats.example/verify?token=synthetic" },
+        { from: sender, subject: "   ", at: "2026-12-09T12:00:00Z", body: "Continue here: https://ats.example/verify?token=synthetic" },
         { from: sender, subject: "Exact message subject", at: "2026-12-09T12:00:01Z", body: "Continue here: https://ats.example/verify?token=synthetic" },
       ] }),
     ];

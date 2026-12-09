@@ -30,6 +30,8 @@ const DEFAULT_WINDOW_MS = 180_000;
 const DEFAULT_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 30_000;
 const MAX_SEARCH_MS = 5_000;
+const MAX_READ_MS = 5_000;
+const MAX_REFS_PER_SENDER_PER_PASS = 3;
 const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
 const withDeadline = async <T>(
@@ -97,6 +99,7 @@ export async function readVerificationCode(
   );
   const deadline = now() + windowMs;
   const refCursorBySender = new Map<string, number>();
+  const seenRefsBySender = new Map<string, Set<string>>();
 
   while (now() < deadline) {
     const linkCandidates: OrcaMessage[] = [];
@@ -113,15 +116,24 @@ export async function readVerificationCode(
         continue;
       }
       if (now() >= deadline) break;
-      if (refs.length > 0) {
-        const start = (refCursorBySender.get(sender) ?? 0) % refs.length;
-        const perSenderLimit = Math.min(refs.length, 1);
-        for (let index = 0; index < perSenderLimit; index += 1) {
-        const cursor = (start + index) % refs.length;
-        const ref = refs[cursor];
-        refCursorBySender.set(sender, (cursor + 1) % refs.length);
-        if (!ref) continue;
-        const readTimeout = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? 15_000, 15_000)));
+      const usableRefs = refs.filter((ref): ref is string => typeof ref === "string" && ref.length > 0);
+      if (usableRefs.length > 0) {
+        const seenRefs = seenRefsBySender.get(sender) ?? new Set<string>();
+        seenRefsBySender.set(sender, seenRefs);
+        const selected = new Set<string>();
+        selected.add(usableRefs[0] as string);
+        for (const ref of usableRefs) {
+          if (selected.size >= MAX_REFS_PER_SENDER_PER_PASS) break;
+          if (!seenRefs.has(ref)) selected.add(ref);
+        }
+        const start = (refCursorBySender.get(sender) ?? 0) % usableRefs.length;
+        for (let offset = 0; offset < usableRefs.length && selected.size < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
+          const ref = usableRefs[(start + offset) % usableRefs.length];
+          selected.add(ref as string);
+        }
+        for (const ref of selected) {
+        seenRefs.add(ref);
+        const readTimeout = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
         if (readTimeout <= 0) continue;
         let messages: readonly OrcaMessage[];
         try {
@@ -147,12 +159,15 @@ export async function readVerificationCode(
             if (duplicate < 0) {
               linkCandidates.push(message);
             } else if (
-              linkCandidates[duplicate]?.subjectIsExact === false &&
+              (linkCandidates[duplicate]?.subjectIsExact === false || !linkCandidates[duplicate]?.subject.trim()) &&
               message.subjectIsExact !== false && message.subject.trim()
             ) {
               linkCandidates[duplicate] = message;
             }
           }
+        const selectedRefs = [...selected];
+        const lastIndex = usableRefs.indexOf(selectedRefs[selectedRefs.length - 1] as string);
+        refCursorBySender.set(sender, (lastIndex + 1) % usableRefs.length);
         }
       }
         }
@@ -163,12 +178,13 @@ export async function readVerificationCode(
     if (exactLink) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject };
     for (const candidate of linkCandidates) {
       if (!candidate.ref.startsWith("gmail:msg:")) continue;
-      const remainingMs = deadline - now();
+      const remainingMs = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
       if (remainingMs <= 0) break;
       try {
         const exactMessages = await withDeadline(remainingMs, (signal) => options.client.read(
           candidate.ref, remainingMs, signal,
         ));
+        if (now() >= deadline) break;
         const exact = exactMessages?.find((item) => item.ref === candidate.ref);
         if (exact && exact.subjectIsExact !== false && exact.subject.trim().length > 0) {
           return { kind: "link", sender: candidate.sender, subject: exact.subject };
