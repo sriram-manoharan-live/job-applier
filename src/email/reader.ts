@@ -10,7 +10,7 @@ export interface VerificationEmailConfig {
   senders: readonly string[];
   /** Must capture the code in group 1 and anchor the expected wording to a full line. */
   codePattern: RegExp;
-  /** Full-body pattern identifying an ATS verification link message. */
+  /** Anchored wording, optionally followed by a link from Orca's structured link metadata. */
   linkPattern?: RegExp;
 }
 
@@ -31,7 +31,7 @@ const DEFAULT_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 30_000;
 const MAX_SEARCH_MS = 5_000;
 const MAX_READ_MS = 5_000;
-const MAX_REFS_PER_SENDER_PER_PASS = 3;
+const MAX_REFS_PER_SENDER_PER_PASS = 4;
 const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
 const withDeadline = async <T>(
@@ -98,11 +98,11 @@ export async function readVerificationCode(
     Math.min(options.initialDelayMs ?? DEFAULT_DELAY_MS, MAX_DELAY_MS),
   );
   const deadline = now() + windowMs;
-  const refCursorBySender = new Map<string, number>();
   const seenRefsBySender = new Map<string, Set<string>>();
+  const refCursorBySender = new Map<string, number>();
+  const linkCandidates: OrcaMessage[] = [];
 
   while (now() < deadline) {
-    const linkCandidates: OrcaMessage[] = [];
     for (const sender of config.senders) {
       const searchTimeout = Math.min(deadline - now(), options.searchTimeoutMs ?? MAX_SEARCH_MS, MAX_SEARCH_MS);
       if (searchTimeout <= 0) break;
@@ -120,29 +120,34 @@ export async function readVerificationCode(
       if (usableRefs.length > 0) {
         const seenRefs = seenRefsBySender.get(sender) ?? new Set<string>();
         seenRefsBySender.set(sender, seenRefs);
-        const selected = new Set<string>();
-        selected.add(usableRefs[0] as string);
-        for (const ref of usableRefs) {
-          if (selected.size >= MAX_REFS_PER_SENDER_PER_PASS) break;
-          if (!seenRefs.has(ref)) selected.add(ref);
-        }
+        const selected = [usableRefs[0] as string];
         const start = (refCursorBySender.get(sender) ?? 0) % usableRefs.length;
-        for (let offset = 0; offset < usableRefs.length && selected.size < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
+        for (let offset = 0; offset < usableRefs.length && selected.length < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
           const ref = usableRefs[(start + offset) % usableRefs.length];
-          selected.add(ref as string);
+          if (ref && !seenRefs.has(ref) && !selected.includes(ref)) selected.push(ref);
         }
-        for (const ref of selected) {
-        seenRefs.add(ref);
-        const readTimeout = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
-        if (readTimeout <= 0) continue;
-        let messages: readonly OrcaMessage[];
-        try {
-          const result = await withDeadline(readTimeout, (signal) => options.client.read(ref, readTimeout, signal));
-          messages = result ?? [];
-        } catch {
-          continue;
+        if (selected.length < MAX_REFS_PER_SENDER_PER_PASS) {
+          for (let offset = 0; offset < usableRefs.length && selected.length < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
+            const ref = usableRefs[(start + offset) % usableRefs.length];
+            if (ref && !selected.includes(ref)) selected.push(ref);
+          }
         }
+        const lastIndex = usableRefs.indexOf(selected[selected.length - 1] as string);
+        refCursorBySender.set(sender, (lastIndex + 1) % usableRefs.length);
+        const results = await Promise.all(selected.map(async (ref) => {
+          seenRefs.add(ref);
+          const readBudget = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
+          if (readBudget <= 0) return [] as readonly OrcaMessage[];
+          const readTimeout = Math.max(1, readBudget - Math.min(100, readBudget / 4));
+          try {
+            const result = await withDeadline(readBudget, (signal) => options.client.read(ref, readTimeout, signal));
+            return result ?? [];
+          } catch {
+            return [];
+          }
+        }));
         if (now() >= deadline) break;
+        for (const messages of results) {
         for (const message of messages) {
           if (now() >= deadline) break;
           if (message.complete === false ||
@@ -151,10 +156,16 @@ export async function readVerificationCode(
           ) {
             continue;
           }
+          if (message.authenticatedSender?.toLowerCase() !== message.sender.toLowerCase()) continue;
           const code = codeFrom(message.body, config.codePattern);
           if (code) return { kind: "code", code };
-          if (config.linkPattern) config.linkPattern.lastIndex = 0;
-          if (config.linkPattern && config.linkPattern.test(message.body) && LINK_PATTERN.test(message.body)) {
+          const hasLink = LINK_PATTERN.test(message.body) || (message.links?.some((link) => LINK_PATTERN.test(link)) ?? false);
+          const linkPattern = config.linkPattern && new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""));
+          const expectedLinkText = linkPattern && (
+            linkPattern.test(message.body) ||
+            (message.links ?? []).some((link) => linkPattern.test(`${message.body.trim()} ${link}`))
+          );
+          if (linkPattern && expectedLinkText && hasLink) {
             const duplicate = linkCandidates.findIndex((candidate) => candidate.ref === message.ref);
             if (duplicate < 0) {
               linkCandidates.push(message);
@@ -165,18 +176,15 @@ export async function readVerificationCode(
               linkCandidates[duplicate] = message;
             }
           }
-        const selectedRefs = [...selected];
-        const lastIndex = usableRefs.indexOf(selectedRefs[selectedRefs.length - 1] as string);
-        refCursorBySender.set(sender, (lastIndex + 1) % usableRefs.length);
         }
       }
-        }
+    }
     }
     const exactLink = linkCandidates.find((candidate) =>
       candidate.subjectIsExact !== false && candidate.subject.trim().length > 0,
     );
-    if (exactLink) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject };
-    for (const candidate of linkCandidates) {
+    if (exactLink && now() < deadline) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+    for (const candidate of linkCandidates.slice(0, 1)) {
       if (!candidate.ref.startsWith("gmail:msg:")) continue;
       const remainingMs = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
       if (remainingMs <= 0) break;
@@ -187,7 +195,7 @@ export async function readVerificationCode(
         if (now() >= deadline) break;
         const exact = exactMessages?.find((item) => item.ref === candidate.ref);
         if (exact && exact.subjectIsExact !== false && exact.subject.trim().length > 0) {
-          return { kind: "link", sender: candidate.sender, subject: exact.subject };
+          return { kind: "link", sender: candidate.sender, subject: exact.subject.replace(/https?:\/\/\S+/gi, "[link]") };
         }
       } catch {
         // Try the next validated message when Orca cannot retrieve this subject.

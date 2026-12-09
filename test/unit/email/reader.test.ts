@@ -21,6 +21,7 @@ const message = (body: string, overrides: Partial<OrcaMessage> = {}): OrcaMessag
   subject: "Your sign-in code",
   receivedAt: "2026-12-09T12:00:00.000Z",
   body,
+  authenticatedSender: sender,
   ...overrides,
 });
 const clientFor = (items: readonly OrcaMessage[]): OrcaGmailClient => ({
@@ -46,6 +47,11 @@ describe("readVerificationCode", () => {
     );
   });
 
+  it("fails closed when Orca cannot authenticate the message sender", async () => {
+    const client = clientFor([message("Your verification code is: 482691", { authenticatedSender: "spoof@ats.example" })]);
+    expect(await readVerificationCode(config, trigger, { client, pollWindowMs: 1 })).toEqual({ kind: "ask-candidate" });
+  });
+
   it("checks every message in a returned Gmail thread", async () => {
     const old = message("Your verification code is: 111111", {
       ref: "gmail:thread:multi",
@@ -58,7 +64,7 @@ describe("readVerificationCode", () => {
       search: vi.fn(async () => ["gmail:thread:multi"]),
       read: vi.fn(async () => [old, recent]),
     };
-    expect(await readVerificationCode(config, trigger, { client })).toEqual({
+    expect(await readVerificationCode({ ...config, linkPattern: /^Continue here$/ }, trigger, { client })).toEqual({
       kind: "code",
       code: "482691",
     });
@@ -155,6 +161,17 @@ describe("readVerificationCode", () => {
     fetchSpy.mockRestore();
   });
 
+  it("recognizes message-scoped HTML links and redacts URLs in subjects", async () => {
+    const client = clientFor([message("Continue here:", {
+      subject: "Continue: https://ats.example/verify?token=secret",
+      body: "Continue here:",
+      links: ["https://ats.example/verify?token=secret"],
+    })]);
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({
+      kind: "link", sender, subject: "Continue: [link]",
+    });
+  });
+
   it("prefers a later verification code to an unrelated link in the same thread", async () => {
     const client = clientFor([
       message("Help: https://ats.example/help", { ref: "gmail:msg:help" }),
@@ -180,6 +197,11 @@ describe("readVerificationCode", () => {
     }
   });
 
+  it("rejects sender, stale, and injected mail through the fake Orca executable", async () => {
+    const client = createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca-rejections"));
+    expect(await readVerificationCode(config, trigger, { client, pollWindowMs: 1 })).toEqual({ kind: "ask-candidate" });
+  });
+
   it("gets a link subject from the message-scoped Orca JSON response", async () => {
     const client = createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca-link"));
     expect(await readVerificationCode(config, trigger, { client })).toEqual({
@@ -191,7 +213,7 @@ describe("readVerificationCode", () => {
     const outputs = [
       '{"threads":[{"ref":"gmail:thread:reply"}]}',
       JSON.stringify({ subject: "Thread subject", messages: [
-        { from: sender, subject: "Verification code", at: "2026-12-09T12:00:00Z", body: "Your verification code is: 482691" },
+        { from: sender, subject: "Verification code", at: "2026-12-09T12:00:00Z", authenticatedSender: sender, body: "Your verification code is: 482691" },
         { from: sender, subject: "Unrelated reply", at: "2026-12-09T12:00:01Z", body: "Thanks" },
       ] }),
     ];
@@ -213,7 +235,7 @@ describe("readVerificationCode", () => {
       readCalls += 1;
       if (readCalls === 1) {
         callback(null, JSON.stringify({ subject: "Thread", messages: [
-          { ref: "gmail:msg:code", from: sender, subject: "Code", at: "2026-12-09T12:00:00Z", body: "Your verification code is: 482691" },
+          { ref: "gmail:msg:code", from: sender, subject: "Code", at: "2026-12-09T12:00:00Z", authenticatedSender: sender, body: "Your verification code is: 482691" },
         ], nextOffset: 20 }));
       } else {
         callback(new Error("later read page failed"), "");
@@ -223,6 +245,26 @@ describe("readVerificationCode", () => {
       client: createOrcaGmailClient("fake-orca", fakeExec),
     })).toEqual({ kind: "code", code: "482691" });
     expect(readCalls).toBe(2);
+  });
+
+  it("preserves a first-page code when the later Orca page stalls", async () => {
+    let readCalls = 0;
+    const fakeExec = ((_: string, args: readonly string[], ___: { timeout?: number }, callback: (error: Error | null, stdout: string) => void) => {
+      if (args[1] === "search") {
+        callback(null, '{"threads":[{"ref":"gmail:thread:slow-page"}]}');
+      } else if (++readCalls === 1) {
+        callback(null, JSON.stringify({ subject: "Thread", messages: [
+          { ref: "gmail:msg:code", from: sender, authenticatedSender: sender, subject: "Code", at: "2026-12-09T12:00:00Z", body: "Your verification code is: 482691" },
+        ], nextOffset: 20 }));
+      } else {
+        setTimeout(() => callback(new Error("stalled page"), ""), 90);
+      }
+    }) as unknown as typeof execFile;
+    expect(await readVerificationCode(config, trigger, {
+      client: createOrcaGmailClient("fake-orca", fakeExec),
+      pollWindowMs: 200,
+      readTimeoutMs: 100,
+    })).toEqual({ kind: "code", code: "482691" });
   });
 
   it("returns at the deadline and aborts a client that never settles", async () => {
@@ -281,7 +323,7 @@ describe("readVerificationCode", () => {
       read: vi.fn((ref) => ref === "slow-thread"
         ? new Promise<readonly OrcaMessage[]>(() => {})
         : Promise.resolve([message("Your verification code is: 482691", {
-          sender: "backup@ats.example", ref,
+          sender: "backup@ats.example", authenticatedSender: "backup@ats.example", ref,
         })])),
     };
     expect(await readVerificationCode({ ...config, senders: [sender, "backup@ats.example"] }, trigger, {
@@ -322,6 +364,22 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "code", code: "482691" });
   });
 
+  it("scans a code at ref 22 within the default poll window", async () => {
+    const refs = Array.from({ length: 30 }, (_, index) => `default-${index}`);
+    let current = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => refs),
+      read: vi.fn(async (ref) => ref === "default-21"
+        ? [message("Your verification code is: 482691", { ref })]
+        : []),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+  });
+
   it("checks a newly inserted head ref on the next poll", async () => {
     let searches = 0;
     const client: OrcaGmailClient = {
@@ -339,6 +397,23 @@ describe("readVerificationCode", () => {
       initialDelayMs: 1,
     })).toEqual({ kind: "code", code: "482691" });
     expect(searches).toBe(2);
+  });
+
+  it("re-reads a known ref so later mail in that thread is found", async () => {
+    let reads = 0;
+    let current = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["gmail:thread:updated"]),
+      read: vi.fn(async () => ++reads === 1 ? [] : [message("Your verification code is: 482691")]),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 100,
+      initialDelayMs: 1,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(reads).toBe(2);
   });
 
   it("processes refs already collected when a later search page is slow", async () => {
@@ -490,8 +565,8 @@ describe("readVerificationCode", () => {
     const outputs = [
       '{"threads":[{"ref":"gmail:thread:shared-links"}]}',
       JSON.stringify({ subject: "Thread subject", messages: [
-        { from: sender, subject: "   ", at: "2026-12-09T12:00:00Z", body: "Continue here: https://ats.example/verify?token=synthetic" },
-        { from: sender, subject: "Exact message subject", at: "2026-12-09T12:00:01Z", body: "Continue here: https://ats.example/verify?token=synthetic" },
+        { from: sender, subject: "   ", at: "2026-12-09T12:00:00Z", authenticatedSender: sender, body: "Continue here: https://ats.example/verify?token=synthetic" },
+        { from: sender, subject: "Exact message subject", at: "2026-12-09T12:00:01Z", authenticatedSender: sender, body: "Continue here: https://ats.example/verify?token=synthetic" },
       ] }),
     ];
     const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
@@ -760,7 +835,7 @@ describe("readVerificationCode", () => {
         return ["message"];
       }),
       read: vi.fn(async (_ref, timeoutMs) => {
-        expect(timeoutMs).toBe(50);
+        expect(timeoutMs).toBe(37.5);
         return [message("Your verification code is: 482691")];
       }),
     };

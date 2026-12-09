@@ -10,7 +10,7 @@ elif [ "$1" = "gmail" ] && [ "$2" = "read" ]; then
     printf '%s\n' 'unexpected synthetic message ref' >&2
     exit 2
   fi
-  printf '%s\n' '{"result":{"subject":"Your sign-in code","messages":[{"from":"ATS Support <verify@ats.example>","at":"2026-12-09T12:00:00.000Z","body":"Your verification code is: 482691"}]}}'
+  printf '%s\n' '{"result":{"subject":"Your sign-in code","messages":[{"from":"ATS Support <verify@ats.example>","authenticatedSender":"verify@ats.example","at":"2026-12-09T12:00:00.000Z","body":"Your verification code is: 482691"}]}}'
 else
   exit 2
 fi

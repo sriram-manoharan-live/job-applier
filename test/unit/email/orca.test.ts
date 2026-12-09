@@ -17,6 +17,7 @@ describe("createOrcaGmailClient", () => {
       receivedAt: "2026-12-09T12:00:00.000Z",
       body: "Your verification code is: 482691",
       subjectIsExact: false,
+      authenticatedSender: "verify@ats.example",
     }]);
     await expect(client.search("wrong-query")).rejects.toThrow(
       "Orca Gmail command failed",
@@ -135,6 +136,19 @@ describe("createOrcaGmailClient", () => {
     expect(await client.read("gmail:msg:formatted")).toMatchObject([{
       sender: "verify@ats.example",
       receivedAt: "2026-12-09T12:00:00.000Z",
+    }]);
+  });
+
+  it("preserves message-scoped sender authentication and link metadata", async () => {
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, JSON.stringify({ messages: [{
+        from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Continue here:",
+        authenticatedSender: "verify@ats.example", links: ["https://ats.example/verify", 4],
+      }] }));
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec).read("gmail:msg:metadata")).toMatchObject([{
+      authenticatedSender: "verify@ats.example",
+      links: ["https://ats.example/verify"],
     }]);
   });
 

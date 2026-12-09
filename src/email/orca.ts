@@ -9,6 +9,10 @@ export interface OrcaMessage {
   body: string;
   complete?: boolean;
   subjectIsExact?: boolean;
+  /** RFC5322 address Orca independently verifies for this message (DKIM/DMARC aligned). */
+  authenticatedSender?: string;
+  /** URLs extracted from this message's HTML link attributes by Orca. */
+  links?: readonly string[];
 }
 
 export interface OrcaGmailClient {
@@ -126,6 +130,10 @@ const messageFrom = (
     receivedAt,
     body,
     ...(complete ? {} : { complete: false }),
+    ...(text(item.authenticatedSender) ? { authenticatedSender: emailAddress(text(item.authenticatedSender) as string) } : {}),
+    ...(Array.isArray(item.links)
+      ? { links: item.links.filter((link): link is string => typeof link === "string") }
+      : {}),
     ...(messageSubject || threadRef.startsWith("gmail:msg:")
       ? {}
       : { subjectIsExact: false }),
