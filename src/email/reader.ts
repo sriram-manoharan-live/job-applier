@@ -102,6 +102,7 @@ export async function readVerificationCode(
   );
   const deadline = now() + windowMs;
   const seenRefsBySender = new Map<string, Set<string>>();
+  const failedRefsBySender = new Map<string, Set<string>>();
   const refsBySender = new Map<string, readonly string[]>();
   const batchesSinceSearchBySender = new Map<string, number>();
   const refCursorBySender = new Map<string, number>();
@@ -115,6 +116,8 @@ export async function readVerificationCode(
     for (const sender of config.senders) {
       const seenRefs = seenRefsBySender.get(sender) ?? new Set<string>();
       seenRefsBySender.set(sender, seenRefs);
+      const failedRefs = failedRefsBySender.get(sender) ?? new Set<string>();
+      failedRefsBySender.set(sender, failedRefs);
       const cachedRefs = refsBySender.get(sender);
       const hasCachedWork = cachedRefs?.some((ref) => !seenRefs.has(ref)) ?? false;
       const batchesSinceSearch = batchesSinceSearchBySender.get(sender) ?? 0;
@@ -144,6 +147,9 @@ export async function readVerificationCode(
       if (usableRefs.length > 0) {
         const selected = [usableRefs[0] as string];
         const start = (refCursorBySender.get(sender) ?? 0) % usableRefs.length;
+        for (const ref of failedRefs) {
+          if (usableRefs.includes(ref) && !selected.includes(ref) && selected.length < MAX_REFS_PER_SENDER_PER_PASS) selected.push(ref);
+        }
         for (let offset = 0; offset < usableRefs.length && selected.length < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
           const ref = usableRefs[(start + offset) % usableRefs.length];
           if (ref && !seenRefs.has(ref) && !selected.includes(ref)) selected.push(ref);
@@ -159,20 +165,24 @@ export async function readVerificationCode(
         refCursorBySender.set(sender, (lastIndex + 1) % usableRefs.length);
         const reads = selected.map((ref) => {
           const controller = new AbortController();
-          seenRefs.add(ref);
           const readBudget = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
-          if (readBudget <= 0) return { controller, result: Promise.resolve([] as readonly OrcaMessage[]) };
+          if (readBudget <= 0) return { ref, controller, result: Promise.resolve({ messages: [] as readonly OrcaMessage[], failed: true }) };
           const readTimeout = Math.max(1, readBudget - Math.min(100, readBudget / 4));
           const result = withDeadline(readBudget, (signal) => options.client.read(
             ref, readTimeout, AbortSignal.any([signal, controller.signal]),
-          )).then((messages) => messages ?? []).catch(() => [] as readonly OrcaMessage[]);
-          return { controller, result };
+          )).then((messages) => ({ messages: messages ?? [], failed: messages === undefined })).catch(() => ({ messages: [] as readonly OrcaMessage[], failed: true }));
+          return { ref, controller, result };
         });
         const pending = new Set(reads);
         while (pending.size > 0 && now() < deadline) {
-          const completed = await Promise.race([...pending].map(async (read) => ({ read, messages: await read.result })));
+          const completed = await Promise.race([...pending].map(async (read) => ({ read, outcome: await read.result })));
           pending.delete(completed.read);
-          for (const message of completed.messages) {
+          if (completed.outcome.failed) failedRefs.add(completed.read.ref);
+          else {
+            failedRefs.delete(completed.read.ref);
+            seenRefs.add(completed.read.ref);
+          }
+          for (const message of completed.outcome.messages) {
             if (now() >= deadline || message.complete === false ||
               message.sender.toLowerCase() !== sender.toLowerCase() ||
               !isAfterTrigger(message, triggerMs) ||
@@ -205,7 +215,8 @@ export async function readVerificationCode(
       candidate.subjectIsExact !== false &&
       candidate.subject.trim().length > 0,
     );
-    if (exactLink && now() < deadline) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+    const hasFailedWork = [...failedRefsBySender.values()].some((refs) => refs.size > 0);
+    if (exactLink && !pendingWork && !hasFailedWork && now() < deadline) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
     if (linkCandidates.length > 0) {
       let candidate: OrcaMessage | undefined;
       for (let offset = 0; offset < linkCandidates.length; offset += 1) {

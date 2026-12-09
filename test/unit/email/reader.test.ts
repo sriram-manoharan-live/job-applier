@@ -429,6 +429,58 @@ describe("readVerificationCode", () => {
     expect(reads).toContain("new-head");
   });
 
+  it("retries a transiently failed ref before draining the remaining backlog", async () => {
+    let attempts = 0;
+    const refs = ["head", "ref-1", "code-ref", "ref-3", "ref-4"];
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => refs),
+      read: vi.fn(async (ref) => {
+        if (ref !== "code-ref") return [];
+        attempts += 1;
+        if (attempts === 1) throw new Error("temporary read failure");
+        return [message("Your verification code is: 482691", { ref })];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({ kind: "code", code: "482691" });
+    expect(attempts).toBe(2);
+  });
+
+  it("does not duplicate a failed head ref in the retry batch", async () => {
+    let current = 0;
+    let attempts = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["head"]),
+      read: vi.fn(async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("temporary head failure");
+        return [message("Your verification code is: 482691", { ref: "head" })];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 5_000,
+      initialDelayMs: 1,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(attempts).toBe(2);
+  });
+
+  it("reads queued codes before returning an exact-subject link", async () => {
+    const refs = ["link-ref", "other-1", "other-2", "other-3", "code-ref"];
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => refs),
+      read: vi.fn(async (ref) => {
+        if (ref === "link-ref") return [message("Continue here: https://ats.example/verify?token=synthetic", {
+          ref: "gmail:msg:link", subject: "Your verification link",
+        })];
+        if (ref === "code-ref") return [message("Your verification code is: 482691", { ref })];
+        return [];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, { client })).toEqual({ kind: "code", code: "482691" });
+  });
+
   it("checks a newly inserted head ref on the next poll", async () => {
     let searches = 0;
     const client: OrcaGmailClient = {
