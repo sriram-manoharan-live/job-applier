@@ -725,6 +725,33 @@ describe("readVerificationCode", () => {
     expect(searches).toBeGreaterThan(1);
   });
 
+  it("retries a failed known ref when refreshed searches return no refs", async () => {
+    let current = 0;
+    let searches = 0;
+    let attempts = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => {
+        searches += 1;
+        return searches === 1 ? ["known-flaky-ref"] : [];
+      }),
+      read: vi.fn(async (ref) => {
+        attempts += 1;
+        if (attempts < 3) throw new Error("temporary read failure");
+        return [message("Your verification code is: 482691", { ref })];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 500,
+      initialDelayMs: 1,
+      readTimeoutMs: 10,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(searches).toBeGreaterThan(1);
+    expect(attempts).toBe(3);
+  });
+
   it("does not classify arbitrary URLs as verification links without a link pattern", async () => {
     let current = 0;
     const result = await readVerificationCode(

@@ -254,7 +254,7 @@ export function createOrcaGmailClient(
         }
         const result = parse(output);
         if (!result) {
-          if (offset && messages.size > 0) {
+          if (offset !== undefined) {
             state.subject = subject;
             state.offset = offset;
             stateStore.set(ref, state);
