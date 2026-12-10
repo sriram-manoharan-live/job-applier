@@ -21,6 +21,7 @@ export interface OrcaLink {
 }
 
 export interface OrcaGmailClient {
+  createReadScope?(): OrcaGmailClient;
   search(query: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly string[]>;
   read(ref: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly OrcaMessage[]>;
   clearReadState?(): void;
@@ -187,6 +188,9 @@ export function createOrcaGmailClient(
   };
   let readStates = new Map<string, ReadState>();
   return {
+    createReadScope() {
+      return createOrcaGmailClient(executable, execFile, now);
+    },
     clearReadState() {
       readStates = new Map<string, ReadState>();
     },

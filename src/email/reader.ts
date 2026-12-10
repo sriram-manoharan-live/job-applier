@@ -71,6 +71,11 @@ const codeFrom = (body: string, pattern: RegExp): string | undefined => {
   return match[1];
 };
 
+const matchesWholeInput = (value: string, pattern: RegExp): boolean => {
+  pattern.lastIndex = 0;
+  return pattern.exec(value)?.[0] === value;
+};
+
 const isAfterTrigger = (message: OrcaMessage, triggerMs: number): boolean => {
   const received = Date.parse(message.receivedAt);
   return Number.isFinite(received) && received > triggerMs;
@@ -89,8 +94,9 @@ export async function readVerificationCode(
       : triggeringTimestamp;
   if (!Number.isFinite(triggerMs)) return { kind: "ask-candidate" };
 
+  const client = options.client.createReadScope?.() ?? options.client;
   const now = options.now ?? (() => performance.now());
-  const clearReadState = () => options.client.clearReadState?.();
+  const clearReadState = () => client.clearReadState?.();
   const sleep = options.sleep ?? defaultSleep;
   const windowMs = Math.max(
     0,
@@ -140,7 +146,7 @@ export async function readVerificationCode(
         batchesSinceSearchBySender.set(sender, batchesSinceSearch + 1);
       } else {
         try {
-          const result = await withDeadline(Math.min(deadline - now(), searchTimeout + 250), (signal) => options.client.search(
+          const result = await withDeadline(Math.min(deadline - now(), searchTimeout + 250), (signal) => client.search(
             `from:(${sender}) newer_than:1d`, searchTimeout, signal,
           ));
           const freshRefs = result ?? [];
@@ -195,7 +201,7 @@ export async function readVerificationCode(
           const readBudget = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
           if (readBudget <= 0) return { ref, controller, result: Promise.resolve({ messages: [] as readonly OrcaMessage[], failed: true }) };
           const readTimeout = Math.max(1, readBudget - Math.min(100, readBudget / 4));
-          const result = withDeadline(readBudget, (signal) => options.client.read(
+          const result = withDeadline(readBudget, (signal) => client.read(
             ref, readTimeout, AbortSignal.any([signal, controller.signal]),
           )).then((messages) => ({ messages: messages ?? [], failed: messages === undefined })).catch((error: unknown) => ({
             messages: error instanceof OrcaReadError ? error.partialMessages : [] as readonly OrcaMessage[],
@@ -230,8 +236,11 @@ export async function readVerificationCode(
             }
             const linkPattern = config.linkPattern && new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""));
             const expectedLink = linkPattern && (
-              (LINK_PATTERN.test(message.body) && linkPattern.test(message.body)) ||
-              (message.links ?? []).some((link) => LINK_PATTERN.test(link.url) && linkPattern.test(`${link.text ?? ""} ${link.url}`))
+              (LINK_PATTERN.test(message.body) && matchesWholeInput(message.body.trim(), linkPattern)) ||
+              (message.links ?? []).some((link) => {
+                const candidate = link.text ? `${link.text} ${link.url}` : link.url;
+                return LINK_PATTERN.test(link.url) && matchesWholeInput(candidate, linkPattern);
+              })
             );
             if (linkPattern && expectedLink) {
               const duplicate = linkCandidates.findIndex((candidate) => candidate.ref === message.ref);
@@ -270,7 +279,7 @@ export async function readVerificationCode(
         const remainingMs = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
         if (remainingMs <= 0) break;
         try {
-          const exactMessages = await withDeadline(remainingMs, (signal) => options.client.read(
+          const exactMessages = await withDeadline(remainingMs, (signal) => client.read(
             candidate.ref, remainingMs, signal,
           ));
           if (now() >= deadline) break;
@@ -299,17 +308,6 @@ export async function readVerificationCode(
     const waitMs = Math.max(1, Math.min(delay, remaining - finalPassReserveMs));
     await sleep(waitMs);
     delay = Math.min(delay * 2, MAX_DELAY_MS);
-  }
-  const finalExactLink = linkCandidates.find((candidate) =>
-    candidate.subjectIsExact !== false && candidate.subject.trim().length > 0,
-  );
-  if (finalExactLink) {
-    clearReadState();
-    return {
-      kind: "link",
-      sender: finalExactLink.sender,
-      subject: finalExactLink.subject.replace(/https?:\/\/\S+/gi, "[link]"),
-    };
   }
   clearReadState();
   return { kind: "ask-candidate" };

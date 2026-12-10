@@ -450,6 +450,32 @@ describe("createOrcaGmailClient", () => {
     expect(argsSeen[2]).toContain("20");
   });
 
+  it("isolates continuation cursors between overlapping read scopes", async () => {
+    let call = 0;
+    const argsSeen: string[][] = [];
+    const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      argsSeen.push([...args]);
+      call += 1;
+      if (call === 1) callback(null, JSON.stringify({ messages: [
+        { ref: "first", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "First" },
+      ], nextOffset: 20 }));
+      else if (call === 2) callback(new Error("page failure"), "");
+      else callback(null, JSON.stringify({ messages: [
+        { ref: "second", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Second" },
+      ] }));
+    }) as unknown as typeof execFile;
+    const root = createOrcaGmailClient("fake-orca", fakeExec);
+    const firstPoll = root.createReadScope?.();
+    const secondPoll = root.createReadScope?.();
+    expect(firstPoll).toBeDefined();
+    expect(secondPoll).toBeDefined();
+    await expect(firstPoll?.read("thread", 100)).rejects.toMatchObject({ name: "OrcaReadError" });
+    secondPoll?.clearReadState?.();
+    expect(await firstPoll?.read("thread", 100)).toMatchObject([{ body: "First" }, { body: "Second" }]);
+    expect(argsSeen[2]).toContain("--offset");
+    expect(argsSeen[2]).toContain("20");
+  });
+
   it("retains fragment state when the first page has no complete messages", async () => {
     const body = "Your verification code: 482691";
     const split = 12;
