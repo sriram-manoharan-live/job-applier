@@ -32,7 +32,6 @@ const MAX_DELAY_MS = 30_000;
 const MAX_SEARCH_MS = 5_000;
 const MAX_READ_MS = 5_000;
 const MAX_REFS_PER_SENDER_PER_PASS = 4;
-const MAX_READ_FAILURE_ATTEMPTS = 3;
 const FINAL_PASS_RESERVE_MS = MAX_SEARCH_MS + MAX_READ_MS;
 const FINAL_POLL_INTERVAL_MS = 2_500;
 const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
@@ -137,11 +136,9 @@ export async function readVerificationCode(
       retryAfterBatchBySender.set(sender, retryAfter);
       const failureCounts = readFailureCountBySender.get(sender) ?? new Map<string, number>();
       readFailureCountBySender.set(sender, failureCounts);
-      if ([...failedRefs].some((ref) => (failureCounts.get(ref) as number) < MAX_READ_FAILURE_ATTEMPTS)) pendingRetryWork = true;
+      if (failedRefs.size > 0) pendingRetryWork = true;
       const cachedRefs = refsBySender.get(sender);
-      const hasCachedWork = cachedRefs?.some((ref) =>
-        !seenRefs.has(ref) && (!failedRefs.has(ref) || (failureCounts.get(ref) as number) < MAX_READ_FAILURE_ATTEMPTS),
-      ) ?? false;
+      const hasCachedWork = cachedRefs?.some((ref) => !seenRefs.has(ref)) ?? false;
       const batchesSinceSearch = batchesSinceSearchBySender.get(sender) ?? 0;
       const reuseCached = hasCachedWork && batchesSinceSearch < 2 && deadline - now() > finalPassReserveMs;
       const searchTimeout = Math.min(deadline - now(), options.searchTimeoutMs ?? MAX_SEARCH_MS, MAX_SEARCH_MS);
@@ -181,7 +178,6 @@ export async function readVerificationCode(
           : 0;
         for (let offset = 0; offset < failedOrder.length; offset += 1) {
           const ref = failedOrder[(failedStart + offset) % failedOrder.length] as string;
-          if ((failureCounts.get(ref) as number) >= MAX_READ_FAILURE_ATTEMPTS) continue;
           const readyToRetry = batchNumber >= (retryAfter.get(ref) as number);
           if (selected.length >= failedLimit) break;
           if (!readyToRetry) continue;
@@ -224,8 +220,8 @@ export async function readVerificationCode(
             failedRefs.add(completed.read.ref);
             const attempts = (failureCounts.get(completed.read.ref) ?? 0) + 1;
             failureCounts.set(completed.read.ref, attempts);
-            retryAfter.set(completed.read.ref, batchNumber + 2);
-            if (attempts < MAX_READ_FAILURE_ATTEMPTS) pendingRetryWork = true;
+            retryAfter.set(completed.read.ref, batchNumber + Math.min(2 ** attempts, 32));
+            pendingRetryWork = true;
           }
           else {
             failedRefs.delete(completed.read.ref);
@@ -318,6 +314,17 @@ export async function readVerificationCode(
     const waitMs = Math.max(1, Math.min(delay, remaining - finalPassReserveMs));
     await sleep(waitMs);
     delay = Math.min(delay * 2, MAX_DELAY_MS);
+  }
+  const deadlineLink = linkCandidates.find((candidate) =>
+    candidate.subjectIsExact !== false && candidate.subject.trim().length > 0,
+  );
+  if (deadlineLink) {
+    clearReadState();
+    return {
+      kind: "link",
+      sender: deadlineLink.sender,
+      subject: deadlineLink.subject.replace(/https?:\/\/\S+/gi, "[link]"),
+    };
   }
   clearReadState();
   return { kind: "ask-candidate" };

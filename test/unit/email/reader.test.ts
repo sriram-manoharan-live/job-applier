@@ -192,7 +192,7 @@ describe("readVerificationCode", () => {
     }, trigger, { client: clientFor([item]), pollWindowMs: 1 })).toEqual({ kind: "ask-candidate" });
   });
 
-  it("returns ask-candidate when the code-search deadline expires", async () => {
+  it("returns a verified link when stalled code reads last until the deadline", async () => {
     const refs = ["gmail:msg:link", ...Array.from({ length: 8 }, (_, index) => `blocked-${index}`)];
     const client: OrcaGmailClient = {
       search: vi.fn(async () => refs),
@@ -208,10 +208,10 @@ describe("readVerificationCode", () => {
       client,
       pollWindowMs: 100,
       readTimeoutMs: 500,
-    })).toEqual({ kind: "ask-candidate" });
+    })).toEqual({ kind: "link", sender, subject: "Your verification link" });
   });
 
-  it("uses a verified link after bounded retries of an unreadable code ref", async () => {
+  it("returns a verified link at expiry while unreadable code reads back off", async () => {
     let attempts = 0;
     let current = 0;
     const link = message("Continue here:", {
@@ -234,8 +234,29 @@ describe("readVerificationCode", () => {
       readTimeoutMs: 10,
       sleep: async (ms) => { current += ms; },
     })).toEqual({ kind: "link", sender, subject: "Your verification link" });
-    expect(attempts).toBe(3);
-    expect(current).toBeLessThan(1_000);
+    expect(attempts).toBeGreaterThan(1);
+  });
+
+  it("recovers a verification thread after three transient read failures", async () => {
+    let current = 0;
+    let attempts = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["recovered-thread"]),
+      read: vi.fn(async (ref) => {
+        attempts += 1;
+        if (attempts <= 3) throw new Error("temporary read failure");
+        return [message("Your verification code is: 482691", { ref })];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 100_000,
+      initialDelayMs: 1,
+      readTimeoutMs: 10,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(attempts).toBe(4);
   });
 
   it("matches a structured destination when link text is unavailable", async () => {
