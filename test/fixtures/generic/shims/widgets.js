@@ -61,10 +61,8 @@
     });
     input.addEventListener('click', open);
     input.addEventListener('keydown', (event) => {
-      if (listbox.hidden && event.key.startsWith('Arrow')) {
-        open();
-        return;
-      }
+      // From closed, ArrowUp/ArrowDown open the list and activate an option on the same press.
+      if (listbox.hidden && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) open();
       const target = listbox.hidden ? undefined : arrowKeys(event, input, listbox);
       if (event.key === 'Enter') {
         event.preventDefault();

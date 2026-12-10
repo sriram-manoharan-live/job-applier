@@ -117,12 +117,16 @@ describe('generic form fixture', () => {
   });
 
   it('does not render a pending search into a closed prompt popup', async () => {
-    const page = await openForm();
+    // The clock is frozen so the search cannot finish before Escape, however slow the runner is.
+    const page = await newPage();
+    await page.clock.install({ time: 0 });
+    await page.goto('/generic/form.html');
+    await page.clock.pauseAt(60_000);
     await page.locator('#source').click();
     const search = page.getByRole('textbox', { name: 'Search sources' });
     await search.fill('ref');
     await search.press('Escape');
-    await page.waitForTimeout(250);
+    await page.clock.runFor(250);
     expect(await page.locator('#source-listbox [role="option"]').count()).toBe(0);
   });
 
@@ -139,8 +143,9 @@ describe('generic form fixture', () => {
   it('picks a later combobox and prompt option with the arrow keys', async () => {
     const page = await openForm();
     const skill = page.getByRole('combobox', { name: 'Primary skill' });
-    await skill.click();
-    await skill.press('ArrowDown');
+    await skill.press('ArrowLeft');
+    expect(await skill.getAttribute('aria-expanded')).toBe('false');
+    await skill.press('ArrowDown'); // opens with the first option active
     await skill.press('ArrowDown');
     await skill.press('Enter');
     expect(await model(page)).toMatchObject({ skill: 'Rust' });
