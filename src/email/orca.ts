@@ -215,7 +215,7 @@ export function createOrcaGmailClient(
         try {
           output = await run(execFile, executable, args, remaining(deadline, now), signal);
         } catch (error) {
-          if (pageToken) searchPageByQuery.set(query, pageToken);
+          if (pageToken) searchPageByQuery.delete(query);
           if (refs.size > 0) return [...refs];
           throw error;
         }

@@ -285,6 +285,14 @@ describe("readVerificationCode", () => {
       .toEqual({ kind: "link", sender, subject: "Your verification link" });
   });
 
+  it("does not treat a matching snippet as a complete plain-text link", async () => {
+    const item = message("Continue here: https://ats.example/verify?token=secret", {
+      ref: "gmail:msg:link-snippet", subject: "Your verification link", complete: false,
+    });
+    expect(await readVerificationCode(config, trigger, { client: clientFor([item]), pollWindowMs: 1 }))
+      .toEqual({ kind: "ask-candidate" });
+  });
+
   it("prefers a later verification code to an unrelated link in the same thread", async () => {
     const client = clientFor([
       message("Help: https://ats.example/help", { ref: "gmail:msg:help" }),

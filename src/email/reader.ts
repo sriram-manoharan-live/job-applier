@@ -260,7 +260,7 @@ export async function readVerificationCode(
             }
             const linkPattern = config.linkPattern && new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""));
             const expectedLink = linkPattern && (
-              (LINK_PATTERN.test(message.body) && matchesWholeInput(message.body.trim(), linkPattern)) ||
+              (message.complete !== false && LINK_PATTERN.test(message.body) && matchesWholeInput(message.body.trim(), linkPattern)) ||
               (message.links ?? []).some((link) => {
                 const candidate = link.text ? `${link.text} ${link.url}` : link.url;
                 return LINK_PATTERN.test(link.url) && matchesWholeInput(candidate, linkPattern);

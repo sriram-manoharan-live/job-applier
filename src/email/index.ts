@@ -7,6 +7,8 @@ export {
 } from "./reader.ts";
 export {
   parseVerificationEmailPolicies,
+  loadVerificationEmailPolicies,
   readVerificationCodeFor,
+  readVerificationCodeForConfiguredPair,
   type VerificationEmailPolicies,
 } from "./policy.ts";

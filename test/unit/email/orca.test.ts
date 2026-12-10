@@ -413,11 +413,11 @@ describe("createOrcaGmailClient", () => {
       argsSeen.push([...args]);
       call += 1;
       if (call === 1) callback(null, JSON.stringify({
-        threads: [{ ref: "thread:first" }], nextPageToken: "page-2",
+        threads: [{ ref: "thread:first" }], nextPageToken: "page-old",
       }));
       else if (call === 2) callback(new Error("page temporarily unavailable"), "");
       else if (call === 3) callback(null, JSON.stringify({
-        threads: [{ ref: "thread:new" }], nextPageToken: "page-2",
+        threads: [{ ref: "thread:new" }], nextPageToken: "page-new",
       }));
       else callback(null, JSON.stringify({ threads: [{ ref: "thread:later" }] }));
     }) as unknown as typeof execFile;
@@ -427,7 +427,7 @@ describe("createOrcaGmailClient", () => {
     expect(argsSeen[0]).not.toContain("--page");
     expect(argsSeen[2]).not.toContain("--page");
     expect(argsSeen[3]).toContain("--page");
-    expect(argsSeen[3]).toContain("page-2");
+    expect(argsSeen[3]).toContain("page-new");
   });
 
   it("signals a failed later read page while preserving complete messages", async () => {
@@ -448,6 +448,7 @@ describe("createOrcaGmailClient", () => {
     }
     expect(thrown).toMatchObject({ name: "OrcaReadError", ref: "thread" });
     expect(client.partialMessagesFor?.("thread")).toMatchObject([{ body: "Your verification code is: 482691" }]);
+    expect(Object.getOwnPropertyNames(thrown)).not.toContain("partialMessages");
     expect(JSON.stringify(thrown)).not.toContain("Your verification code is: 482691");
   });
 

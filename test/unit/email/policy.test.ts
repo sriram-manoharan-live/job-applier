@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseVerificationEmailPolicies, readVerificationCodeFor } from "../../../src/email/policy.ts";
+import {
+  loadVerificationEmailPolicies,
+  parseVerificationEmailPolicies,
+  readVerificationCodeFor,
+  readVerificationCodeForConfiguredPair,
+} from "../../../src/email/policy.ts";
 import type { OrcaGmailClient } from "../../../src/email/orca.ts";
 
 const policy = {
@@ -54,6 +59,29 @@ describe("readVerificationCodeFor", () => {
     }));
     expect(await readVerificationCodeFor("ashby", "unconfirmed", unconfirmed, trigger, { client }))
       .toEqual({ kind: "ask-candidate" });
+  });
+
+  it("loads configured policies from deployment environment for the public reader", async () => {
+    const env = {
+      SF_VERIFICATION_EMAIL_POLICIES: JSON.stringify({
+        "ashby:example co": {
+          senders: ["verify@ats.example"],
+          codePattern: "^Your verification code is: (\\d{6})$",
+        },
+      }),
+    };
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["message"]),
+      read: vi.fn(async () => [{
+        ref: "message", sender: "verify@ats.example", authenticatedSender: "verify@ats.example",
+        subject: "Code", receivedAt: "2026-12-09T12:00:00Z", body: "Your verification code is: 123456",
+      }]),
+    };
+    expect(await readVerificationCodeForConfiguredPair("ashby", "example co", trigger, { client }, env))
+      .toEqual({ kind: "code", code: "123456" });
+    expect(await readVerificationCodeForConfiguredPair("ashby", "unknown", trigger, { client }, env))
+      .toEqual({ kind: "ask-candidate" });
+    expect(loadVerificationEmailPolicies({})).toEqual({});
   });
 
   it("rejects invalid or unanchored policy configuration", () => {

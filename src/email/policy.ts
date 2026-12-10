@@ -51,6 +51,14 @@ export function parseVerificationEmailPolicies(serialized: string): Verification
   return policies;
 }
 
+/** Load candidate-confirmed policies from deployment configuration; unset is fail-closed. */
+export function loadVerificationEmailPolicies(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): VerificationEmailPolicies {
+  const serialized = env.SF_VERIFICATION_EMAIL_POLICIES;
+  return serialized ? parseVerificationEmailPolicies(serialized) : {};
+}
+
 /** Resolve a trusted policy configured for this ATS and employer; unknown pairs fail closed. */
 export function readVerificationCodeFor(
   ats: string,
@@ -63,4 +71,21 @@ export function readVerificationCodeFor(
   const policy = policies[key];
   if (!policy) return Promise.resolve({ kind: "ask-candidate" });
   return readVerificationCode(policy, triggeringTimestamp, options);
+}
+
+/** Read using the deployment-configured ATS policies. */
+export function readVerificationCodeForConfiguredPair(
+  ats: string,
+  employer: string,
+  triggeringTimestamp: number | Date,
+  options: ReaderOptions,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<EmailCodeResult> {
+  return readVerificationCodeFor(
+    ats,
+    employer,
+    loadVerificationEmailPolicies(env),
+    triggeringTimestamp,
+    options,
+  );
 }
