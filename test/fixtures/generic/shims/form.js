@@ -36,12 +36,20 @@
   const resume = $('resume');
   fixture.register('resume', $('attach'));
   $('attach').addEventListener('click', () => resume.click());
+  let selection = 0; // only the latest selection's response may commit
   resume.addEventListener('change', async () => {
+    const current = ++selection;
+    // A new selection replaces the old one: forget it until the server accepts the new file.
+    fixture.set('resume', '');
+    $('resume-name').textContent = '';
+    $('attach').removeAttribute('data-upload-error');
     const file = resume.files[0];
     if (!file) return;
     const body = new FormData();
     body.append('resume', file);
-    const failed = () => $('attach').setAttribute('data-upload-error', 'true');
+    const failed = () => {
+      if (current === selection) $('attach').setAttribute('data-upload-error', 'true');
+    };
     let response;
     try {
       response = await fetch('/upload', { method: 'POST', body });
@@ -53,7 +61,7 @@
       failed();
       return;
     }
-    $('attach').removeAttribute('data-upload-error');
+    if (current !== selection) return;
     $('resume-name').textContent = file.name;
     fixture.set('resume', file.name);
   });

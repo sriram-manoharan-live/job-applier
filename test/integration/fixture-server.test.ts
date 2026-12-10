@@ -1,4 +1,8 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { resolveInside } from '../support/fixture-server.ts';
 import { useFixtureServer } from '../support/use-fixture-server.ts';
 
 describe('fixture server', () => {
@@ -45,6 +49,21 @@ describe('fixture server', () => {
     expect(await response.text()).toBe('blocked');
   });
 
+  it('does not follow a symlink out of the served root', async () => {
+    const base = await mkdtemp(path.join(tmpdir(), 'fixture-root-'));
+    try {
+      const root = path.join(base, 'root');
+      await mkdir(root);
+      await writeFile(path.join(base, 'outside.txt'), 'x');
+      await writeFile(path.join(root, 'inside.txt'), 'x');
+      await symlink(path.join(base, 'outside.txt'), path.join(root, 'escape.txt'));
+      await expect(resolveInside(root, '/inside.txt')).resolves.toContain('inside.txt');
+      await expect(resolveInside(root, '/escape.txt')).rejects.toThrow('outside fixture root');
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
   it('matches a global RegExp on every request, not every other one', async () => {
     server().inject(/^\/guarded/g, { status: 403 });
     for (let i = 0; i < 3; i += 1) expect((await fetch(server().url('/guarded/page'))).status).toBe(403);
@@ -89,6 +108,8 @@ describe('fixture server', () => {
       { field: 'resume', filename: 'resume.txt', contentType: 'text/plain', size: 5 },
     ]);
     expect((await fetch(server().url('/upload'), { method: 'POST', body: 'x' })).status).toBe(400);
+    const urlencoded = new URLSearchParams({ resume: 'x' });
+    expect((await fetch(server().url('/upload'), { method: 'POST', body: urlencoded })).status).toBe(400);
   });
 
   it('logs requests and forgets everything on reset', async () => {

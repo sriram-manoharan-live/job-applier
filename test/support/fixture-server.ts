@@ -4,7 +4,7 @@
  * and lets a test hook routes: redirects, injected responses and custom handlers.
  * Uploaded files are described (name, type, size) and never written to disk.
  */
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -70,6 +70,14 @@ async function closeAll(servers: Server[]): Promise<void> {
   );
 }
 
+/** Real path of `pathname` under `root`; throws if it, or a symlink on the way, leaves the root. */
+export async function resolveInside(root: string, pathname: string): Promise<string> {
+  const realRoot = await realpath(root);
+  const file = await realpath(path.resolve(realRoot, `.${pathname}`));
+  if (!file.startsWith(realRoot + path.sep)) throw new Error('outside fixture root');
+  return file;
+}
+
 function matches(match: string | RegExp, pathname: string): boolean {
   if (typeof match === 'string') return match === pathname;
   match.lastIndex = 0; // a /g or /y pattern would otherwise skip every other request
@@ -122,6 +130,8 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     let form: FormData;
     try {
       const headers = { 'content-type': req.headers['content-type'] ?? '' };
+      // formData() also parses URL-encoded bodies, which this endpoint rejects.
+      if (!/^multipart\/form-data\b/i.test(headers['content-type'])) throw new Error('not multipart');
       form = await new Response(new Uint8Array(body), { headers }).formData();
     } catch {
       res.writeHead(400).end('expected multipart/form-data');
@@ -141,8 +151,7 @@ export async function startFixtureServer(): Promise<FixtureServer> {
     let file: string;
     let content: Buffer;
     try {
-      file = path.resolve(FIXTURES_ROOT, `.${decodeURIComponent(pathname)}`);
-      if (!file.startsWith(path.resolve(FIXTURES_ROOT) + path.sep)) throw new Error('outside fixture root');
+      file = await resolveInside(FIXTURES_ROOT, decodeURIComponent(pathname));
       content = await readFile(file);
     } catch {
       res.writeHead(404).end('not found');
@@ -179,7 +188,10 @@ export async function startFixtureServer(): Promise<FixtureServer> {
   // the alt origin never depends on an IPv4 fallback. Hosts without IPv6 skip this. The port is
   // free on 127.0.0.1 but may be taken on ::1, so pick another one a few times before giving up.
   for (let attempt = 1; !alt; attempt += 1) {
-    const candidate = await listen('127.0.0.1');
+    const candidate = await listen('127.0.0.1').catch(async (error: unknown) => {
+      await closeAll(servers);
+      throw error;
+    });
     try {
       servers.push(candidate.server, (await listen('::1', candidate.port)).server);
       alt = candidate;

@@ -8,7 +8,7 @@ export type OpenedFixture = { page: Page; response: Response };
 
 /**
  * Call once at the top of a test file. Every page lives in a fresh, isolated context that is
- * closed after each test. Relative URLs resolve against the file's fixture server: pass the
+ * closed after each test. Cleanup is per file, so do not use it with `it.concurrent`. Relative URLs resolve against the file's fixture server: pass the
  * `useFixtureServer()` getter to use its route hooks, otherwise the run-wide server is used.
  * - `newPage()` returns a blank page, for tests that must attach listeners or `route()` first.
  * - `openFixture(pathname)` opens a fixture page.

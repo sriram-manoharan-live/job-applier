@@ -18,6 +18,24 @@
     );
   }
 
+  // ArrowDown/ArrowUp move the active option (wrapping), as in react-select. Returns the option
+  // Enter should commit: the active one, else the first.
+  function arrowKeys(event, input, listbox) {
+    const options = [...listbox.querySelectorAll('[role="option"]')];
+    let index = options.findIndex((o) => o.getAttribute('aria-selected') === 'true');
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && options.length > 0) {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      index = index === -1 && step === -1 ? options.length - 1 : (index + step + options.length) % options.length;
+      options.forEach((o, i) => {
+        o.id = `${listbox.id}-option-${i}`;
+        o.setAttribute('aria-selected', String(i === index));
+      });
+      input.setAttribute('aria-activedescendant', options[index].id);
+    }
+    return options[index] ?? options[0];
+  }
+
   const matching = (options, query) =>
     options.filter((o) => o.toLowerCase().includes(query.trim().toLowerCase()));
 
@@ -26,8 +44,10 @@
     const close = () => {
       listbox.hidden = true;
       input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
     };
     const open = () => {
+      input.removeAttribute('aria-activedescendant');
       renderOptions(listbox, options(input.value), (label) => {
         close();
         onPick(label);
@@ -41,9 +61,14 @@
     });
     input.addEventListener('click', open);
     input.addEventListener('keydown', (event) => {
+      if (listbox.hidden && event.key.startsWith('Arrow')) {
+        open();
+        return;
+      }
+      const target = listbox.hidden ? undefined : arrowKeys(event, input, listbox);
       if (event.key === 'Enter') {
         event.preventDefault();
-        if (!listbox.hidden) listbox.querySelector('[role="option"]')?.click();
+        target?.click();
       } else if (event.key === 'Escape') {
         close();
       }
@@ -88,6 +113,7 @@
   const listSources = () => {
     clearTimeout(pending);
     $('source-listbox').replaceChildren();
+    search.removeAttribute('aria-activedescendant');
     pending = setTimeout(() => {
       renderOptions($('source-listbox'), matching(sources, search.value), (label) => {
         $('source-pill').textContent = label;
@@ -106,9 +132,10 @@
   search.addEventListener('input', listSources);
   search.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closePrompt();
+    const target = arrowKeys(event, search, $('source-listbox'));
     if (event.key === 'Enter') {
       event.preventDefault();
-      $('source-listbox').querySelector('[role="option"]')?.click();
+      target?.click();
     }
   });
   document.addEventListener('mousedown', (event) => {

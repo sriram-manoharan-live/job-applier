@@ -136,6 +136,39 @@ describe('generic form fixture', () => {
     expect(await model(page)).toMatchObject({ resume: '' });
   });
 
+  it('picks a later combobox and prompt option with the arrow keys', async () => {
+    const page = await openForm();
+    const skill = page.getByRole('combobox', { name: 'Primary skill' });
+    await skill.click();
+    await skill.press('ArrowDown');
+    await skill.press('ArrowDown');
+    await skill.press('Enter');
+    expect(await model(page)).toMatchObject({ skill: 'Rust' });
+
+    await page.locator('#source').click();
+    await page.getByRole('option', { name: 'Other' }).waitFor();
+    const search = page.getByRole('textbox', { name: 'Search sources' });
+    await search.press('ArrowUp');
+    await search.press('Enter');
+    expect(await model(page)).toMatchObject({ source: 'Other' });
+  });
+
+  it('drops the earlier upload when a replacement fails', async () => {
+    const { page } = await openFixture('/generic/form.html');
+    const attach = async (name: string) => {
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('button', { name: 'Attach' }).click();
+      await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('cv') });
+    };
+    await attach('first.txt');
+    await page.getByTestId('resume-name').filter({ hasText: 'first.txt' }).waitFor();
+    server().inject('/upload', { status: 500 });
+    await attach('second.txt');
+    await page.locator('#attach[data-upload-error="true"]').waitFor();
+    expect(await model(page)).toMatchObject({ resume: '' });
+    expect(await page.getByTestId('resume-name').textContent()).toBe('');
+  });
+
   it('keeps the chosen combobox option when later typing is abandoned', async () => {
     const page = await openForm();
     const skill = page.getByRole('combobox', { name: 'Primary skill' });
