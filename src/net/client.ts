@@ -2,7 +2,7 @@ import type { Logger } from "../log/logger.ts";
 import { VERSION } from "../version.ts";
 import { systemClock, type Clock } from "./clock.ts";
 import { NetError } from "./errors.ts";
-import { createHostGate } from "./host-gate.ts";
+import { createHostGate, HostHeldError } from "./host-gate.ts";
 
 /** Generic on purpose: no personal details. */
 export const DEFAULT_USER_AGENT = `job-applier/${VERSION}`;
@@ -30,7 +30,10 @@ export interface HttpClientOptions {
   userAgent?: string;
   minIntervalMs?: number;
   maxRedirects?: number;
-  /** Per attempt; a stalled connection must not hold the host's queue indefinitely. */
+  /**
+   * Per attempt, covering the response headers and reading the body, so a stalled connection
+   * never hangs a caller. Read the body promptly: it is aborted once this time has passed.
+   */
   timeoutMs?: number;
   backoff?: Partial<BackoffOptions>;
   logger?: Logger;
@@ -73,6 +76,21 @@ function retryAfterMs(value: string | null, now: number): number {
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
+/** Field by field, so an explicit `undefined` keeps the default instead of disabling the limit. */
+function resolveBackoff(given: Partial<BackoffOptions> = {}): BackoffOptions {
+  const backoff = { ...DEFAULT_BACKOFF };
+  for (const key of Object.keys(DEFAULT_BACKOFF) as (keyof BackoffOptions)[]) {
+    const value = given[key] ?? DEFAULT_BACKOFF[key];
+    const valid =
+      key === "retries"
+        ? Number.isSafeInteger(value) && value >= 0
+        : Number.isFinite(value) && value >= 0;
+    if (!valid) throw new Error(`Invalid backoff.${key}: ${String(value)}`);
+    backoff[key] = value;
+  }
+  return backoff;
+}
+
 const discard = async (response: Response): Promise<void> => {
   // Releases the connection; a failure to cancel changes nothing about the outcome.
   await response.body?.cancel().catch(() => undefined);
@@ -92,7 +110,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   if (!/^[\x20-\x3f\x41-\x7e]+$/.test(userAgent) || !userAgent.trim()) {
     throw new Error("Invalid user agent: use a generic product name");
   }
-  const backoff = { ...DEFAULT_BACKOFF, ...options.backoff };
+  const backoff = resolveBackoff(options.backoff);
   const gate = createHostGate({ clock, minIntervalMs });
 
   const fetchWithTimeout = async (
@@ -100,19 +118,50 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     init: RequestInit,
   ): Promise<Response> => {
     const controller = new AbortController();
-    // Global setTimeout so fake timers drive it in tests.
+    // Global setTimeout so fake timers drive it in tests. Left running after the headers
+    // arrive so it also bounds reading the body; unref'd so it never keeps the process alive.
     const timer = setTimeout(() => {
       controller.abort(
         new DOMException(`Timed out after ${timeoutMs}ms`, "TimeoutError"),
       );
     }, timeoutMs);
+    timer.unref();
     const signal = init.signal
       ? AbortSignal.any([init.signal, controller.signal])
       : controller.signal;
     try {
       return await (fetchFn ?? globalThis.fetch)(url.href, { ...init, signal });
-    } finally {
+    } catch (error) {
       clearTimeout(timer);
+      throw error;
+    }
+  };
+
+  /**
+   * A host told to wait longer than our backoff cap (a long Retry-After) is blocked for the
+   * process: later requests fail at once rather than sit in the queue for that long.
+   */
+  const runGated = async <T>(
+    url: URL,
+    task: () => Promise<T>,
+    signal: AbortSignal | undefined,
+    hops: string[],
+  ): Promise<T> => {
+    try {
+      return await gate.run(url.host, task, {
+        signal,
+        maxWaitMs: backoff.maxMs,
+      });
+    } catch (error) {
+      if (!(error instanceof HostHeldError)) throw error;
+      logger?.warn({
+        step: "net.challenge",
+        status: "blocked",
+        url: url.href,
+        durationMs: error.waitMs,
+        msg: "host held back by Retry-After",
+      });
+      throw new NetError("blocked:challenge", { url: url.href, hops });
     }
   };
 
@@ -123,8 +172,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     hops: string[],
   ): Promise<Response> => {
     for (let attempt = 0; ; attempt++) {
-      const { response, blocked } = await gate.run(
-        url.host,
+      const { response, blocked } = await runGated(
+        url,
         async () => {
           const started = clock.now();
           const response = await fetchWithTimeout(url, init);
@@ -146,9 +195,13 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
             limited && (attempt >= backoff.retries || asked > backoff.maxMs);
           if (limited && !challenged) {
             // Deferring the host (not just this request) also holds back queued requests.
-            const delay = Math.min(
-              backoff.maxMs,
-              Math.max(backoff.baseMs * backoff.factor ** attempt, asked),
+            // The cap limits our own backoff, never a longer wait the server asked for.
+            const delay = Math.max(
+              Math.min(
+                backoff.maxMs,
+                backoff.baseMs * backoff.factor ** attempt,
+              ),
+              asked,
             );
             gate.defer(url.host, delay);
             if (!exhausted) {
@@ -163,6 +216,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
           return { response, blocked: challenged || exhausted };
         },
         init.signal ?? undefined,
+        hops,
       );
       if (blocked) {
         await discard(response);

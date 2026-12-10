@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createHostGate } from "../../../src/net/index.ts";
+import {
+  createHostGate,
+  HostHeldError,
+  systemClock,
+} from "../../../src/net/index.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 0 });
@@ -59,5 +63,62 @@ describe("createHostGate", () => {
     const run = gate.run("a", async () => Date.now());
     await vi.advanceTimersByTimeAsync(3000);
     await expect(run).resolves.toBe(3000);
+  });
+
+  it("rejects rather than wait past maxWaitMs, leaving the queue usable", async () => {
+    const gate = createHostGate({ minIntervalMs: 0 });
+    gate.defer("a", 5000);
+    const task = vi.fn(async () => Date.now());
+    await expect(gate.run("a", task, { maxWaitMs: 4999 })).rejects.toEqual(
+      expect.objectContaining({
+        name: "HostHeldError",
+        host: "a",
+        waitMs: 5000,
+      }),
+    );
+    expect(task).not.toHaveBeenCalled();
+    const ok = gate.run("a", task, { maxWaitMs: 5000 });
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(ok).resolves.toBe(5000);
+    expect(new HostHeldError("h", 1)).toBeInstanceOf(Error);
+  });
+
+  it("drops a task at once when aborted mid-wait, without using a start", async () => {
+    const gate = createHostGate({ minIntervalMs: 1000 });
+    gate.defer("a", 10_000);
+    const controller = new AbortController();
+    const task = vi.fn(async () => Date.now());
+    const dropped = gate.run("a", task, { signal: controller.signal });
+    const after = gate.run("a", task);
+    await vi.advanceTimersByTimeAsync(3000);
+    controller.abort(new Error("stop"));
+    await expect(dropped).rejects.toThrow("stop");
+    expect(Date.now()).toBe(3000);
+    await vi.advanceTimersByTimeAsync(7000);
+    await expect(after).resolves.toBe(10_000);
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("systemClock.sleep", () => {
+  it("resolves after the delay", async () => {
+    const signal = new AbortController().signal;
+    const slept = systemClock.sleep(500, signal);
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(slept).resolves.toBeUndefined();
+    const bare = systemClock.sleep(0);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(bare).resolves.toBeUndefined();
+  });
+
+  it("rejects with the reason when aborted, before or during the wait", async () => {
+    const controller = new AbortController();
+    const during = systemClock.sleep(500, controller.signal);
+    controller.abort(new Error("early"));
+    await expect(during).rejects.toThrow("early");
+    await expect(systemClock.sleep(500, controller.signal)).rejects.toThrow(
+      "early",
+    );
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

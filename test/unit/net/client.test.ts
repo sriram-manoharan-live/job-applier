@@ -149,15 +149,60 @@ describe("429 backoff", () => {
     ]);
   });
 
-  it("gives up at once when Retry-After exceeds the cap, still holding the host", async () => {
-    const { client, calls } = setup({
-      [A]: [[429, { "retry-after": "3600" }], [200]],
-    });
-    await expect(settle(client.get(A))).rejects.toMatchObject({
+  it("gives up at once when Retry-After exceeds the cap, blocking the host for that long", async () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink, level: "debug" });
+    const { client, calls } = setup(
+      {
+        [A]: [[429, { "retry-after": "3600" }], [200]],
+        [`${A}x`]: [[200]],
+        [B]: [[200]],
+      },
+      { logger },
+    );
+    await expect(client.get(A)).rejects.toMatchObject({
       code: "blocked:challenge",
       status: 429,
     });
-    expect(calls).toHaveLength(1);
+    // Later requests to the host fail fast instead of queueing for an hour.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(client.get(`${A}x`)).rejects.toMatchObject({
+      code: "blocked:challenge",
+      reason: "challenge",
+      url: `${A}x`,
+    });
+    // Other hosts are unaffected, and the host recovers once the server's window passes.
+    await client.get(B);
+    await vi.advanceTimersByTimeAsync(3_540_000);
+    await expect(client.get(A)).resolves.toMatchObject({ finalUrl: A });
+    expect(calls.map((c) => [c.url, c.at])).toEqual([
+      [A, 0],
+      [B, 60_000],
+      [A, 3_600_000],
+    ]);
+    expect(sink.lines.join("")).toContain("host held back by Retry-After");
+  });
+
+  it.each([
+    ["retries", { retries: undefined }],
+    ["baseMs", { baseMs: undefined }],
+  ])("keeps the default when backoff.%s is undefined", async (_, backoff) => {
+    const { client, calls } = setup({ [A]: [[429]] }, { backoff });
+    await expect(settle(client.get(A))).rejects.toMatchObject({
+      code: "blocked:challenge",
+    });
+    expect(calls.map((c) => c.at)).toEqual([0, 2000, 6000, 14_000, 30_000]);
+  });
+
+  it.each([
+    { retries: -1 },
+    { retries: 1.5 },
+    { retries: Infinity },
+    { baseMs: NaN },
+    { factor: -2 },
+    { maxMs: Infinity },
+  ])("rejects an invalid backoff %o", (backoff) => {
+    expect(() => createHttpClient({ backoff })).toThrow(/Invalid backoff/);
   });
 
   it("backs off after exhaustion too", async () => {
@@ -450,15 +495,40 @@ describe("timeouts and aborts", () => {
     await expect(pending).rejects.toThrow("stop");
   });
 
-  it("does not fetch once aborted during a backoff wait", async () => {
-    const { client, calls } = setup({ [A]: [[429]] });
+  it("rejects at once when aborted during a backoff wait, without fetching", async () => {
+    const { client, calls } = setup({ [A]: [[429, { "retry-after": "30" }]] });
     const controller = new AbortController();
     const pending = quiet(client.get(A, { signal: controller.signal }));
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
     controller.abort(new Error("enough"));
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(0);
     await expect(pending).rejects.toThrow("enough");
+    expect(Date.now()).toBe(1000);
     expect(calls).toHaveLength(1);
+  });
+
+  it("bounds reading the body, not just the headers", async () => {
+    let seen: AbortSignal | undefined;
+    const fetch = (async (_: string, init: RequestInit = {}) => {
+      const signal = init.signal!;
+      seen = signal;
+      // Like undici: headers arrive, then the body stalls until the signal aborts.
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal.addEventListener("abort", () => {
+            controller.error(signal.reason);
+          });
+        },
+      });
+      return new Response(body, { status: 200 });
+    }) as typeof globalThis.fetch;
+    const client = createHttpClient({ fetch, timeoutMs: 1000 });
+    const { response } = await client.get(A);
+    const text = quiet(response.text());
+    await vi.advanceTimersByTimeAsync(999);
+    expect(seen?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(text).rejects.toMatchObject({ name: "TimeoutError" });
   });
 
   it("does not fetch once aborted while queued", async () => {
