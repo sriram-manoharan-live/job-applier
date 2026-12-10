@@ -427,7 +427,25 @@ describe("createOrcaGmailClient", () => {
     expect(argsSeen[0]).not.toContain("--page");
     expect(argsSeen[2]).not.toContain("--page");
     expect(argsSeen[3]).toContain("--page");
-    expect(argsSeen[3]).toContain("page-new");
+    expect(argsSeen[3]).toContain("page-old");
+  });
+
+  it("discards an Orca-rejected token and resumes from the refreshed token", async () => {
+    let call = 0;
+    const argsSeen: string[][] = [];
+    const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      argsSeen.push([...args]);
+      call += 1;
+      if (call === 1) callback(null, JSON.stringify({ threads: [{ ref: "first" }], nextPageToken: "expired" }));
+      else if (call === 2) callback(new Error("invalid page token"), "");
+      else if (call === 3) callback(null, JSON.stringify({ threads: [{ ref: "new" }], nextPageToken: "fresh" }));
+      else callback(null, JSON.stringify({ threads: [{ ref: "later" }] }));
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
+    expect(await client.search("query", 100)).toEqual(["first"]);
+    expect(await client.search("query", 100)).toEqual(["new", "later"]);
+    expect(argsSeen[3]).toContain("--page");
+    expect(argsSeen[3]).toContain("fresh");
   });
 
   it("signals a failed later read page while preserving complete messages", async () => {

@@ -100,6 +100,9 @@ const isAfterTrigger = (message: OrcaMessage, triggerMs: number): boolean => {
   return Number.isFinite(received) && received > triggerMs;
 };
 
+const hasExactSubject = (message: OrcaMessage): boolean =>
+  message.subjectIsExact !== false && (message.subject.trim().length > 0 || message.subjectIsExact === true);
+
 /** Polls only configured senders, and returns no message content besides the extracted code. */
 export async function readVerificationCode(
   config: VerificationEmailConfig,
@@ -129,7 +132,7 @@ export async function readVerificationCode(
   const deadline = now() + windowMs;
   const seenRefsBySender = new Map<string, Set<string>>();
   const failedRefsBySender = new Map<string, Set<string>>();
-  const retryAfterBatchBySender = new Map<string, Map<string, number>>();
+  const retryAtBySender = new Map<string, Map<string, number>>();
   const readFailureCountBySender = new Map<string, Map<string, number>>();
   const failedRetryCursorBySender = new Map<string, number>();
   const batchCountBySender = new Map<string, number>();
@@ -151,8 +154,8 @@ export async function readVerificationCode(
       failedRefsBySender.set(sender, failedRefs);
       const batchNumber = (batchCountBySender.get(sender) ?? 0) + 1;
       batchCountBySender.set(sender, batchNumber);
-      const retryAfter = retryAfterBatchBySender.get(sender) ?? new Map<string, number>();
-      retryAfterBatchBySender.set(sender, retryAfter);
+      const retryAt = retryAtBySender.get(sender) ?? new Map<string, number>();
+      retryAtBySender.set(sender, retryAt);
       const failureCounts = readFailureCountBySender.get(sender) ?? new Map<string, number>();
       readFailureCountBySender.set(sender, failureCounts);
       if (failedRefs.size > 0) pendingRetryWork = true;
@@ -197,7 +200,7 @@ export async function readVerificationCode(
           : 0;
         for (let offset = 0; offset < failedOrder.length; offset += 1) {
           const ref = failedOrder[(failedStart + offset) % failedOrder.length] as string;
-          const readyToRetry = batchNumber >= (retryAfter.get(ref) as number);
+          const readyToRetry = now() >= (retryAt.get(ref) as number);
           if (selected.length >= failedLimit) break;
           if (!readyToRetry) continue;
           selected.push(ref);
@@ -239,13 +242,13 @@ export async function readVerificationCode(
             failedRefs.add(completed.read.ref);
             const attempts = (failureCounts.get(completed.read.ref) ?? 0) + 1;
             failureCounts.set(completed.read.ref, attempts);
-            retryAfter.set(completed.read.ref, batchNumber + Math.min(2 ** attempts, 32));
+            retryAt.set(completed.read.ref, now() + Math.min(1_000 * 2 ** Math.min(attempts - 1, 5), 30_000));
             pendingRetryWork = true;
           }
           else {
             failedRefs.delete(completed.read.ref);
             failureCounts.delete(completed.read.ref);
-            retryAfter.delete(completed.read.ref);
+            retryAt.delete(completed.read.ref);
             seenRefs.add(completed.read.ref);
           }
           for (const message of completed.outcome.messages) {
@@ -273,7 +276,7 @@ export async function readVerificationCode(
               if (duplicate < 0) linkCandidates.push(message);
               else if (
                 (linkCandidates[duplicate]?.subjectIsExact === false || !linkCandidates[duplicate]?.subject.trim()) &&
-                message.subjectIsExact !== false && message.subject.trim()
+                hasExactSubject(message)
               ) linkCandidates[duplicate] = message;
             }
           }
@@ -282,8 +285,7 @@ export async function readVerificationCode(
     }
     }
     const exactLink = linkCandidates.find((candidate) =>
-      candidate.subjectIsExact !== false &&
-      candidate.subject.trim().length > 0,
+      hasExactSubject(candidate),
     );
     if (exactLink && !pendingWork && !pendingRetryWork && now() < deadline) {
       clearReadState();
@@ -309,7 +311,7 @@ export async function readVerificationCode(
           ));
           if (now() >= deadline) break;
           const exact = exactMessages?.find((item) => item.ref === candidate.ref);
-          if (exact && exact.subjectIsExact !== false && exact.subject.trim().length > 0) {
+          if (exact && hasExactSubject(exact)) {
             candidate.subject = exact.subject;
             candidate.subjectIsExact = true;
             if (!pendingWork && !pendingRetryWork) {
@@ -335,7 +337,7 @@ export async function readVerificationCode(
     delay = Math.min(delay * 2, MAX_DELAY_MS);
   }
   const deadlineLink = linkCandidates.find((candidate) =>
-    candidate.subjectIsExact !== false && candidate.subject.trim().length > 0,
+    hasExactSubject(candidate),
   );
   if (deadlineLink) {
     clearReadState();

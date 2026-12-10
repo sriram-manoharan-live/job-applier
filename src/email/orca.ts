@@ -86,6 +86,8 @@ const emailAddress = (sender: string): string => {
   return (bracketed?.[1] ?? value).trim();
 };
 
+class InvalidOrcaPageTokenError extends Error {}
+
 const run = (
   execFile: ExecFile,
   executable: string,
@@ -103,8 +105,13 @@ const run = (
         maxBuffer: 1_048_576,
         ...(signal ? { signal } : {}),
       },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         if (error) {
+          const diagnostic = `${error.message} ${typeof stderr === "string" ? stderr : ""}`;
+          if (/(?:invalid|expired|unknown).{0,32}page token|page token.{0,32}(?:invalid|expired|unknown)/i.test(diagnostic)) {
+            reject(new InvalidOrcaPageTokenError("Orca Gmail page token rejected"));
+            return;
+          }
           reject(new Error("Orca Gmail command failed"));
           return;
         }
@@ -167,9 +174,11 @@ const messageFrom = (
     ...(complete ? {} : { complete: false }),
     ...(text(item.authenticatedSender) ? { authenticatedSender: emailAddress(text(item.authenticatedSender) as string) } : {}),
     ...(links ? { links } : {}),
-    ...(messageSubject || threadRef.startsWith("gmail:msg:")
-      ? {}
-      : { subjectIsExact: false }),
+    ...(messageSubject === ""
+      ? { subjectIsExact: true }
+      : messageSubject !== undefined || threadRef.startsWith("gmail:msg:")
+        ? {}
+        : { subjectIsExact: false }),
   };
 };
 
@@ -215,7 +224,8 @@ export function createOrcaGmailClient(
         try {
           output = await run(execFile, executable, args, remaining(deadline, now), signal);
         } catch (error) {
-          if (pageToken) searchPageByQuery.delete(query);
+          if (error instanceof InvalidOrcaPageTokenError) searchPageByQuery.delete(query);
+          else if (pageToken) searchPageByQuery.set(query, pageToken);
           if (refs.size > 0) return [...refs];
           throw error;
         }
