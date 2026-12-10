@@ -84,6 +84,17 @@ describe("readVerificationCodeFor", () => {
     expect(loadVerificationEmailPolicies({})).toEqual({});
   });
 
+  it("fails closed on malformed deployment policy without searching", async () => {
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["must-not-search"]),
+      read: vi.fn(async () => []),
+    };
+    expect(await readVerificationCodeForConfiguredPair("ashby", "example", trigger, { client }, {
+      SF_VERIFICATION_EMAIL_POLICIES: "{invalid",
+    })).toEqual({ kind: "ask-candidate" });
+    expect(client.search).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid or unanchored policy configuration", () => {
     const invalid = [
       "not-json", "null", "[]", "42",

@@ -28,6 +28,7 @@ export interface ReaderOptions {
 
 const DEFAULT_WINDOW_MS = 180_000;
 const DEFAULT_DELAY_MS = 1_000;
+const SAFE_CODE_VALUE = /^[A-Za-z0-9]{4,12}$/;
 const MAX_DELAY_MS = 30_000;
 const MAX_SEARCH_MS = 5_000;
 const MAX_READ_MS = 5_000;
@@ -85,7 +86,8 @@ const codeFrom = (body: string, pattern: RegExp): string | undefined => {
   const normalizedBody = body.trim();
   const match = pattern.exec(normalizedBody);
   if (!match || match[0] !== normalizedBody) return undefined;
-  return match[1];
+  const code = match[1];
+  return code && SAFE_CODE_VALUE.test(code) ? code : undefined;
 };
 
 const matchesWholeInput = (value: string, pattern: RegExp): boolean => {

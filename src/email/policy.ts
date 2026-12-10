@@ -81,10 +81,16 @@ export function readVerificationCodeForConfiguredPair(
   options: ReaderOptions,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<EmailCodeResult> {
+  let policies: VerificationEmailPolicies;
+  try {
+    policies = loadVerificationEmailPolicies(env);
+  } catch {
+    return Promise.resolve({ kind: "ask-candidate" });
+  }
   return readVerificationCodeFor(
     ats,
     employer,
-    loadVerificationEmailPolicies(env),
+    policies,
     triggeringTimestamp,
     options,
   );

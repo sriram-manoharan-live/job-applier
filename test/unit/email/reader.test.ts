@@ -153,6 +153,12 @@ describe("readVerificationCode", () => {
     expect(result).toEqual({ kind: "ask-candidate" });
   });
 
+  it("rejects broad captures that could return the entire message body", async () => {
+    const client = clientFor([message("A private body that is not a bounded code value.")]);
+    expect(await readVerificationCode({ senders: [sender], codePattern: /^(.*)$/ }, trigger, { client, pollWindowMs: 1 }))
+      .toEqual({ kind: "ask-candidate" });
+  });
+
   it("returns link metadata only and never fetches the link", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const client = clientFor([
