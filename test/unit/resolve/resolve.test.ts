@@ -65,13 +65,12 @@ describe("author URLs", () => {
 });
 
 describe("public redirects and failure outcomes", () => {
-  it("normalizes an ATS URL reached by a public redirect", async () => {
+  it("normalizes a redirect to an ATS without requesting the ATS page", async () => {
     const { client, fetch } = offline({
       [greenhouse]: Response.redirect(ashby),
-      [ashby]: new Response(""),
     });
     expect(await resolve(greenhouse, client)).toEqual(ashbyTarget);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([greenhouse, ashby]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([greenhouse]);
   });
 
   it("stops before requesting a hackajob login redirect", async () => {
@@ -92,6 +91,16 @@ describe("public redirects and failure outcomes", () => {
     expect(await resolve(greenhouse, client)).toMatchObject({ ats: "greenhouse", jobId: "8752556002" });
   });
 
+  it("requires an explicit job ID on a redirect to a different employer host", async () => {
+    const other = "https://careers.example.test/jobs/";
+    const withJob = other + "?gh_jid=123";
+    const html = await fixture("greenhouse");
+    const withoutId = offline({ [greenhouse]: Response.redirect(other), [other]: new Response(html) });
+    expect(await resolve(greenhouse, withoutId.client)).toEqual({ kind: "unsupported" });
+    const withId = offline({ [greenhouse]: Response.redirect(withJob), [withJob]: new Response(html) });
+    expect(await resolve(greenhouse, withId.client)).toMatchObject({ ats: "greenhouse", jobId: "123" });
+  });
+
   it.each([
     ["https://example.test/jobs", "unknown host"],
     ["incorrect", "malformed input"],
@@ -99,10 +108,25 @@ describe("public redirects and failure outcomes", () => {
     ["https://boards.greenhouse.io:8443/org/jobs/123", "nonstandard port"],
     [credentialedUrl.href, "credential-bearing URL"],
     ["file:///tmp/jobs", "unsupported scheme"],
+    ["http://127.0.0.1/jobs?gh_jid=123", "literal address"],
+    ["http://[::1]/jobs?gh_jid=123", "IPv6 literal"],
+    ["http://localhost/jobs?gh_jid=123", "single-label host"],
+    ["http://careers.local./jobs?gh_jid=123", "local DNS suffix"],
   ])("returns unsupported for %s (%s) without a request", async (url) => {
     const { client, fetch } = offline();
     expect(await resolve(url, client)).toEqual({ kind: "unsupported" });
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "https://127.0.0.1/jobs?gh_jid=123",
+    "https://hackajob.com:8443/talent/login?job=example",
+  ])("declines a redirect to %s", async (url) => {
+    const { client, fetch } = offline({
+      [greenhouse]: Response.redirect(url),
+    });
+    expect(await resolve(greenhouse, client)).toEqual({ kind: "unsupported" });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -126,13 +150,14 @@ describe("public redirects and failure outcomes", () => {
 describe("LinkedIn public pages", () => {
   it("unwraps an exposed external URL without fetching a LinkedIn redirect", async () => {
     const { client, fetch } = offline({ [linkedIn]: new Response(await fixture("linkedin-external")) });
-    expect(await resolve(linkedIn, client)).toEqual(ashbyTarget);
+    const input = linkedIn.replace("https:", "http:") + "?trackingId=example#details";
+    expect(await resolve(input, client)).toEqual(ashbyTarget);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith(linkedIn, expect.objectContaining({ credentials: "omit" }));
   });
 
   it("resolves a public company apply link and rejects redirects back to LinkedIn", async () => {
-    const external = '<a class="apply-button" href="' + jobvite + '">Apply</a>';
+    const external = '<a data-tracking-control-name="public_jobs_apply-link-offsite" href="' + jobvite + '">Apply</a>';
     const resolved = offline({
       [linkedIn]: new Response(external),
       [jobvite]: new Response(await fixture("jobvite")),
@@ -142,7 +167,9 @@ describe("LinkedIn public pages", () => {
       [linkedIn]: new Response(external),
       [jobvite]: Response.redirect(linkedIn),
     });
-    expect(await resolve(linkedIn, redirected.client)).toEqual({ kind: "unsupported" });
+    expect(await resolve(linkedIn, redirected.client)).toMatchObject({
+      kind: "blocked", reason: "needs-employer-link",
+    });
     expect(redirected.fetch.mock.calls.map(([url]) => url)).toEqual([linkedIn, jobvite]);
   });
 
@@ -172,12 +199,54 @@ describe("LinkedIn public pages", () => {
       '<a class="apply-button">Apply</a>',
       '<a class="apply-button" href="javascript:alert(0)">Apply</a>',
       '<a class="apply-button" href="' + credentialedUrl.href + '">Apply</a>',
+      '<a class="apply-button" href="http://127.0.0.1/jobs?gh_jid=123">Apply</a>',
       '<a class="apply-button" href="/redir/redirect?url=https%3A%2F%2Flinkedin.com">Apply</a>',
       '<a class="apply-button" href="/redir/redirect">Apply</a>',
+      '<a class="apply-button" href="/company/example">Company</a>',
+      '<code id="unrelated"><!-- "/company/example" --></code>',
+      '<code id="applyUrl">No URL</code>',
+      '<code id="applyUrl"><!-- "unterminated --></code>',
+      '<code id="applyUrl"><!-- /company/example --></code>',
     ].join("");
     const { client, fetch } = offline({ [linkedIn]: new Response(html) });
     expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "needs-employer-link" });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("decodes escaped JSON in an embedded apply URL", async () => {
+    const escaped = ashby.replaceAll("/", "\\/");
+    const html = '<code id="applyUrl"><!-- "' + escaped + '" --></code>';
+    const { client, fetch } = offline({ [linkedIn]: new Response(html) });
+    expect(await resolve(linkedIn, client)).toEqual(ashbyTarget);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("unwraps a marked outbound anchor after ignoring a company link", async () => {
+    const html = '<a href="/redir/redirect?url=https%3A%2F%2Fexample.test">Company website</a>' +
+      '<a data-apply-url="/redir/redirect?url=' + encodeURIComponent(ashby) + '">Apply</a>';
+    const { client, fetch } = offline({ [linkedIn]: new Response(html) });
+    expect(await resolve(linkedIn, client)).toEqual(ashbyTarget);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a blocked result from the external application site", async () => {
+    const html = '<a class="apply-button" href="https://hackajob.com/talent/login?job=example">Apply</a>';
+    const { client } = offline({ [linkedIn]: new Response(html) });
+    expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "login-required" });
+  });
+
+  it("follows a marked, markerless employer link that redirects to an ATS", async () => {
+    const employer = "https://example.test/careers/engineer";
+    const html = '<a class="apply-button" href="' + employer + '">Apply</a>';
+    const { client, fetch } = offline({
+      [linkedIn]: new Response(html),
+      [employer]: Response.redirect(ashby),
+    });
+    expect(await resolve(linkedIn, client)).toEqual(ashbyTarget);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([linkedIn, employer]);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init).toHaveProperty("dispatcher");
+    }
   });
 });
 
@@ -211,6 +280,7 @@ describe("direct URL rules", () => {
     workdayNy + "/apply/unknown",
     workdayNy + "/%20",
     workdayNy + "//JR-123",
+    workday + "/Workday/job//JR-123",
     "ftp://jobs.ashbyhq.com/org/id",
   ])("rejects invalid direct URL %s", (url) => {
     expect(parseAtsUrl(url)).toBeUndefined();

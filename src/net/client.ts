@@ -1,8 +1,10 @@
+import { isIP } from "node:net";
 import type { Logger } from "../log/logger.ts";
 import { VERSION } from "../version.ts";
 import { MAX_TIMER_MS, systemClock, type Clock } from "./clock.ts";
 import { NetError } from "./errors.ts";
 import { createHostGate, HostHeldError } from "./host-gate.ts";
+import { publicDispatcher } from "./public-destination.ts";
 
 /** Generic on purpose: no personal details. */
 export const DEFAULT_USER_AGENT = `job-applier/${VERSION}`;
@@ -53,6 +55,8 @@ export type RequestOptions = Omit<RequestInit, "body" | "redirect"> & {
   /** Return a redirect response to the caller when this policy declines the next URL. */
   followRedirect?: (next: URL) => boolean;
   retry429?: boolean;
+  /** Require DNS names and connect only to public addresses on every hop. */
+  publicOnly?: boolean;
 };
 
 export interface HttpClient {
@@ -302,15 +306,21 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     const headers = new Headers(init.headers);
     headers.set("user-agent", userAgent);
     let method = (init.method ?? "GET").toUpperCase();
-    const { body: initialBody, followRedirect, retry429 = true, ...rest } = init;
+    const { body: initialBody, followRedirect, retry429 = true, publicOnly, ...rest } = init;
+    const transport = publicOnly ? { dispatcher: publicDispatcher } : {};
     let body = initialBody;
     const hops = [url.href];
 
     for (;;) {
+      // IP literals bypass the dispatcher's DNS lookup.
+      if (publicOnly && isIP(url.hostname.replace(/^\[|\]$/g, ""))) {
+        throw new NetError("bad-url", { url: url.href, hops });
+      }
       const response = await send(
         url,
         {
           ...rest,
+          ...transport,
           method,
           body,
           headers: new Headers(headers),

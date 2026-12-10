@@ -28,30 +28,34 @@ function embeddedJob(url: URL): { ats: "greenhouse" | "jobvite"; id: string } | 
   if (jobvite) return { ats: "jobvite", id: jobvite[1]! };
 }
 
-async function resolveEmployer(url: URL, client: HttpClient): Promise<ResolveResult> {
-  const target = parseAtsUrl(url);
-  if (target) return target;
-  if (isHackajobLogin(url)) return loginRequired;
+function resolveKnownUrl(url: URL): AtsTarget | typeof loginRequired | undefined {
+  return isHackajobLogin(url) ? loginRequired : parseAtsUrl(url);
+}
+
+async function resolveEmployer(url: URL, client: HttpClient, fromApplyLink = false): Promise<ResolveResult> {
+  const known = resolveKnownUrl(url);
+  if (known) return known;
   const job = embeddedJob(url);
   const hackajob = isHackajob(url) && /^\/job\/[^/]+\/?$/.test(url.pathname);
-  if (!job && !hackajob) return unsupported;
+  if (!job && !hackajob && !fromApplyLink) return unsupported;
 
-  let hackajobLogin = false;
+  let redirectResult: ReturnType<typeof resolveKnownUrl>;
   const { response, finalUrl } = await client.get(url, {
     credentials: "omit",
+    publicOnly: true,
     followRedirect(next) {
-      hackajobLogin = isHackajobLogin(next);
-      return !hackajobLogin && !isLinkedIn(next) && publicUrl(next) !== null;
+      if (isLinkedIn(next) || !publicUrl(next)) return false;
+      redirectResult = resolveKnownUrl(next);
+      return !redirectResult;
     },
   });
-  if (hackajobLogin) return loginRequired;
-  const page = new URL(finalUrl);
+  if (redirectResult) return redirectResult;
   if (!response.ok) return unsupported;
-  const redirectedTarget = parseAtsUrl(page);
-  if (redirectedTarget) return redirectedTarget;
+  const page = new URL(finalUrl);
   const html = await response.text();
   if (hackajob && linksToHackajobLogin(html, page)) return loginRequired;
-  const embedded = embeddedJob(page) ?? job;
+  // A different host must supply its own job ID alongside the embed marker.
+  const embedded = embeddedJob(page) ?? (page.hostname === url.hostname ? job : undefined);
   if (embedded?.ats === "greenhouse") {
     const board = greenhouseBoard(html, page);
     if (board) return greenhouseTarget("job-boards.greenhouse.io", board, embedded.id);
@@ -69,12 +73,17 @@ export async function resolve(input: string | URL, client: HttpClient = defaultH
   try {
     if (isLinkedIn(url)) {
       if (!/^\/jobs\/view\/[^/]+\/?$/.test(url.pathname)) return needsEmployerLink;
+      url.protocol = "https:";
+      url.search = "";
+      url.hash = "";
       const { response } = await client.get(url, {
-        credentials: "omit", followRedirect: () => false, retry429: false,
+        credentials: "omit", followRedirect: () => false, retry429: false, publicOnly: true,
       });
       if (!response.ok) return needsEmployerLink;
       const external = linkedInApplyLink(await response.text(), url);
-      return external ? await resolveEmployer(external, client) : needsEmployerLink;
+      if (!external) return needsEmployerLink;
+      const result = await resolveEmployer(external, client, true);
+      return "kind" in result && result.kind === "unsupported" ? needsEmployerLink : result;
     }
     return await resolveEmployer(url, client);
   } catch (error) {

@@ -5,8 +5,12 @@ const greenhouseHosts = new Set(["boards.greenhouse.io", "job-boards.greenhouse.
 
 export function publicUrl(input: string | URL, base?: URL): URL | null {
   const url = URL.parse(String(input), base?.href);
-  return url && (url.protocol === "https:" || url.protocol === "http:") &&
-    !url.username && !url.password && !url.port ? url : null;
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:") ||
+      url.username || url.password || url.port) return null;
+  // Supported job pages use DNS names. Keep literal addresses and local names out of lookups.
+  const host = url.hostname.replace(/\.$/, "");
+  if (!host.includes(".") || /^[\d.]+$/.test(host) || /\.(?:localhost|local)$/.test(host)) return null;
+  return url;
 }
 
 export function greenhouseTarget(host: string, boardToken: string, jobId: string): AtsTarget {
@@ -45,8 +49,9 @@ export function parseAtsUrl(input: string | URL): AtsTarget | undefined {
   if (!posting) return;
   const apply = /\/apply(?:\/(?:autofillWithResume|applyManually))?$/.exec(posting[1]!);
   const jobPath = posting[1]!.slice(0, apply?.index ?? posting[1]!.length);
-  const slug = jobPath.split("/").at(-1)!;
+  const jobSegments = jobPath.split("/");
+  const slug = jobSegments.at(-1)!;
   const jobId = slug.slice(slug.lastIndexOf("_") + 1);
-  if (!segment.test(jobId) || jobPath.split("/").includes("apply") || jobPath.includes("//")) return;
+  if (!segment.test(jobId) || jobSegments.includes("apply") || jobSegments.includes("")) return;
   return { ats: "workday", tenant: host[1]!, jobId, applyUrl: `https://${hostname}${path}${apply ? "" : "/apply"}` };
 }
