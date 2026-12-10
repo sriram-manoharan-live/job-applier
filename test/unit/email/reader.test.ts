@@ -211,6 +211,33 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "ask-candidate" });
   });
 
+  it("uses a verified link after bounded retries of an unreadable code ref", async () => {
+    let attempts = 0;
+    let current = 0;
+    const link = message("Continue here:", {
+      ref: "gmail:msg:link-permanent-failure", subject: "Your verification link", subjectIsExact: true,
+      links: [{ text: "Continue here:", url: "https://ats.example/verify?token=secret" }],
+    });
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => [link.ref, "unreadable-code-ref"]),
+      read: vi.fn(async (ref) => {
+        if (ref === link.ref) return [link];
+        attempts += 1;
+        throw new Error("permanently unreadable");
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 1_000,
+      initialDelayMs: 1,
+      readTimeoutMs: 10,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "link", sender, subject: "Your verification link" });
+    expect(attempts).toBe(3);
+    expect(current).toBeLessThan(1_000);
+  });
+
   it("matches a structured destination when link text is unavailable", async () => {
     const item = message("", { links: [{ url: "https://ats.example/verify" }] });
     expect(await readVerificationCode({ ...config, linkPattern: /^https:\/\/ats\.example\/verify$/ }, trigger, {
