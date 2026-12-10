@@ -1,11 +1,16 @@
+import { constants } from 'node:fs';
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from '../home/atomic.ts';
 import type { AtomicDeps } from '../home/atomic.ts';
 import type { HomePaths } from '../home/layout.ts';
+import { createLogger } from '../log/index.ts';
+import type { LoggerOptions } from '../log/index.ts';
 import type { AtsTarget, RunMode } from '../types.ts';
-import { hasCode, privateDirectory, readPrivateFile, UnsafeStatePath } from './files.ts';
-import { acquireApplicationLock, ApplicationLockBusy } from './locks.ts';
+import {
+  appendPrivateFileSync, hasCode, ifPresent, openPrivateFile, privateDirectory, readPrivateFile, UnsafeStatePath,
+} from './files.ts';
+import { acquireApplicationLock, acquireCreationLock, ApplicationLockBusy } from './locks.ts';
 import { appIdSchema, applicationId, parseJson, stateSchema, validate } from './schema.ts';
 import type { ApplicationState } from './schema.ts';
 
@@ -23,11 +28,15 @@ interface CreateApplication {
   currentStep: string;
 }
 
-class InvalidApplicationState extends Error {}
+export class InvalidApplicationState extends Error {}
 
-/** Pass the current profile fingerprint when deciding whether a run can resume. */
-export function resumePoint(state: ApplicationState, profileFingerprint = state.profileFingerprint): string {
+function isPrunable(state: ApplicationState | undefined, cutoff: number): state is ApplicationState {
+  return state?.finished === true && Date.parse(state.updatedAt) < cutoff;
+}
+
+export function resumePoint(state: ApplicationState, profileFingerprint: string, mode: RunMode): string {
   if (state.profileFingerprint !== profileFingerprint) throw new Error('Application profile changed');
+  if (state.mode !== mode) throw new Error('Application run mode changed');
   if (state.finished) throw new Error('Application is finished');
   return state.currentStep;
 }
@@ -69,6 +78,15 @@ export class ApplicationStore {
       createdAt: timestamp,
       updatedAt: timestamp,
     }, 'application state');
+    const release = await acquireCreationLock(this.home, state.appId);
+    try {
+      return await this.initialize(state);
+    } finally {
+      await release();
+    }
+  }
+
+  private async initialize(state: ApplicationState): Promise<ApplicationState> {
     const paths = this.paths(state.appId);
     await privateDirectory(this.home.applications);
     await privateDirectory(paths.directory, true);
@@ -82,7 +100,10 @@ export class ApplicationStore {
       throw new Error('Application already exists');
     }
     await privateDirectory(paths.screenshots, true);
-    if (await readPrivateFile(paths.stepsLog) === undefined) {
+    const stepsLog = await ifPresent(openPrivateFile(paths.stepsLog, constants.O_RDONLY));
+    if (stepsLog) {
+      await stepsLog.close();
+    } else {
       await writeFileAtomic(paths.stepsLog, '', this.atomic);
     }
     return this.write(state);
@@ -91,11 +112,7 @@ export class ApplicationStore {
   async load(appId: string): Promise<ApplicationState | undefined> {
     const paths = this.paths(appId);
     await privateDirectory(this.home.applications);
-    const exists = await privateDirectory(paths.directory).then(() => true, (error: unknown) => {
-      if (hasCode(error, 'ENOENT')) return false;
-      throw error;
-    });
-    if (!exists) return undefined;
+    if (!await ifPresent(privateDirectory(paths.directory))) return undefined;
     const raw = await readPrivateFile(paths.state);
     if (raw === undefined) return undefined;
     try {
@@ -131,6 +148,7 @@ export class ApplicationStore {
       pendingQuestions = state.pendingQuestions, lastResult = state.lastResult,
       finished = state.finished,
     } = progress;
+    if (state.finished && !finished) throw new Error('Application is finished');
     return this.write({
       ...state, currentStep, fields, pendingQuestions, lastResult, finished, updatedAt: this.touch(state),
     });
@@ -162,6 +180,13 @@ export class ApplicationStore {
     await writeFileAtomic(path.join(screenshots, filename), data, this.atomic);
   }
 
+  async stepLogger(appId: string, options: Omit<LoggerOptions, 'sink'> = {}) {
+    await this.requireState(appId);
+    const { stepsLog } = this.paths(appId);
+    await (await openPrivateFile(stepsLog, constants.O_WRONLY)).close();
+    return createLogger({ ...options, sink: { write: (line) => appendPrivateFileSync(stepsLog, line) } });
+  }
+
   /** The cutoff is exclusive. Keep the redacted step log and the home-level audit log. */
   async prune(olderThan: Date): Promise<string[]> {
     const cutoff = olderThan.getTime();
@@ -171,7 +196,7 @@ export class ApplicationStore {
     for (const appId of await readdir(this.home.applications)) {
       if (!appIdSchema.safeParse(appId).success) continue;
       const state = await this.loadForPrune(appId);
-      if (!state?.finished || Date.parse(state.updatedAt) >= cutoff) continue;
+      if (!isPrunable(state, cutoff)) continue;
       const hostname = new URL(state.target.applyUrl).hostname;
       const release = await acquireApplicationLock(this.home, hostname, 'dry-run').catch((error: unknown) => {
         if (error instanceof ApplicationLockBusy) return undefined;
@@ -180,7 +205,7 @@ export class ApplicationStore {
       if (!release) continue;
       try {
         const current = await this.loadForPrune(appId);
-        if (!current?.finished || Date.parse(current.updatedAt) >= cutoff ||
+        if (!isPrunable(current, cutoff) ||
           new URL(current.target.applyUrl).hostname !== hostname) continue;
         const paths = this.paths(appId);
         await rm(paths.screenshots, { recursive: true, force: true });

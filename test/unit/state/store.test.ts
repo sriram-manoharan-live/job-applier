@@ -1,4 +1,5 @@
-import { chmod, mkdir, mkdtemp, open, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { chmod, link, mkdir, mkdtemp, open, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,7 +9,7 @@ import { profileFingerprint } from '../../../src/profile/fingerprint.ts';
 import { ProfileSchema } from '../../../src/profile/schema.ts';
 import * as stateFiles from '../../../src/state/files.ts';
 import {
-  acquireApplicationLock, appendAudit, applicationId, ApplicationStore, resumePoint,
+  acquireApplicationLock, appendAudit, applicationId, ApplicationLockBusy, ApplicationStore, resumePoint,
 } from '../../../src/state/index.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
 
@@ -47,6 +48,11 @@ it('creates, updates, and reloads private versioned state with value-free field 
   const paths = store.paths(appId);
   expect(await readFile(paths.state, 'utf8')).not.toContain('private');
   expect(await readFile(paths.stepsLog, 'utf8')).toBe('');
+  const logger = await store.stepLogger(appId, { sensitiveValues: ['sample-secret'] });
+  logger.info({ step: 'fill', msg: 'Loaded sample-secret' });
+  const log = await readFile(paths.stepsLog, 'utf8');
+  expect(log).toContain('Loaded [REDACTED]');
+  expect(log).not.toContain('sample-secret');
   await store.saveScreenshot(appId, '01-fill.png', Uint8Array.of(2, 3));
   expect(await readFile(path.join(paths.screenshots, '01-fill.png'))).toEqual(Buffer.from([2, 3]));
   for (const dir of [paths.directory, paths.screenshots]) expect((await stat(dir)).mode & 0o777).toBe(0o700);
@@ -65,23 +71,69 @@ it('keeps the active checkpoint through a crash and records step completion once
   const before = await readFile(store.paths(appId).state, 'utf8');
   await expect(interrupted.completeStep(appId, completion)).rejects.toThrow('interrupted');
   expect(await readFile(store.paths(appId).state, 'utf8')).toBe(before);
-  expect(resumePoint((await store.load(appId))!, fingerprint)).toBe('fill');
+  expect(resumePoint((await store.load(appId))!, fingerprint, 'dry-run')).toBe('fill');
   const complete = await store.completeStep(appId, completion);
   expect(await interrupted.completeStep(appId, completion)).toEqual(complete);
   expect(complete.completedSteps).toEqual(['fill']);
   expect(complete.fields).toEqual([initialFields[1], ...fields]);
-  expect(resumePoint(complete)).toBe('review');
-  expect(() => resumePoint(state, 'p1:0000000000000002')).toThrow('profile changed');
+  expect(resumePoint(complete, fingerprint, 'dry-run')).toBe('review');
+  expect(() => resumePoint(state, 'p1:0000000000000002', 'dry-run')).toThrow('profile changed');
+  expect(() => resumePoint(state, fingerprint, 'live')).toThrow('run mode changed');
+  await expect(store.update(appId, { currentStep: 'fill' })).rejects.toThrow('Invalid application state');
+  await expect(store.update(appId, { lastResult: { status: 'submitted', step: 'review' } }))
+    .rejects.toThrow('Invalid application state');
   const finished = await store.update(appId, { finished: true });
-  expect(() => resumePoint(finished, fingerprint)).toThrow('finished');
+  expect(() => resumePoint(finished, fingerprint, 'dry-run')).toThrow('finished');
+  await expect(store.update(appId, { finished: false })).rejects.toThrow('finished');
+  await expect(store.update(appId, {})).resolves.toMatchObject({ finished: true });
   await expect(store.completeStep(appId, { ...completion, step: 'review' })).rejects.toThrow('Invalid completed step');
 });
 
 it('can resume after learning an answer, while rejecting a material profile change', async () => {
   const profile = ProfileSchema.parse(syntheticProfile());
   const state = await store.create({ ...input, profileFingerprint: profileFingerprint(profile) });
-  expect(resumePoint(state, profileFingerprint({ ...profile, answers: { choice: 'a' } }))).toBe('fill');
-  expect(() => resumePoint(state, profileFingerprint({ ...profile, skills: ['changed'] }))).toThrow('profile changed');
+  expect(resumePoint(state, profileFingerprint({ ...profile, answers: { choice: 'a' } }), 'dry-run')).toBe('fill');
+  expect(() => resumePoint(state, profileFingerprint({ ...profile, skills: ['changed'] }), 'dry-run')).toThrow('profile changed');
+});
+
+it('can retry creation when the first state rename was interrupted', async () => {
+  const interrupted = new ApplicationStore(home, {
+    atomic: { rename: async (from, to) => {
+      if (to === store.paths(appId).state) throw new Error('interrupted');
+      // Reuse the real rename for the step log so retry has evidence to preserve.
+      await rename(from, to);
+    } },
+  });
+  await expect(interrupted.create(input)).rejects.toThrow('interrupted');
+  expect(await store.load(appId)).toBeUndefined();
+  await writeFile(store.paths(appId).stepsLog, 'existing log\n');
+  await expect(store.create(input)).resolves.toMatchObject({ appId });
+  expect(await readFile(store.paths(appId).stepsLog, 'utf8')).toBe('existing log\n');
+});
+
+it('prevents simultaneous creation on different hosts with the same application ID', async () => {
+  const atRename = Promise.withResolvers<void>();
+  const resumeRename = Promise.withResolvers<void>();
+  const paused = new ApplicationStore(home, {
+    atomic: { rename: async (from, to) => {
+      if (to === store.paths(appId).state) {
+        atRename.resolve();
+        await resumeRename.promise;
+      }
+      await rename(from, to);
+    } },
+  });
+  const collision = { ...input, target: { ...target, applyUrl: 'https://other.example.test/apply' } };
+  const first = paused.create(input);
+  try {
+    await Promise.race([atRename.promise, first]);
+    await expect(store.create(collision)).rejects.toBeInstanceOf(ApplicationLockBusy);
+  } finally {
+    resumeRename.resolve();
+    await first;
+  }
+  await expect(store.create(collision)).rejects.toThrow('different target');
+  expect((await store.load(appId))?.target).toEqual(target);
 });
 
 it('validates IDs, steps, schema versions, and stored identity without echoing invalid data', async () => {
@@ -133,6 +185,9 @@ it('refuses unsafe application, screenshot, state, and audit paths', async () =>
   await rm(paths.screenshots, { recursive: true });
   await symlink(home.root, paths.screenshots);
   await expect(store.saveScreenshot(appId, '01-fill.png', Buffer.alloc(0))).rejects.toThrow('private application directory');
+  await rm(paths.stepsLog);
+  await symlink(paths.state, paths.stepsLog);
+  await expect(store.stepLogger(appId)).rejects.toMatchObject({ code: 'ELOOP' });
   await chmod(paths.state, 0o644);
   await expect(store.load(appId)).rejects.toThrow('private regular file');
   const auditPath = path.join(home.root, 'audit.log');
@@ -140,6 +195,19 @@ it('refuses unsafe application, screenshot, state, and audit paths', async () =>
   await expect(appendAudit(home, {
     appId, ats: target.ats, jobId: target.jobId, timestamp: now.toISOString(), outcome: 'submitted',
   })).rejects.toMatchObject({ code: 'ELOOP' });
+});
+
+it.each([symlink, link])('refuses a linked step log even after creating the logger (%s)', async (makeLink) => {
+  await store.create(input);
+  const logger = await store.stepLogger(appId);
+  const paths = store.paths(appId);
+  const retained = await readFile(paths.state, 'utf8');
+  await rm(paths.stepsLog);
+  await makeLink(paths.state, paths.stepsLog);
+  const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  logger.info({ step: 'fill', msg: 'Step event' });
+  expect(stderr).toHaveBeenCalledWith(expect.stringContaining('step log write failed'));
+  expect(await readFile(paths.state, 'utf8')).toBe(retained);
 });
 
 it('appends only approved audit keys and prunes only old finished evidence outside active runs', async () => {
@@ -222,6 +290,23 @@ it('propagates unexpected prune read and locking failures', async () => {
   const cutoff = new Date('2026-01-03T00:00:00Z');
   vi.spyOn(store, 'load').mockRejectedValueOnce(Object.assign(new Error('read failed'), { code: 'EIO' }));
   await expect(store.prune(cutoff)).rejects.toThrow('read failed');
-  await symlink(home.applications, path.join(home.root, 'locks'));
+  const locks = path.join(home.root, 'locks');
+  await rm(locks, { recursive: true });
+  await symlink(home.applications, locks);
   await expect(store.prune(cutoff)).rejects.toThrow('private application directory');
+});
+
+it('preserves evidence on a host with an invalid owner record while pruning other hosts', async () => {
+  await store.create(input);
+  await store.update(appId, { finished: true });
+  const other = await store.create({ ...input, target: {
+    ...target, jobId: '801', applyUrl: 'https://other.example.test/',
+  } });
+  await store.update(other.appId, { finished: true });
+  const host = new URL(target.applyUrl).hostname;
+  await (await acquireApplicationLock(home, host, 'dry-run'))();
+  const key = createHash('sha256').update(host).digest('hex');
+  await writeFile(path.join(home.root, 'locks', `host-${key}.lock`), '{', { mode: 0o600 });
+  expect(await store.prune(new Date('2026-01-03T00:00:00Z'))).toEqual([other.appId]);
+  expect((await store.load(appId))?.finished).toBe(true);
 });

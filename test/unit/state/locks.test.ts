@@ -26,20 +26,24 @@ afterEach(async () => {
   await rm(home.root, { recursive: true, force: true });
 });
 
-async function otherProcess(hostname: string, mode: RunMode) {
+async function otherProcess(hostname: string, mode: RunMode, contenderFinished = '') {
   const { stdout } = await run(process.execPath, ['--input-type=module', '--eval', `
+    import { existsSync, writeFileSync } from 'node:fs';
+    import { setTimeout } from 'node:timers/promises';
     import { acquireApplicationLock, ApplicationLockBusy } from ${JSON.stringify(lockUrl)};
     import { homePaths } from ${JSON.stringify(homeUrl)};
-    const [root, hostname, mode] = process.argv.slice(1);
+    const [root, hostname, mode, contenderFinished] = process.argv.slice(1);
     try {
       await acquireApplicationLock(homePaths(root), hostname, mode);
+      while (contenderFinished && !existsSync(contenderFinished)) await setTimeout(10);
       console.log(process.pid);
       process.exit(0);
     } catch (error) {
       if (!(error instanceof ApplicationLockBusy)) throw error;
+      if (contenderFinished) writeFileSync(contenderFinished, '', { mode: 0o600 });
       console.log('busy');
     }
-  `, '--', home.root, hostname, mode], { cwd: fileURLToPath(moduleRoot), timeout: 10_000 });
+  `, '--', home.root, hostname, mode, contenderFinished], { cwd: fileURLToPath(moduleRoot), timeout: 10_000 });
   return stdout.trim();
 }
 
@@ -85,6 +89,14 @@ it('refuses live runs across hosts and releases the global lock if the host clai
 it('reclaims a dead process owner and grants only one concurrent stale claim', async () => {
   const dead = Number(await otherProcess(firstHost, 'live'));
   expect(dead).toBeGreaterThan(0);
+  const contenderFinished = path.join(home.root, 'contender-finished');
+  const children = await Promise.all([
+    otherProcess(firstHost, 'live', contenderFinished),
+    otherProcess(firstHost, 'live', contenderFinished),
+  ]);
+  expect(children.filter((result) => result === 'busy')).toHaveLength(1);
+  expect(Number(children.find((result) => result !== 'busy'))).toBeGreaterThan(0);
+
   const contenders = await Promise.allSettled([
     acquireApplicationLock(home, firstHost, 'live'),
     acquireApplicationLock(home, firstHost, 'live'),
@@ -107,6 +119,8 @@ it('fails closed for unreadable records and live or unprobeable PIDs', async () 
   await writeFile(livePath, '{"pid":0}', { mode: 0o600 });
   await expect(acquireApplicationLock(home, firstHost, 'live')).rejects.toThrow('Invalid application lock owner');
   await writeFile(livePath, JSON.stringify({ pid: process.pid }));
+  await (await acquireApplicationLock(home, firstHost, 'live'))();
+  await writeFile(livePath, JSON.stringify({ pid: process.ppid }), { mode: 0o600 });
   await expect(acquireApplicationLock(home, firstHost, 'live')).rejects.toThrow('owner is still alive');
   const probe = vi.spyOn(process, 'kill');
   probe.mockImplementationOnce(() => { throw Object.assign(new Error('denied'), { code: 'EPERM' }); });

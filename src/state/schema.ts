@@ -72,6 +72,8 @@ export const stateSchema = z.object({
 }).refine((state) => state.ats === state.target.ats &&
   state.appId === applicationId(state.target) &&
   new Set(state.completedSteps).size === state.completedSteps.length &&
+  (state.finished || (state.lastResult?.status !== 'submitted' &&
+    !state.completedSteps.includes(state.currentStep))) &&
   Date.parse(state.updatedAt) >= Date.parse(state.createdAt));
 
 export type ApplicationState = z.infer<typeof stateSchema>;
