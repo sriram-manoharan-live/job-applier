@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Generic application form (fixture)</title>
+  <style>
+    [role="listbox"][hidden], .popup[hidden] { display: none; }
+    [aria-invalid="true"] { outline: 1px solid red; }
+    iframe { width: 400px; height: 120px; }
+  </style>
+</head>
+<body>
+  <h1>Apply: Example Role</h1>
+  <form id="application" novalidate>
+    <p><label for="fullName">Full name</label> <input id="fullName" type="text" required></p>
+    <p><label for="summary">Summary</label> <textarea id="summary" required></textarea></p>
+    <p>
+      <label for="country">Country</label>
+      <select id="country" required>
+        <option value="">Select…</option>
+        <option value="us">United States</option>
+        <option value="ca">Canada</option>
+      </select>
+    </p>
+
+    <!-- react-select style combobox -->
+    <div id="skill-widget">
+      <label for="skill">Primary skill</label>
+      <input id="skill" role="combobox" aria-expanded="false" aria-controls="skill-listbox" aria-autocomplete="list" autocomplete="off">
+      <ul id="skill-listbox" role="listbox" hidden></ul>
+      <input type="hidden" name="skill" id="skill-value">
+    </div>
+
+    <!-- Workday style prompt popup -->
+    <div id="source-widget">
+      <span id="source-label">How did you hear about us?</span>
+      <button type="button" id="source" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="source-label source">Search</button>
+      <div id="source-pill" data-testid="source-pill"></div>
+      <div id="source-popup" class="popup" data-automation-id="promptPopup" hidden>
+        <input id="source-search" type="text" aria-label="Search sources" autocomplete="off">
+        <ul id="source-listbox" role="listbox" aria-label="Sources"></ul>
+      </div>
+    </div>
+
+    <!-- searchable multiselect -->
+    <div id="languages-widget">
+      <label for="languages">Languages</label>
+      <ul id="languages-chips" data-testid="languages-chips"></ul>
+      <input id="languages" role="combobox" aria-expanded="false" aria-controls="languages-listbox" autocomplete="off">
+      <ul id="languages-listbox" role="listbox" aria-multiselectable="true" hidden></ul>
+    </div>
+
+    <fieldset id="relocate">
+      <legend>Willing to relocate?</legend>
+      <label><input type="radio" name="relocate" value="yes"> Yes</label>
+      <label><input type="radio" name="relocate" value="no"> No</label>
+    </fieldset>
+
+    <p><label><input type="checkbox" id="consent" required> I agree to the example terms</label></p>
+
+    <fieldset id="startDate">
+      <legend>Start date</legend>
+      <label for="startMonth">Month</label> <input id="startMonth" inputmode="numeric" maxlength="2" placeholder="MM">
+      <label for="startYear">Year</label> <input id="startYear" inputmode="numeric" maxlength="4" placeholder="YYYY">
+    </fieldset>
+
+    <div id="location-widget">
+      <label for="location">Location</label>
+      <input id="location" role="combobox" aria-expanded="false" aria-controls="location-listbox" autocomplete="off">
+      <ul id="location-listbox" role="listbox" hidden></ul>
+      <input type="hidden" id="latitude" name="latitude">
+      <input type="hidden" id="longitude" name="longitude">
+    </div>
+
+    <p>
+      <span>Resume</span>
+      <button type="button" id="attach">Attach</button>
+      <input type="file" id="resume" name="resume" hidden>
+      <span id="resume-name" data-testid="resume-name"></span>
+    </p>
+
+    <iframe id="embed" title="Embedded questions" src="{{ALT_ORIGIN}}/generic/iframe-embed.html"></iframe>
+
+    <p>
+      <button type="button" id="submit">Submit</button>
+      <button type="button" id="createAccount">Create Account</button>
+    </p>
+  </form>
+
+  <script src="shims/model.js"></script>
+  <script src="shims/widgets.js"></script>
+  <script src="shims/form.js"></script>
+</body>
+</html>
