@@ -30,17 +30,14 @@ export interface HttpClientOptions {
   userAgent?: string;
   minIntervalMs?: number;
   maxRedirects?: number;
-  /**
-   * Per attempt, covering the response headers and reading the body, so a stalled connection
-   * never hangs a caller. Read the body promptly: it is aborted once this time has passed.
-   */
+  /** Per attempt, headers and body: a stalled connection must not hold the host's queue. */
   timeoutMs?: number;
   backoff?: Partial<BackoffOptions>;
   logger?: Logger;
 }
 
 export interface HttpResult {
-  /** The final response. Non-2xx statuses are returned, not thrown. */
+  /** The final response, body already downloaded. Non-2xx statuses are returned, not thrown. */
   response: Response;
   finalUrl: string;
   /** Every URL visited, in order, starting with the requested one. Sanitize before logging. */
@@ -96,6 +93,17 @@ const discard = async (response: Response): Promise<void> => {
   await response.body?.cancel().catch(() => undefined);
 };
 
+/** Downloads the body, so the transfer is over before the host's next request may start. */
+async function buffered(response: Response): Promise<Response> {
+  if (response.body === null) return response;
+  const { status, statusText, headers } = response;
+  return new Response(await response.arrayBuffer(), {
+    status,
+    statusText,
+    headers,
+  });
+}
+
 export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const {
     fetch: fetchFn,
@@ -110,30 +118,38 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   if (!/^[\x20-\x3f\x41-\x7e]+$/.test(userAgent) || !userAgent.trim()) {
     throw new Error("Invalid user agent: use a generic product name");
   }
+  for (const [name, value] of Object.entries({ maxRedirects, timeoutMs })) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error(`Invalid ${name}: ${String(value)}`);
+    }
+  }
   const backoff = resolveBackoff(options.backoff);
   const gate = createHostGate({ clock, minIntervalMs });
 
-  const fetchWithTimeout = async (
+  /** Runs `read` on the response with the timeout still armed. */
+  const fetchWithTimeout = async <T>(
     url: URL,
     init: RequestInit,
-  ): Promise<Response> => {
+    read: (response: Response) => Promise<T>,
+  ): Promise<T> => {
     const controller = new AbortController();
-    // Global setTimeout so fake timers drive it in tests. Left running after the headers
-    // arrive so it also bounds reading the body; unref'd so it never keeps the process alive.
+    // Global setTimeout so fake timers drive it in tests.
     const timer = setTimeout(() => {
       controller.abort(
         new DOMException(`Timed out after ${timeoutMs}ms`, "TimeoutError"),
       );
     }, timeoutMs);
-    timer.unref();
     const signal = init.signal
       ? AbortSignal.any([init.signal, controller.signal])
       : controller.signal;
     try {
-      return await (fetchFn ?? globalThis.fetch)(url.href, { ...init, signal });
-    } catch (error) {
+      const response = await (fetchFn ?? globalThis.fetch)(url.href, {
+        ...init,
+        signal,
+      });
+      return await read(response);
+    } finally {
       clearTimeout(timer);
-      throw error;
     }
   };
 
@@ -174,52 +190,58 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     for (let attempt = 0; ; attempt++) {
       const { response, blocked } = await runGated(
         url,
-        async () => {
+        () => {
           const started = clock.now();
-          const response = await fetchWithTimeout(url, init);
-          logger?.debug({
-            step: "net.fetch",
-            status: "done",
-            url: url.href,
-            durationMs: clock.now() - started,
-            msg: `HTTP ${response.status}`,
-          });
-          const mitigated = response.headers.get("cf-mitigated");
-          const challenged = mitigated?.trim().toLowerCase() === "challenge";
-          const limited = response.status === 429;
-          const asked = limited
-            ? retryAfterMs(response.headers.get("retry-after"), clock.now())
-            : 0;
-          // Retrying sooner than the server asked would only deepen the block.
-          const exhausted =
-            limited && (attempt >= backoff.retries || asked > backoff.maxMs);
-          if (limited && !challenged) {
-            // Deferring the host (not just this request) also holds back queued requests.
-            // The cap limits our own backoff, never a longer wait the server asked for.
-            const delay = Math.max(
-              Math.min(
-                backoff.maxMs,
-                backoff.baseMs * backoff.factor ** attempt,
-              ),
-              asked,
-            );
-            gate.defer(url.host, delay);
-            if (!exhausted) {
-              logger?.warn({
-                step: "net.backoff",
-                url: url.href,
-                durationMs: delay,
-                msg: "HTTP 429",
-              });
+          return fetchWithTimeout(url, init, async (response) => {
+            logger?.debug({
+              step: "net.fetch",
+              status: "done",
+              url: url.href,
+              durationMs: clock.now() - started,
+              msg: `HTTP ${response.status}`,
+            });
+            const mitigated = response.headers.get("cf-mitigated");
+            const challenged = mitigated?.trim().toLowerCase() === "challenge";
+            const limited = response.status === 429;
+            const asked = limited
+              ? retryAfterMs(response.headers.get("retry-after"), clock.now())
+              : 0;
+            // Retrying sooner than the server asked would only deepen the block.
+            const exhausted =
+              limited && (attempt >= backoff.retries || asked > backoff.maxMs);
+            if (limited && !challenged) {
+              // Deferring the host (not just this request) also holds back queued requests.
+              // The cap limits our own backoff, never a longer wait the server asked for.
+              const delay = Math.max(
+                Math.min(
+                  backoff.maxMs,
+                  backoff.baseMs * backoff.factor ** attempt,
+                ),
+                asked,
+              );
+              gate.defer(url.host, delay);
+              if (!exhausted) {
+                logger?.warn({
+                  step: "net.backoff",
+                  url: url.href,
+                  durationMs: delay,
+                  msg: "HTTP 429",
+                });
+              }
             }
-          }
-          return { response, blocked: challenged || exhausted };
+            const blocked = challenged || exhausted;
+            // Only a response the caller will see is worth downloading.
+            if (blocked || limited || REDIRECTS.has(response.status)) {
+              await discard(response);
+              return { response, blocked };
+            }
+            return { response: await buffered(response), blocked };
+          });
         },
         init.signal ?? undefined,
         hops,
       );
       if (blocked) {
-        await discard(response);
         logger?.warn({
           step: "net.challenge",
           status: "blocked",
@@ -233,7 +255,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         });
       }
       if (response.status !== 429) return response;
-      await discard(response);
     }
   };
 
@@ -269,7 +290,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       if (!REDIRECTS.has(status)) {
         return { response, finalUrl: url.href, hops };
       }
-      await discard(response);
       const location = response.headers.get("location");
       const next = location ? URL.parse(location, url.href) : null;
       const details = { url: url.href, status, hops };

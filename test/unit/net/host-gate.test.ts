@@ -30,7 +30,7 @@ describe("createHostGate", () => {
   });
 
   it("serializes: the next task waits for the previous one to settle", async () => {
-    const gate = createHostGate({ minIntervalMs: 100 });
+    const gate = createHostGate();
     let release = (): void => {};
     const slow = gate.run(
       "a",
@@ -57,7 +57,7 @@ describe("createHostGate", () => {
   });
 
   it("defer holds a host back and never shortens an earlier hold", async () => {
-    const gate = createHostGate({ minIntervalMs: 0 });
+    const gate = createHostGate();
     gate.defer("a", 3000);
     gate.defer("a", 1000);
     const run = gate.run("a", async () => Date.now());
@@ -66,7 +66,7 @@ describe("createHostGate", () => {
   });
 
   it("rejects rather than wait past maxWaitMs, leaving the queue usable", async () => {
-    const gate = createHostGate({ minIntervalMs: 0 });
+    const gate = createHostGate();
     gate.defer("a", 5000);
     const task = vi.fn(async () => Date.now());
     await expect(gate.run("a", task, { maxWaitMs: 4999 })).rejects.toEqual(
@@ -84,7 +84,7 @@ describe("createHostGate", () => {
   });
 
   it("drops a task at once when aborted mid-wait, without using a start", async () => {
-    const gate = createHostGate({ minIntervalMs: 1000 });
+    const gate = createHostGate();
     gate.defer("a", 10_000);
     const controller = new AbortController();
     const task = vi.fn(async () => Date.now());
@@ -97,6 +97,44 @@ describe("createHostGate", () => {
     await vi.advanceTimersByTimeAsync(7000);
     await expect(after).resolves.toBe(10_000);
     expect(task).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("createHostGate limits", () => {
+  it.each([0, 1999, NaN, Infinity])(
+    "rejects a minimum interval of %s",
+    (minIntervalMs) => {
+      expect(() => createHostGate({ minIntervalMs })).toThrow(/minIntervalMs/);
+    },
+  );
+
+  it("does not count ordinary spacing against maxWaitMs", async () => {
+    const gate = createHostGate();
+    await gate.run("a", async () => undefined);
+    const next = gate.run("a", async () => Date.now(), { maxWaitMs: 1000 });
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(next).resolves.toBe(2000);
+  });
+
+  it("rejects a task aborted behind a running one at once", async () => {
+    const gate = createHostGate();
+    let release = (): void => {};
+    const slow = gate.run(
+      "a",
+      () => new Promise<void>((resolve) => (release = resolve)),
+    );
+    const controller = new AbortController();
+    const task = vi.fn(async () => Date.now());
+    const queued = gate.run("a", task, { signal: controller.signal });
+    const rejected = expect(queued).rejects.toThrow("gone");
+    controller.abort(new Error("gone"));
+    await rejected;
+    await expect(
+      gate.run("a", task, { signal: controller.signal }),
+    ).rejects.toThrow("gone");
+    release();
+    await slow;
+    expect(task).not.toHaveBeenCalled();
   });
 });
 

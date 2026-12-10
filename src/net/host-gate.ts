@@ -18,7 +18,7 @@ export class HostHeldError extends Error {
 export interface RunOptions {
   /** Once aborted, the task is dropped (even mid-wait) without using up a start. */
   signal?: AbortSignal | undefined;
-  /** Reject with `HostHeldError` rather than wait longer than this for the host. */
+  /** Reject with `HostHeldError` rather than sit out a `defer` hold longer than this. */
   maxWaitMs?: number | undefined;
 }
 
@@ -34,6 +34,7 @@ export interface HostGate {
 }
 
 export interface HostGateOptions {
+  /** At least `DEFAULT_MIN_INTERVAL_MS`: callers can slow down, never speed up. */
   minIntervalMs?: number;
   clock?: Clock;
 }
@@ -41,16 +42,28 @@ export interface HostGateOptions {
 export function createHostGate(options: HostGateOptions = {}): HostGate {
   const { minIntervalMs = DEFAULT_MIN_INTERVAL_MS, clock = systemClock } =
     options;
+  if (
+    !Number.isFinite(minIntervalMs) ||
+    minIntervalMs < DEFAULT_MIN_INTERVAL_MS
+  ) {
+    throw new Error(`Invalid minIntervalMs: ${String(minIntervalMs)}`);
+  }
   const tails = new Map<string, Promise<unknown>>();
-  const notBefore = new Map<string, number>();
+  // Kept apart so that ordinary spacing is never mistaken for a long backoff hold.
+  const spacedUntil = new Map<string, number>();
+  const heldUntil = new Map<string, number>();
+
+  const extend = (map: Map<string, number>, host: string, ms: number): void => {
+    const now = clock.now();
+    // Expired entries mean nothing; dropping them keeps the map to recently used hosts.
+    for (const [key, until] of map) {
+      if (until <= now) map.delete(key);
+    }
+    map.set(host, Math.max(map.get(host) ?? 0, now + ms));
+  };
 
   const defer = (host: string, ms: number): void => {
-    const now = clock.now();
-    // Expired holds mean nothing; dropping them keeps the map to recently used hosts.
-    for (const [key, until] of notBefore) {
-      if (until <= now) notBefore.delete(key);
-    }
-    notBefore.set(host, Math.max(notBefore.get(host) ?? 0, now + ms));
+    extend(heldUntil, host, ms);
   };
 
   const run = <T>(
@@ -58,13 +71,17 @@ export function createHostGate(options: HostGateOptions = {}): HostGate {
     task: () => Promise<T>,
     { signal, maxWaitMs = Infinity }: RunOptions = {},
   ): Promise<T> => {
+    let started = false;
     const start = async (): Promise<T> => {
       signal?.throwIfAborted();
-      const wait = (notBefore.get(host) ?? 0) - clock.now();
-      if (wait > maxWaitMs) throw new HostHeldError(host, wait);
+      const now = clock.now();
+      const held = (heldUntil.get(host) ?? 0) - now;
+      if (held > maxWaitMs) throw new HostHeldError(host, held);
+      const wait = Math.max(held, (spacedUntil.get(host) ?? 0) - now);
       if (wait > 0) await clock.sleep(wait, signal);
       signal?.throwIfAborted();
-      defer(host, minIntervalMs);
+      started = true;
+      extend(spacedUntil, host, minIntervalMs);
       return task();
     };
     const result = (tails.get(host) ?? Promise.resolve()).then(start);
@@ -75,7 +92,20 @@ export function createHostGate(options: HostGateOptions = {}): HostGate {
     };
     const tail = result.then(done, done);
     tails.set(host, tail);
-    return result;
+    if (!signal) return result;
+
+    // A caller still queued behind another request hears about its abort at once; the
+    // queued entry stays in place and is dropped when its turn comes.
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = (): void => {
+        if (!started) reject(signal.reason);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) onAbort();
+      void result
+        .then(resolve, reject)
+        .then(() => signal.removeEventListener("abort", onAbort));
+    });
   };
 
   return { run, defer };

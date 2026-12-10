@@ -208,7 +208,7 @@ describe("429 backoff", () => {
   it("backs off after exhaustion too", async () => {
     const { client, calls } = setup(
       { [A]: [[429], [200]] },
-      { backoff: { retries: 0, baseMs: 5000 }, minIntervalMs: 0 },
+      { backoff: { retries: 0, baseMs: 5000 } },
     );
     const first = quiet(client.get(A));
     const second = client.get(A);
@@ -507,28 +507,63 @@ describe("timeouts and aborts", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("bounds reading the body, not just the headers", async () => {
-    let seen: AbortSignal | undefined;
-    const fetch = (async (_: string, init: RequestInit = {}) => {
-      const signal = init.signal!;
-      seen = signal;
-      // Like undici: headers arrive, then the body stalls until the signal aborts.
+  /** Like undici: headers arrive, then the body stalls until released or aborted. */
+  function stallingBody(status = 200) {
+    const calls: string[] = [];
+    let finish = (): void => {};
+    const fetch = (async (input: string, init: RequestInit = {}) => {
+      calls.push(input);
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
-          signal.addEventListener("abort", () => {
-            controller.error(signal.reason);
+          finish = () => controller.close();
+          init.signal!.addEventListener("abort", () => {
+            controller.error(init.signal!.reason);
           });
         },
       });
-      return new Response(body, { status: 200 });
+      return new Response(body, { status });
     }) as typeof globalThis.fetch;
-    const client = createHttpClient({ fetch, timeoutMs: 1000 });
+    return { fetch, calls, finish: () => finish() };
+  }
+
+  it("times out a stalled body", async () => {
+    const stall = stallingBody();
+    const client = createHttpClient({ fetch: stall.fetch, timeoutMs: 1000 });
+    const pending = quiet(client.get(A));
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(pending).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("holds the host until the body has arrived", async () => {
+    const stall = stallingBody();
+    const client = createHttpClient({ fetch: stall.fetch });
+    const first = client.get(A);
+    const second = client.get(`${A}x`);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(stall.calls).toEqual([A]);
+    stall.finish();
+    await first;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stall.calls).toEqual([A, `${A}x`]);
+    stall.finish();
+    await second;
+  });
+
+  it("returns the downloaded body, and bodiless responses as they are", async () => {
+    const { client } = setup({ [A]: [[200]] });
     const { response } = await client.get(A);
-    const text = quiet(response.text());
-    await vi.advanceTimersByTimeAsync(999);
-    expect(seen?.aborted).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    await expect(text).rejects.toMatchObject({ name: "TimeoutError" });
+    await expect(response.text()).resolves.toBe("body");
+    const empty = new Response(null, { status: 204 });
+    const bare = createHttpClient({ fetch: async () => empty });
+    await expect(bare.get(B)).resolves.toMatchObject({ response: empty });
+  });
+
+  it.each([
+    { maxRedirects: NaN },
+    { maxRedirects: Infinity },
+    { timeoutMs: -1 },
+  ])("rejects an invalid limit %o", (options) => {
+    expect(() => createHttpClient(options)).toThrow(/Invalid/);
   });
 
   it("does not fetch once aborted while queued", async () => {
