@@ -64,7 +64,7 @@ function externalApplyUrl(href: string, page: URL): URL | undefined {
   }
 }
 
-export function linkedInApplyLink(html: string, page: URL): URL | undefined {
+export function* linkedInApplyLinks(html: string, page: URL): Generator<URL> {
   for (const { attributes, content } of elements(html, "code")) {
     if (attributes.get("id") !== "applyUrl") continue;
     const payload = /^<!--\s*([\s\S]*?)\s*-->$/.exec(content!.trim());
@@ -79,7 +79,7 @@ export function linkedInApplyLink(html: string, page: URL): URL | undefined {
       }
     }
     const link = externalApplyUrl(decodeAttribute(href), page);
-    if (link) return link;
+    if (link) yield link;
   }
   for (const { attributes: anchor } of elements(html, "a")) {
     const applyLink = anchor.has("data-apply-url") ||
@@ -89,7 +89,7 @@ export function linkedInApplyLink(html: string, page: URL): URL | undefined {
     const href = anchor.get("data-apply-url") ?? anchor.get("href");
     if (!href) continue;
     const link = externalApplyUrl(href, page);
-    if (link) return link;
+    if (link) yield link;
   }
 }
 
@@ -101,10 +101,10 @@ export function isHackajobLogin(url: URL): boolean {
   return isHackajob(url) && url.pathname === "/talent/login" && Boolean(url.searchParams.get("job"));
 }
 
-export function linksToHackajobLogin(html: string, page: URL): boolean {
+export function linksToHackajobLogin(html: string, page: URL, postingId: string): boolean {
   for (const { attributes: anchor } of elements(html, "a")) {
     const url = publicUrl(anchor.get("href") ?? "", page);
-    if (url && isHackajobLogin(url)) return true;
+    if (url && isHackajobLogin(url) && url.searchParams.get("job") === postingId) return true;
   }
   return false;
 }

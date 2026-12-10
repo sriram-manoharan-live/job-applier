@@ -74,11 +74,19 @@ describe("public redirects and failure outcomes", () => {
   });
 
   it("stops before requesting a hackajob login redirect", async () => {
-    const login = "https://hackajob.com/talent/login?job=example";
+    const login = "https://hackajob.com/talent/login?job=ab0fc12a-e8b8-11f1-b4a8-0a05e249917d";
     const { client, fetch } = offline({ [hackajob]: Response.redirect(login) });
     for (const url of [login, hackajob]) {
       expect(await resolve(url, client)).toMatchObject({ kind: "blocked", reason: "login-required" });
     }
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not use a different posting's hackajob login redirect", async () => {
+    const { client, fetch } = offline({
+      [hackajob]: Response.redirect("https://hackajob.com/talent/login?job=other"),
+    });
+    expect(await resolve(hackajob, client)).toEqual({ kind: "unsupported" });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -132,7 +140,7 @@ describe("public redirects and failure outcomes", () => {
   it.each([
     [greenhouse, '<script src="https://boards.greenhouse.io/embed/job_board/js?for=bad%2Ftoken"></script>'],
     [jobvite, '<div class="jv-careersite" data-careersite="bad/tenant"></div>'],
-    [hackajob, '<a href="/talent/login">Sign in</a><a href="https://example.test/talent/login?job=other">Other</a>'],
+    [hackajob, '<a href="/talent/login">Sign in</a><a href="https://example.test/talent/login?job=other">External</a><a href="/talent/login?job=other">Other posting</a>'],
   ])("returns unsupported when %s lacks a usable marker", async (url, html) => {
     const { client } = offline({ [url]: new Response(html) });
     expect(await resolve(url, client)).toEqual({ kind: "unsupported" });
@@ -247,6 +255,45 @@ describe("LinkedIn public pages", () => {
     for (const [, init] of fetch.mock.calls) {
       expect(init).toHaveProperty("dispatcher");
     }
+  });
+
+  it("keeps the latest embedded job ID when the same employer drops the query", async () => {
+    const employer = "https://employer.example.test/careers";
+    const embed = "https://jobs.example.test/careers";
+    const withId = embed + "?gh_jid=123";
+    const html = '<a class="apply-button" href="' + employer + '">Apply</a>';
+    const { client, fetch } = offline({
+      [linkedIn]: new Response(html),
+      [employer]: Response.redirect(withId),
+      [withId]: Response.redirect(embed),
+      [embed]: new Response(await fixture("greenhouse")),
+    });
+    expect(await resolve(linkedIn, client)).toMatchObject({ ats: "greenhouse", jobId: "123" });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([linkedIn, employer, withId, embed]);
+  });
+
+  it("tries another distinct apply link when an earlier destination is unsupported", async () => {
+    const first = "https://example.test/careers";
+    const html = '<a class="apply-button" href="' + first + '">Apply</a>' +
+      '<a class="apply-button" href="' + first + '#duplicate">Apply</a>' +
+      '<a class="apply-button" href="' + ashby + '">Apply</a>';
+    const { client, fetch } = offline({
+      [linkedIn]: new Response(html),
+      [first]: new Response("No ATS"),
+    });
+    expect(await resolve(linkedIn, client)).toEqual(ashbyTarget);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([linkedIn, first]);
+  });
+
+  it("bounds the number of outbound apply links it tries", async () => {
+    const responses: Record<string, Response> = {};
+    const urls = Array.from({ length: 6 }, (_, i) => "https://example.test/careers/" + i);
+    const html = urls.map((href) => '<a class="apply-button" href="' + href + '">Apply</a>').join("");
+    responses[linkedIn] = new Response(html);
+    for (const url of urls.slice(0, 5)) responses[url] = new Response("No ATS");
+    const { client, fetch } = offline(responses);
+    expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "needs-employer-link" });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([linkedIn, ...urls.slice(0, 5)]);
   });
 });
 

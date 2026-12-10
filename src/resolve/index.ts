@@ -3,7 +3,7 @@ import type { AtsTarget, BlockedReason } from "../types.ts";
 import { greenhouseTarget, jobviteTarget, parseAtsUrl, publicUrl } from "./ats-url.ts";
 import {
   greenhouseBoard, isHackajob, isHackajobLogin, isLinkedIn, jobviteCareersite,
-  linkedInApplyLink, linksToHackajobLogin,
+  linkedInApplyLinks, linksToHackajobLogin,
 } from "./public-page.ts";
 
 export { parseAtsUrl } from "./ats-url.ts";
@@ -20,6 +20,7 @@ const needsEmployerLink = {
 const loginRequired = {
   kind: "blocked", reason: "login-required", detail: "hackajob requires login. Provide the employer's application URL.",
 } as const;
+const maxApplyCandidates = 5;
 
 function embeddedJob(url: URL): { ats: "greenhouse" | "jobvite"; id: string } | undefined {
   const greenhouseId = url.searchParams.get("gh_jid");
@@ -35,10 +36,13 @@ function resolveKnownUrl(url: URL): AtsTarget | typeof loginRequired | undefined
 async function resolveEmployer(url: URL, client: HttpClient, fromApplyLink = false): Promise<ResolveResult> {
   const known = resolveKnownUrl(url);
   if (known) return known;
-  const job = embeddedJob(url);
-  const hackajob = isHackajob(url) && /^\/job\/[^/]+\/?$/.test(url.pathname);
-  if (!job && !hackajob && !fromApplyLink) return unsupported;
+  const posting = isHackajob(url) ? /^\/job\/([^/]+)\/?$/.exec(url.pathname)?.[1] : undefined;
+  const uuid = posting?.match(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?=-|$)/i)?.[0];
+  const postingId = uuid ?? posting;
+  let job = embeddedJob(url);
+  if (!job && !postingId && !fromApplyLink) return unsupported;
 
+  let hostname = url.hostname;
   let redirectResult: ReturnType<typeof resolveKnownUrl>;
   const { response, finalUrl } = await client.get(url, {
     credentials: "omit",
@@ -46,23 +50,30 @@ async function resolveEmployer(url: URL, client: HttpClient, fromApplyLink = fal
     followRedirect(next) {
       if (isLinkedIn(next) || !publicUrl(next)) return false;
       redirectResult = resolveKnownUrl(next);
-      return !redirectResult;
+      if (redirectResult) {
+        if (redirectResult === loginRequired && postingId && next.searchParams.get("job") !== postingId) {
+          redirectResult = undefined;
+        }
+        return false;
+      }
+      // Keep the most recent query marker only while following the same host.
+      job = embeddedJob(next) ?? (next.hostname === hostname ? job : undefined);
+      hostname = next.hostname;
+      return true;
     },
   });
   if (redirectResult) return redirectResult;
   if (!response.ok) return unsupported;
   const page = new URL(finalUrl);
   const html = await response.text();
-  if (hackajob && linksToHackajobLogin(html, page)) return loginRequired;
-  // A different host must supply its own job ID alongside the embed marker.
-  const embedded = embeddedJob(page) ?? (page.hostname === url.hostname ? job : undefined);
-  if (embedded?.ats === "greenhouse") {
+  if (postingId && linksToHackajobLogin(html, page, postingId)) return loginRequired;
+  if (job?.ats === "greenhouse") {
     const board = greenhouseBoard(html, page);
-    if (board) return greenhouseTarget("job-boards.greenhouse.io", board, embedded.id);
+    if (board) return greenhouseTarget("job-boards.greenhouse.io", board, job.id);
   }
-  if (embedded?.ats === "jobvite") {
+  if (job?.ats === "jobvite") {
     const tenant = jobviteCareersite(html);
-    if (tenant) return jobviteTarget(tenant, embedded.id);
+    if (tenant) return jobviteTarget(tenant, job.id);
   }
   return unsupported;
 }
@@ -80,10 +91,16 @@ export async function resolve(input: string | URL, client: HttpClient = defaultH
         credentials: "omit", followRedirect: () => false, retry429: false, publicOnly: true,
       });
       if (!response.ok) return needsEmployerLink;
-      const external = linkedInApplyLink(await response.text(), url);
-      if (!external) return needsEmployerLink;
-      const result = await resolveEmployer(external, client, true);
-      return "kind" in result && result.kind === "unsupported" ? needsEmployerLink : result;
+      const seen = new Set<string>();
+      for (const external of linkedInApplyLinks(await response.text(), url)) {
+        external.hash = "";
+        if (seen.has(external.href)) continue;
+        seen.add(external.href);
+        const result = await resolveEmployer(external, client, true);
+        if (!("kind" in result) || result.kind !== "unsupported") return result;
+        if (seen.size >= maxApplyCandidates) break;
+      }
+      return needsEmployerLink;
     }
     return await resolveEmployer(url, client);
   } catch (error) {
