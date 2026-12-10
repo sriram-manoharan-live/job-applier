@@ -21,11 +21,14 @@ export function useFixtureBrowser(server?: () => FixtureServer) {
     await Promise.all(contexts.splice(0).map((context) => context.close()));
   });
   afterAll(async () => {
-    await (await browser)?.close();
+    await (await browser?.catch(() => undefined))?.close();
   });
 
   async function newPage(): Promise<Page> {
-    browser ??= chromium.connect(inject('browserWsEndpoint'));
+    browser ??= chromium.connect(inject('browserWsEndpoint')).catch((error: unknown) => {
+      browser = undefined; // let the next page retry a transient connect failure
+      throw error;
+    });
     const baseURL = server?.().origin ?? inject('fixtureOrigin');
     const context = await (await browser).newContext({ baseURL });
     contexts.push(context);

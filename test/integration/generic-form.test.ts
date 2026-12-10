@@ -97,6 +97,45 @@ describe('generic form fixture', () => {
     expect(await model(page)).toMatchObject({ skill: 'Python' });
   });
 
+  it('accepts the split date from change events alone', async () => {
+    const page = await openForm();
+    for (const [selector, value] of [['#startMonth', '04'], ['#startYear', '2031']] as const) {
+      await page.locator(selector).evaluate((element: { value: string; dispatchEvent(event: Event): boolean }, next) => {
+        element.value = next;
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+      }, value);
+    }
+    expect(await model(page)).toMatchObject({ startDate: '04/2031' });
+  });
+
+  it('keeps a field marked invalid when its value becomes empty again', async () => {
+    const page = await openForm();
+    const location = page.getByRole('combobox', { name: 'Location' });
+    expect(await validate(page)).toContain('location');
+    await location.fill('Shel');
+    expect(await location.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('does not render a pending search into a closed prompt popup', async () => {
+    const page = await openForm();
+    await page.locator('#source').click();
+    const search = page.getByRole('textbox', { name: 'Search sources' });
+    await search.fill('ref');
+    await search.press('Escape');
+    await page.waitForTimeout(250);
+    expect(await page.locator('#source-listbox [role="option"]').count()).toBe(0);
+  });
+
+  it('marks the attach button when the upload fails', async () => {
+    const { page } = await openFixture('/generic/form.html');
+    server().inject('/upload', { status: 500 });
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Attach' }).click();
+    await (await chooser).setFiles({ name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from('cv') });
+    await page.locator('#attach[data-upload-error="true"]').waitFor();
+    expect(await model(page)).toMatchObject({ resume: '' });
+  });
+
   it('keeps the chosen combobox option when later typing is abandoned', async () => {
     const page = await openForm();
     const skill = page.getByRole('combobox', { name: 'Primary skill' });

@@ -23,11 +23,13 @@
   fixture.register('startDate', $('startDate'));
   const date = { startMonth: '', startYear: '' };
   for (const id of Object.keys(date)) {
-    $(id).addEventListener('input', () => {
+    const update = () => {
       date[id] = $(id).value;
       const valid = /^(0[1-9]|1[0-2])$/.test(date.startMonth) && /^(19|20)\d\d$/.test(date.startYear);
       fixture.set('startDate', valid ? `${date.startMonth}/${date.startYear}` : '');
-    });
+    };
+    $(id).addEventListener('input', update);
+    $(id).addEventListener('change', update);
   }
 
   // Hidden file input behind a styled button; the file is posted to the fixture server.
@@ -39,8 +41,19 @@
     if (!file) return;
     const body = new FormData();
     body.append('resume', file);
-    const response = await fetch('/upload', { method: 'POST', body });
-    if (!response.ok) return;
+    const failed = () => $('attach').setAttribute('data-upload-error', 'true');
+    let response;
+    try {
+      response = await fetch('/upload', { method: 'POST', body });
+    } catch {
+      failed();
+      return;
+    }
+    if (!response.ok) {
+      failed();
+      return;
+    }
+    $('attach').removeAttribute('data-upload-error');
     $('resume-name').textContent = file.name;
     fixture.set('resume', file.name);
   });

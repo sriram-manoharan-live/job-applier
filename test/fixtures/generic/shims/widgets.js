@@ -79,11 +79,12 @@
   const popup = $('source-popup');
   const search = $('source-search');
   fixture.register('source', source);
+  let pending;
   const closePrompt = () => {
+    clearTimeout(pending); // a search still in flight must not render into the closed popup
     popup.hidden = true;
     source.setAttribute('aria-expanded', 'false');
   };
-  let pending;
   const listSources = () => {
     clearTimeout(pending);
     $('source-listbox').replaceChildren();

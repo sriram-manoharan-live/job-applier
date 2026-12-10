@@ -70,6 +70,12 @@ async function closeAll(servers: Server[]): Promise<void> {
   );
 }
 
+function matches(match: string | RegExp, pathname: string): boolean {
+  if (typeof match === 'string') return match === pathname;
+  match.lastIndex = 0; // a /g or /y pattern would otherwise skip every other request
+  return match.test(pathname);
+}
+
 type Route = { method: string; match: string | RegExp; handler: RouteHandler; remaining: number };
 
 export async function startFixtureServer(): Promise<FixtureServer> {
@@ -98,7 +104,7 @@ export async function startFixtureServer(): Promise<FixtureServer> {
       (r) =>
         r.remaining > 0 &&
         (r.method === '*' || r.method === method) &&
-        (typeof r.match === 'string' ? r.match === url.pathname : r.match.test(url.pathname)),
+        matches(r.match, url.pathname),
     );
     if (route) {
       route.remaining -= 1;
@@ -167,17 +173,28 @@ export async function startFixtureServer(): Promise<FixtureServer> {
   }
 
   const primary = await listen('127.0.0.1');
-  const alt = await listen('127.0.0.1');
-  const servers = [primary.server, alt.server];
+  const servers = [primary.server];
+  let alt: { server: Server; port: number } | undefined;
   // `localhost` may resolve to ::1 first (common on Linux CI); listen there too on the same port so
-  // the alt origin never depends on an IPv4 fallback. Hosts without IPv6 skip this.
-  try {
-    servers.push((await listen('::1', alt.port)).server);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== 'EADDRNOTAVAIL' && code !== 'EAFNOSUPPORT') {
-      await closeAll(servers);
-      throw error;
+  // the alt origin never depends on an IPv4 fallback. Hosts without IPv6 skip this. The port is
+  // free on 127.0.0.1 but may be taken on ::1, so pick another one a few times before giving up.
+  for (let attempt = 1; !alt; attempt += 1) {
+    const candidate = await listen('127.0.0.1');
+    try {
+      servers.push(candidate.server, (await listen('::1', candidate.port)).server);
+      alt = candidate;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EADDRNOTAVAIL' || code === 'EAFNOSUPPORT') {
+        servers.push(candidate.server);
+        alt = candidate;
+      } else {
+        await closeAll([candidate.server]);
+        if (code !== 'EADDRINUSE' || attempt === 5) {
+          await closeAll(servers);
+          throw error;
+        }
+      }
     }
   }
   origin = `http://127.0.0.1:${primary.port}`;

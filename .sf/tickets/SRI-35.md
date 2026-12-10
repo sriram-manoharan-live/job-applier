@@ -12,7 +12,7 @@ is not under the 100% gate (but is exercised by its own tests anyway).
 ## Approach
 
 ### `test/support/fixture-server.ts`
-`startFixtureServer(opts?) → Promise<FixtureServer>` built on `node:http` (no new dependency).
+`startFixtureServer() → Promise<FixtureServer>` built on `node:http` (no new dependency).
 - Two listeners on ephemeral ports (`listen(0)`): **primary** on `127.0.0.1` and **alt** on
   `localhost` (second port + host alias ⇒ a genuinely different origin, and a different host so it is
   also cross-site-ish for frame checks). Both serve the same tree. `server.url(path)` and
@@ -38,18 +38,20 @@ is not under the 100% gate (but is exercised by its own tests anyway).
 ### Vitest integration setup — Chromium launched once
 - `test/support/global-setup.ts` (integration project `globalSetup`): starts the fixture server and
   `chromium.launchServer({ headless: true })` **once for the run**; `provide('fixtureOrigin', …)`,
-  `provide('fixtureAltOrigin', …)`, `provide('browserWsEndpoint', …)`; teardown closes both.
+  `provide('browserWsEndpoint', …)`; teardown closes both.
   Headed only when `HEADED=1` and not `CI`. Typed via `declare module 'vitest' { interface ProvidedContext … }`.
   (Vitest isolates modules per test file, so a literal "per worker" browser would relaunch per file;
   one shared browser server that each file `connect`s to over the websocket is cheaper and satisfies
   "launch once".)
 - Route hooks need the in-process server object, which globalSetup cannot pass to workers. So
-  `test/support/browser.ts` exposes:
-  - `connectBrowser()` — memoized `chromium.connect(inject('browserWsEndpoint'))`, closed in an
-    `afterAll` registered by the helper.
-  - `openFixture(path)` → `{ page, response }`: new isolated context + page, goes to
-    `<origin>/<path>`; uses the shared global server by default, or a per-file server from
-    `startFixtureServer()` when a test needs route hooks. Context closed in `afterEach`.
+  the helpers are (as shipped):
+  - `useFixtureServer()` (`test/support/use-fixture-server.ts`) → getter for a per-file server
+    started in `beforeAll`, `reset()` after each test, closed in `afterAll`.
+  - `useFixtureBrowser(server?)` (`test/support/browser.ts`) → `{ newPage, openFixture }`. The browser
+    is a lazy `chromium.connect(inject('browserWsEndpoint'))` (retried after a failed connect), closed
+    in `afterAll`. `newPage()` is a blank page in a fresh context whose `baseURL` is the per-file
+    server's origin (or the run-wide one); `openFixture(path)` → `{ page, response }`. Contexts
+    closed in `afterEach`.
 - `vitest.config.ts`: integration project gets `globalSetup: ['test/support/global-setup.ts']`.
   Existing integration tests (bin, pre-commit) are unaffected apart from the one-time browser launch.
 
@@ -109,8 +111,8 @@ Add a block for `test/fixtures/**/*.js` with browser globals (`window`, `documen
 ## Files
 New: `test/support/fixture-server.ts`, `test/support/global-setup.ts`, `test/support/browser.ts`,
 `test/fixtures/generic/form.html`, `test/fixtures/generic/iframe-embed.html`,
-`test/fixtures/generic/challenge.html`, `test/fixtures/generic/shims/{model,combobox,prompt,multiselect,
-location,upload,date,buttons}.js` (may consolidate), `test/integration/fixture-server.test.ts`,
+`test/fixtures/generic/challenge.html`, `test/fixtures/generic/recaptcha-stub.html`,
+`test/fixtures/generic/shims/{model,widgets,form}.js`, `test/support/use-fixture-server.ts`, `test/integration/fixture-server.test.ts`,
 `test/integration/generic-form.test.ts`, `test/integration/challenge.test.ts`.
 Changed: `vitest.config.ts`, `eslint.config.js`, `README.md`/`CONTRIBUTING.md` (short note on
 integration tests + `npx playwright install chromium`).

@@ -45,6 +45,11 @@ describe('fixture server', () => {
     expect(await response.text()).toBe('blocked');
   });
 
+  it('matches a global RegExp on every request, not every other one', async () => {
+    server().inject(/^\/guarded/g, { status: 403 });
+    for (let i = 0; i < 3; i += 1) expect((await fetch(server().url('/guarded/page'))).status).toBe(403);
+  });
+
   it('lets an injected header replace the default regardless of case', async () => {
     server().inject('/data', { status: 200, headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const response = await fetch(server().url('/data'));

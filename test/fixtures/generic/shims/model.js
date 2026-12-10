@@ -4,6 +4,7 @@
   const model = {};
   const fields = new Map(); // name -> element to mark invalid
   const clicks = [];
+  const isEmpty = (value) => value === '' || value === false || (Array.isArray(value) && value.length === 0);
 
   window.__fixture = {
     model,
@@ -15,15 +16,14 @@
     },
     set(name, value) {
       model[name] = value;
-      fields.get(name)?.removeAttribute('aria-invalid');
+      // A value arriving clears the error mark; becoming empty again does not clear it.
+      if (!isEmpty(value)) fields.get(name)?.removeAttribute('aria-invalid');
     },
     // Returns the names of the empty fields and marks them aria-invalid.
     validate() {
       const invalid = [];
       for (const [name, element] of fields) {
-        const value = model[name];
-        const empty = value === '' || value === false || (Array.isArray(value) && value.length === 0);
-        if (empty) {
+        if (isEmpty(model[name])) {
           element.setAttribute('aria-invalid', 'true');
           invalid.push(name);
         } else {

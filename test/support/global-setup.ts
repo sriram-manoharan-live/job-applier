@@ -11,7 +11,6 @@ declare module 'vitest' {
   interface ProvidedContext {
     browserWsEndpoint: string;
     fixtureOrigin: string;
-    fixtureAltOrigin: string;
   }
 }
 
@@ -24,9 +23,10 @@ export default async function setup(project: TestProject): Promise<() => Promise
   });
   project.provide('browserWsEndpoint', browser.wsEndpoint());
   project.provide('fixtureOrigin', server.origin);
-  project.provide('fixtureAltOrigin', server.altOrigin);
   return async () => {
-    await browser.close();
-    await server.close();
+    // Close both even if one fails, so a crashed Chromium cannot leave the server holding the run open.
+    const results = await Promise.allSettled([browser.close(), server.close()]);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
   };
 }
