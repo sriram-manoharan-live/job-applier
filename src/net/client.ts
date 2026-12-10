@@ -64,14 +64,6 @@ const BODY_HEADERS = ["content-type", "content-length", "content-encoding"];
 const isHttp = (u: URL): boolean =>
   u.protocol === "http:" || u.protocol === "https:";
 
-const parse = (raw: string, base?: URL): URL | undefined => {
-  try {
-    return new URL(raw, base);
-  } catch {
-    return undefined;
-  }
-};
-
 /** Delta-seconds or an HTTP date, as milliseconds from `now`. */
 function retryAfterMs(value: string | null, now: number): number {
   if (value === null) return 0;
@@ -101,10 +93,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     throw new Error("Invalid user agent: use a generic product name");
   }
   const backoff = { ...DEFAULT_BACKOFF, ...options.backoff };
-  const gate = createHostGate({
-    clock,
-    ...(minIntervalMs !== undefined && { minIntervalMs }),
-  });
+  const gate = createHostGate({ clock, minIntervalMs });
 
   const fetchWithTimeout = async (
     url: URL,
@@ -134,46 +123,47 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     hops: string[],
   ): Promise<Response> => {
     for (let attempt = 0; ; attempt++) {
-      const outcome = await gate.run(url.host, async () => {
-        // The wait in the queue may outlast the caller's interest.
-        init.signal?.throwIfAborted();
-        const started = clock.now();
-        const response = await fetchWithTimeout(url, init);
-        logger?.debug({
-          step: "net.fetch",
-          status: "done",
-          url: url.href,
-          durationMs: clock.now() - started,
-          msg: `HTTP ${response.status}`,
-        });
-        const mitigated = response.headers.get("cf-mitigated");
-        const challenged = mitigated?.trim().toLowerCase() === "challenge";
-        const limited = response.status === 429;
-        const asked = limited
-          ? retryAfterMs(response.headers.get("retry-after"), clock.now())
-          : 0;
-        // Retrying sooner than the server asked would only deepen the block.
-        const exhausted =
-          limited && (attempt >= backoff.retries || asked > backoff.maxMs);
-        if (limited && !challenged) {
-          // Deferring the host (not just this request) also holds back queued requests.
-          const delay = Math.min(
-            backoff.maxMs,
-            Math.max(backoff.baseMs * backoff.factor ** attempt, asked),
-          );
-          gate.defer(url.host, delay);
-          if (!exhausted) {
-            logger?.warn({
-              step: "net.backoff",
-              url: url.href,
-              durationMs: delay,
-              msg: "HTTP 429",
-            });
+      const { response, blocked } = await gate.run(
+        url.host,
+        async () => {
+          const started = clock.now();
+          const response = await fetchWithTimeout(url, init);
+          logger?.debug({
+            step: "net.fetch",
+            status: "done",
+            url: url.href,
+            durationMs: clock.now() - started,
+            msg: `HTTP ${response.status}`,
+          });
+          const mitigated = response.headers.get("cf-mitigated");
+          const challenged = mitigated?.trim().toLowerCase() === "challenge";
+          const limited = response.status === 429;
+          const asked = limited
+            ? retryAfterMs(response.headers.get("retry-after"), clock.now())
+            : 0;
+          // Retrying sooner than the server asked would only deepen the block.
+          const exhausted =
+            limited && (attempt >= backoff.retries || asked > backoff.maxMs);
+          if (limited && !challenged) {
+            // Deferring the host (not just this request) also holds back queued requests.
+            const delay = Math.min(
+              backoff.maxMs,
+              Math.max(backoff.baseMs * backoff.factor ** attempt, asked),
+            );
+            gate.defer(url.host, delay);
+            if (!exhausted) {
+              logger?.warn({
+                step: "net.backoff",
+                url: url.href,
+                durationMs: delay,
+                msg: "HTTP 429",
+              });
+            }
           }
-        }
-        return { response, blocked: challenged || exhausted, limited };
-      });
-      const { response, blocked, limited } = outcome;
+          return { response, blocked: challenged || exhausted };
+        },
+        init.signal ?? undefined,
+      );
       if (blocked) {
         await discard(response);
         logger?.warn({
@@ -188,7 +178,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
           hops,
         });
       }
-      if (!limited) return response;
+      if (response.status !== 429) return response;
       await discard(response);
     }
   };
@@ -197,7 +187,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     input: string | URL,
     init: RequestOptions = {},
   ): Promise<HttpResult> => {
-    const first = parse(String(input));
+    const first = URL.parse(String(input));
     if (!first || !isHttp(first)) {
       throw new NetError("bad-url", { url: String(input) });
     }
@@ -215,19 +205,20 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         {
           ...rest,
           method,
-          ...(body !== undefined && { body }),
+          body,
           headers: new Headers(headers),
           redirect: "manual",
         },
         hops,
       );
-      if (!REDIRECTS.has(response.status)) {
+      const { status } = response;
+      if (!REDIRECTS.has(status)) {
         return { response, finalUrl: url.href, hops };
       }
       await discard(response);
       const location = response.headers.get("location");
-      const next = location ? parse(location, url) : undefined;
-      const details = { url: url.href, status: response.status, hops };
+      const next = location ? URL.parse(location, url.href) : null;
+      const details = { url: url.href, status, hops };
       const downgrade = url.protocol === "https:" && next?.protocol === "http:";
       if (!next || !isHttp(next) || downgrade) {
         throw new NetError("bad-redirect", details);
@@ -235,7 +226,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       if (hops.length > maxRedirects) {
         throw new NetError("too-many-redirects", details);
       }
-      const { status } = response;
       const toGet =
         (status === 303 && method !== "HEAD") ||
         ((status === 301 || status === 302) && method === "POST");
@@ -254,12 +244,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
   return {
     request,
-    get: (url, init = {}) => {
-      // Guards untyped callers: GET with a body makes fetch throw.
-      const options: RequestOptions = { ...init, method: "GET" };
-      delete options.body;
-      return request(url, options);
-    },
+    // Dropping the body guards untyped callers: GET with a body makes fetch throw.
+    get: (url, init) =>
+      request(url, { ...init, method: "GET", body: undefined }),
   };
 }
 

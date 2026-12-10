@@ -59,9 +59,15 @@ function setup(
   return { ...fake, client };
 }
 
+/** Marks a rejection as handled so it can be asserted after the clock moves. */
+function quiet<T>(promise: Promise<T>): Promise<T> {
+  promise.catch(() => undefined);
+  return promise;
+}
+
 /** Advances fake time until the promise settles, then returns its outcome. */
 async function settle<T>(promise: Promise<T>): Promise<T> {
-  promise.catch(() => undefined);
+  void quiet(promise);
   await vi.advanceTimersByTimeAsync(600_000);
   return promise;
 }
@@ -159,8 +165,7 @@ describe("429 backoff", () => {
       { [A]: [[429], [200]] },
       { backoff: { retries: 0, baseMs: 5000 }, minIntervalMs: 0 },
     );
-    const first = client.get(A);
-    first.catch(() => undefined);
+    const first = quiet(client.get(A));
     const second = client.get(A);
     await vi.advanceTimersByTimeAsync(4999);
     await expect(first).rejects.toBeInstanceOf(NetError);
@@ -318,6 +323,21 @@ describe("redirects", () => {
     expect(calls[2]?.headers.has("cookie")).toBe(false);
     expect(calls[2]?.headers.get("accept")).toBe("x");
   });
+
+  it("refuses an https to http redirect", async () => {
+    const { client } = setup({ [A]: [to("http://a.example/n")] });
+    await expect(settle(client.get(A))).rejects.toMatchObject({
+      code: "bad-redirect",
+    });
+  });
+
+  it("allows http to https", async () => {
+    const plain = "http://a.example/";
+    const { client } = setup({ [plain]: [to(A)], [A]: [[200]] });
+    await expect(settle(client.get(plain))).resolves.toMatchObject({
+      finalUrl: A,
+    });
+  });
 });
 
 describe("request", () => {
@@ -325,6 +345,12 @@ describe("request", () => {
     const { client, calls } = setup({ [A]: [[200]] });
     await settle(client.request(A));
     expect(calls[0]?.method).toBe("GET");
+  });
+
+  it("get drops a body from untyped callers", async () => {
+    const { client, calls } = setup({ [A]: [[200]] });
+    await settle(client.get(A, { body: "x" } as RequestOptions));
+    expect(calls[0]).toMatchObject({ method: "GET", body: undefined });
   });
 });
 
@@ -404,10 +430,8 @@ describe("timeouts and aborts", () => {
   it("times out a stalled request and frees the host's queue", async () => {
     const hang = hangingFetch();
     const client = createHttpClient({ fetch: hang.fetch, timeoutMs: 1000 });
-    const first = client.get(A);
-    first.catch(() => undefined);
-    const second = client.get(`${A}x`);
-    second.catch(() => undefined);
+    const first = quiet(client.get(A));
+    const second = quiet(client.get(`${A}x`));
     await vi.advanceTimersByTimeAsync(1000);
     await expect(first).rejects.toMatchObject({ name: "TimeoutError" });
     await vi.advanceTimersByTimeAsync(1000);
@@ -420,45 +444,37 @@ describe("timeouts and aborts", () => {
     const hang = hangingFetch();
     const client = createHttpClient({ fetch: hang.fetch });
     const controller = new AbortController();
-    const pending = client.get(A, { signal: controller.signal });
-    pending.catch(() => undefined);
+    const pending = quiet(client.get(A, { signal: controller.signal }));
     await vi.advanceTimersByTimeAsync(0);
     controller.abort(new Error("stop"));
     await expect(pending).rejects.toThrow("stop");
   });
 
+  it("does not fetch once aborted during a backoff wait", async () => {
+    const { client, calls } = setup({ [A]: [[429]] });
+    const controller = new AbortController();
+    const pending = quiet(client.get(A, { signal: controller.signal }));
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort(new Error("enough"));
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(pending).rejects.toThrow("enough");
+    expect(calls).toHaveLength(1);
+  });
+
   it("does not fetch once aborted while queued", async () => {
-    const { client, calls } = setup({ [A]: [[200]] });
+    const { client, calls } = setup({
+      [A]: [[200]],
+      [`${A}next`]: [[200]],
+    });
     const controller = new AbortController();
     await client.get(A);
-    const queued = client.get(A, { signal: controller.signal });
-    queued.catch(() => undefined);
+    const queued = quiet(client.get(A, { signal: controller.signal }));
+    const after = client.get(`${A}next`);
     controller.abort(new Error("gone"));
     await vi.advanceTimersByTimeAsync(2000);
     await expect(queued).rejects.toThrow("gone");
-    expect(calls).toHaveLength(1);
-  });
-});
-
-describe("hardening", () => {
-  it("refuses an https to http redirect", async () => {
-    const { client } = setup({ [A]: [to("http://a.example/n")] });
-    await expect(settle(client.get(A))).rejects.toMatchObject({
-      code: "bad-redirect",
-    });
-  });
-
-  it("allows http to https", async () => {
-    const plain = "http://a.example/";
-    const { client } = setup({ [plain]: [to(A)], [A]: [[200]] });
-    await expect(settle(client.get(plain))).resolves.toMatchObject({
-      finalUrl: A,
-    });
-  });
-
-  it("get drops a body from untyped callers", async () => {
-    const { client, calls } = setup({ [A]: [[200]] });
-    await settle(client.get(A, { body: "x" } as RequestOptions));
-    expect(calls[0]).toMatchObject({ method: "GET", body: undefined });
+    await after;
+    // The dropped request used up no start: the next one goes at 2s, not 4s.
+    expect(calls.map((c) => c.at)).toEqual([0, 2000]);
   });
 });
