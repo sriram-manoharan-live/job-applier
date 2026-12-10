@@ -52,6 +52,15 @@ describe("readVerificationCode", () => {
     expect(await readVerificationCode(config, trigger, { client, pollWindowMs: 1 })).toEqual({ kind: "ask-candidate" });
   });
 
+  it("rejects a catastrophic regex before matching untrusted message bodies", async () => {
+    const client = clientFor([message("a".repeat(100_000))]);
+    expect(await readVerificationCode({
+      senders: [sender],
+      codePattern: /^(a+)+$/,
+    }, trigger, { client })).toEqual({ kind: "ask-candidate" });
+    expect(client.search).not.toHaveBeenCalled();
+  });
+
   it("checks every message in a returned Gmail thread", async () => {
     const old = message("Your verification code is: 111111", {
       ref: "gmail:thread:multi",
@@ -266,6 +275,16 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "link", sender, subject: "Your sign-in code" });
   });
 
+  it("validates structured links independently of an incomplete text body", async () => {
+    const item = message("Continue here:", {
+      ref: "gmail:msg:html-only", subject: "Your verification link", subjectIsExact: true,
+      complete: false,
+      links: [{ text: "Continue here:", url: "https://ats.example/verify?token=secret" }],
+    });
+    expect(await readVerificationCode(config, trigger, { client: clientFor([item]) }))
+      .toEqual({ kind: "link", sender, subject: "Your verification link" });
+  });
+
   it("prefers a later verification code to an unrelated link in the same thread", async () => {
     const client = clientFor([
       message("Help: https://ats.example/help", { ref: "gmail:msg:help" }),
@@ -386,7 +405,7 @@ describe("readVerificationCode", () => {
       read: vi.fn(async () => {
         reads += 1;
         if (reads === 1) {
-          throw new OrcaReadError("incomplete", [message("A non-code first page")]);
+          throw new OrcaReadError("incomplete", "gmail:thread:paged-retry");
         }
         return [message("Your verification code is: 482691")];
       }),

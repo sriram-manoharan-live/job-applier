@@ -3,6 +3,7 @@ import {
   type EmailCodeResult,
   type ReaderOptions,
   type VerificationEmailConfig,
+  isSafeEmailPattern,
 } from "./reader.ts";
 
 export type VerificationEmailPolicies = Readonly<Record<string, VerificationEmailConfig>>;
@@ -32,9 +33,8 @@ export function parseVerificationEmailPolicies(serialized: string): Verification
       !Array.isArray(value.senders) ||
       !value.senders.every((sender) => typeof sender === "string" && SAFE_SENDER.test(sender)) ||
       typeof value.codePattern !== "string" ||
-      !value.codePattern.startsWith("^") ||
-      !value.codePattern.endsWith("$") ||
-      (value.linkPattern !== undefined && (typeof value.linkPattern !== "string" || !value.linkPattern.startsWith("^") || !value.linkPattern.endsWith("$")))
+      !isSafeEmailPattern(value.codePattern) ||
+      (value.linkPattern !== undefined && (typeof value.linkPattern !== "string" || !isSafeEmailPattern(value.linkPattern)))
     ) throw new Error("Invalid verification email policy configuration");
     try {
       const codePattern = new RegExp(value.codePattern);

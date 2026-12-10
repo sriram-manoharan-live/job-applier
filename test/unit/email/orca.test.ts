@@ -8,6 +8,7 @@ const fakeOrca = resolve("test/fixtures/orca/fake-orca");
 describe("createOrcaGmailClient", () => {
   it("searches and reads through the injected executable", async () => {
     const client = createOrcaGmailClient(fakeOrca);
+    expect(client.partialMessagesFor?.("missing")).toEqual([]);
     const refs = await client.search("from:(verify@ats.example) newer_than:1d");
     expect(refs).toEqual(["gmail:thread:synthetic-1"]);
     expect(await client.read(refs[0] ?? "")).toEqual([{
@@ -405,6 +406,30 @@ describe("createOrcaGmailClient", () => {
     ]);
   });
 
+  it("refreshes page one and resumes saved search pagination", async () => {
+    let call = 0;
+    const argsSeen: string[][] = [];
+    const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      argsSeen.push([...args]);
+      call += 1;
+      if (call === 1) callback(null, JSON.stringify({
+        threads: [{ ref: "thread:first" }], nextPageToken: "page-2",
+      }));
+      else if (call === 2) callback(new Error("page temporarily unavailable"), "");
+      else if (call === 3) callback(null, JSON.stringify({
+        threads: [{ ref: "thread:new" }], nextPageToken: "page-2",
+      }));
+      else callback(null, JSON.stringify({ threads: [{ ref: "thread:later" }] }));
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
+    expect(await client.search("query", 100)).toEqual(["thread:first"]);
+    expect(await client.search("query", 100)).toEqual(["thread:new", "thread:later"]);
+    expect(argsSeen[0]).not.toContain("--page");
+    expect(argsSeen[2]).not.toContain("--page");
+    expect(argsSeen[3]).toContain("--page");
+    expect(argsSeen[3]).toContain("page-2");
+  });
+
   it("signals a failed later read page while preserving complete messages", async () => {
     let call = 0;
     const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
@@ -414,15 +439,15 @@ describe("createOrcaGmailClient", () => {
       ], nextOffset: 20 }));
       else callback(new Error("later read page failed"), "");
     }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
     let thrown: unknown;
     try {
-      await createOrcaGmailClient("fake-orca", fakeExec).read("thread");
+      await client.read("thread");
     } catch (error) {
       thrown = error;
     }
-    expect(thrown).toMatchObject({
-      name: "OrcaReadError", partialMessages: [{ body: "Your verification code is: 482691" }],
-    });
+    expect(thrown).toMatchObject({ name: "OrcaReadError", ref: "thread" });
+    expect(client.partialMessagesFor?.("thread")).toMatchObject([{ body: "Your verification code is: 482691" }]);
     expect(JSON.stringify(thrown)).not.toContain("Your verification code is: 482691");
   });
 
@@ -493,9 +518,8 @@ describe("createOrcaGmailClient", () => {
       }] }));
     }) as unknown as typeof execFile;
     const client = createOrcaGmailClient("fake-orca", fakeExec);
-    await expect(client.read("thread", 100)).rejects.toMatchObject({
-      name: "OrcaReadError", partialMessages: [],
-    });
+    await expect(client.read("thread", 100)).rejects.toMatchObject({ name: "OrcaReadError", ref: "thread" });
+    expect(client.partialMessagesFor?.("thread")).toEqual([]);
     expect(await client.read("thread", 100)).toMatchObject([{ body, complete: true }]);
   });
 
@@ -518,7 +542,8 @@ describe("createOrcaGmailClient", () => {
     } catch (error) {
       thrown = error;
     }
-    expect(thrown).toMatchObject({ partialMessages: [{ body: "Private body" }] });
+    expect(thrown).toMatchObject({ name: "OrcaReadError", ref: "thread" });
+    expect(client.partialMessagesFor?.("thread")).toMatchObject([{ body: "Private body" }]);
     expect(JSON.stringify(thrown)).not.toContain("Private body");
     expect(await client.read("thread", 100)).toMatchObject([{ body: "Private body" }, { body: "Recovered" }]);
   });
@@ -602,8 +627,9 @@ describe("createOrcaGmailClient", () => {
         ? JSON.stringify({ messages: [], nextOffset: 20 })
         : "not-json");
     }) as unknown as typeof execFile;
-    await expect(createOrcaGmailClient("fake-orca", fakeExec).read("thread", 100))
-      .rejects.toMatchObject({ name: "OrcaReadError", partialMessages: [] });
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
+    await expect(client.read("thread", 100)).rejects.toMatchObject({ name: "OrcaReadError", ref: "thread" });
+    expect(client.partialMessagesFor?.("thread")).toEqual([]);
   });
 
   it("clamps an invalid or oversized command timeout", async () => {

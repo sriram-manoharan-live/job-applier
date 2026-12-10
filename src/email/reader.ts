@@ -60,8 +60,25 @@ const defaultSleep = (milliseconds: number): Promise<void> =>
 const validConfig = (config: VerificationEmailConfig): boolean =>
   config.senders.length > 0 &&
   config.senders.every((sender) => SAFE_SENDER.test(sender)) &&
-  config.codePattern.source.startsWith("^") &&
-  config.codePattern.source.endsWith("$");
+  isSafeEmailPattern(config.codePattern) &&
+  (config.linkPattern === undefined || isSafeEmailPattern(config.linkPattern));
+
+/** Accept only a bounded regex subset to keep untrusted message matching predictable. */
+export const isSafeEmailPattern = (pattern: RegExp | string): boolean => {
+  const source = typeof pattern === "string" ? pattern : pattern.source;
+  if (!source.startsWith("^") || !source.endsWith("$") || /\||\\[1-9]|\(\?/.test(source)) return false;
+  const atoms = source.replace(/\\./g, "x").replace(/\[[^\]]*\]/g, "x");
+  if (/\([^)]*\)(?:[*+?]|\{\d+(?:,\d*)?\})/.test(atoms)) return false;
+  const quantifiers = atoms.match(/[*+?]|\{\d+(?:,\d*)?\}/g) ?? [];
+  if (quantifiers.length > 1) return false;
+  for (const quantifier of quantifiers) {
+    if (quantifier.startsWith("{")) {
+      const bound = quantifier.match(/^\{\d+(?:,(\d*))?\}$/)?.[1];
+      if (bound === "" || (bound !== undefined && Number(bound) > 100)) return false;
+    }
+  }
+  return true;
+};
 
 const codeFrom = (body: string, pattern: RegExp): string | undefined => {
   pattern.lastIndex = 0;
@@ -207,7 +224,7 @@ export async function readVerificationCode(
           const result = withDeadline(readBudget, (signal) => client.read(
             ref, readTimeout, AbortSignal.any([signal, controller.signal]),
           )).then((messages) => ({ messages: messages ?? [], failed: messages === undefined })).catch((error: unknown) => ({
-            messages: error instanceof OrcaReadError ? error.partialMessages : [] as readonly OrcaMessage[],
+            messages: error instanceof OrcaReadError ? client.partialMessagesFor?.(error.ref) ?? [] : [] as readonly OrcaMessage[],
             failed: true,
           }));
           return { ref, controller, result };
@@ -230,12 +247,12 @@ export async function readVerificationCode(
             seenRefs.add(completed.read.ref);
           }
           for (const message of completed.outcome.messages) {
-            if (now() >= deadline || message.complete === false ||
+            if (now() >= deadline ||
               message.sender.toLowerCase() !== sender.toLowerCase() ||
               !isAfterTrigger(message, triggerMs) ||
               message.authenticatedSender?.toLowerCase() !== message.sender.toLowerCase()
             ) continue;
-            const code = codeFrom(message.body, config.codePattern);
+            const code = message.complete === false ? undefined : codeFrom(message.body, config.codePattern);
             if (code) {
               for (const read of pending) read.controller.abort();
               clearReadState();

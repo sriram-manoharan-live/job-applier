@@ -73,6 +73,9 @@ describe("readVerificationCodeFor", () => {
       JSON.stringify({ "ashby:example": { senders: [], codePattern: "^code$", linkPattern: "link$" } }),
       JSON.stringify({ "ashby:example": { senders: [], codePattern: "^code$", linkPattern: "^link" } }),
       JSON.stringify({ "ashby:example": { senders: [], codePattern: "^($" } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: "^a+b+$" } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: "^a{1,}$" } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: "^a{1,101}$" } }),
     ];
     for (const value of invalid) {
       expect(() => parseVerificationEmailPolicies(value)).toThrow("Invalid verification email policy configuration");

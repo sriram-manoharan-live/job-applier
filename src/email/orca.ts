@@ -24,16 +24,17 @@ export interface OrcaGmailClient {
   createReadScope?(): OrcaGmailClient;
   search(query: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly string[]>;
   read(ref: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly OrcaMessage[]>;
+  partialMessagesFor?(ref: string): readonly OrcaMessage[];
   clearReadState?(): void;
 }
 
 export class OrcaReadError extends Error {
-  readonly partialMessages!: readonly OrcaMessage[];
+  readonly ref: string;
 
-  constructor(message: string, partialMessages: readonly OrcaMessage[] = []) {
+  constructor(message: string, ref: string) {
     super(message);
     this.name = "OrcaReadError";
-    Object.defineProperty(this, "partialMessages", { value: partialMessages, enumerable: false });
+    this.ref = ref;
   }
 }
 
@@ -187,18 +188,25 @@ export function createOrcaGmailClient(
     offset?: string;
   };
   let readStates = new Map<string, ReadState>();
+  const searchPageByQuery = new Map<string, string>();
   return {
     createReadScope() {
       return createOrcaGmailClient(executable, execFile, now);
     },
     clearReadState() {
       readStates = new Map<string, ReadState>();
+      searchPageByQuery.clear();
+    },
+    partialMessagesFor(ref) {
+      return [...(readStates.get(ref)?.messages.values() ?? [])];
     },
     async search(query, timeoutMs, signal) {
       const deadline = operationDeadline(timeoutMs, now);
       const refs = new Set<string>();
       const seenTokens = new Set<string>();
       let pageToken: string | undefined;
+      let resumeToken = searchPageByQuery.get(query);
+      let firstPageRead = false;
       while (remaining(deadline, now) > 0) {
         const args = ["gmail", "search", query, "--limit", "50"];
         if (pageToken) args.push("--page", pageToken);
@@ -207,6 +215,7 @@ export function createOrcaGmailClient(
         try {
           output = await run(execFile, executable, args, remaining(deadline, now), signal);
         } catch (error) {
+          if (pageToken) searchPageByQuery.set(query, pageToken);
           if (refs.size > 0) return [...refs];
           throw error;
         }
@@ -223,9 +232,19 @@ export function createOrcaGmailClient(
           if (ref) refs.add(ref);
         }
         const next = text(result.nextPageToken);
-        if (!next || seenTokens.has(next)) return [...refs];
-        seenTokens.add(next);
-        pageToken = next;
+        if (!firstPageRead) {
+          firstPageRead = true;
+          pageToken = resumeToken ?? next;
+          resumeToken = undefined;
+        } else {
+          pageToken = next;
+        }
+        if (!pageToken || seenTokens.has(pageToken)) {
+          searchPageByQuery.delete(query);
+          return [...refs];
+        }
+        searchPageByQuery.set(query, pageToken);
+        seenTokens.add(pageToken);
       }
       return [...refs];
     },
@@ -252,7 +271,7 @@ export function createOrcaGmailClient(
             state.subject = subject;
             state.offset = offset;
             stateStore.set(ref, state);
-            throw new OrcaReadError("Orca Gmail read was incomplete", [...messages.values()]);
+            throw new OrcaReadError("Orca Gmail read was incomplete", ref);
           }
           throw error;
         }
@@ -262,7 +281,7 @@ export function createOrcaGmailClient(
             state.subject = subject;
             state.offset = offset;
             stateStore.set(ref, state);
-            throw new OrcaReadError("Orca Gmail read was incomplete", [...messages.values()]);
+            throw new OrcaReadError("Orca Gmail read was incomplete", ref);
           }
           break;
         }
@@ -324,7 +343,7 @@ export function createOrcaGmailClient(
         state.subject = subject;
         state.offset = offset;
         stateStore.set(ref, state);
-        throw new OrcaReadError("Orca Gmail read was incomplete", [...messages.values()]);
+        throw new OrcaReadError("Orca Gmail read was incomplete", ref);
       }
       stateStore.delete(ref);
       return [...messages.values()];
