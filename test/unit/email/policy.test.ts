@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { readVerificationCodeFor } from "../../../src/email/policy.ts";
+import { parseVerificationEmailPolicies, readVerificationCodeFor } from "../../../src/email/policy.ts";
 import type { OrcaGmailClient } from "../../../src/email/orca.ts";
 
 const policy = {
@@ -28,5 +28,54 @@ describe("readVerificationCodeFor", () => {
     };
     expect(await readVerificationCodeFor("Ashby", "Example Co", { "ashby:example co": policy }, trigger, { client })).toEqual({ kind: "code", code: "123456" });
     expect(client.search).toHaveBeenCalledWith("from:(verify@ats.example) newer_than:1d", 5_000, expect.any(AbortSignal));
+  });
+
+  it("loads validated configured policies and leaves unknown pairs fail-closed", async () => {
+    const policies = parseVerificationEmailPolicies(JSON.stringify({
+      "ashby:example co": {
+        senders: ["verify@ats.example"],
+        codePattern: "^Your verification code is: (\\d{6})$",
+        linkPattern: "^Continue here: https://ats\\.example/verify$",
+      },
+    }));
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["message"]),
+      read: vi.fn(async () => [{
+        ref: "message", sender: "verify@ats.example", authenticatedSender: "verify@ats.example",
+        subject: "Code", receivedAt: "2026-12-09T12:00:00Z", body: "Your verification code is: 123456",
+      }]),
+    };
+    expect(await readVerificationCodeFor("Ashby", "Example Co", policies, trigger, { client }))
+      .toEqual({ kind: "code", code: "123456" });
+    expect(await readVerificationCodeFor("ashby", "unknown", policies, trigger, { client }))
+      .toEqual({ kind: "ask-candidate" });
+    const unconfirmed = parseVerificationEmailPolicies(JSON.stringify({
+      "ashby:unconfirmed": { senders: [], codePattern: "^Your verification code is: (\\d{6})$" },
+    }));
+    expect(await readVerificationCodeFor("ashby", "unconfirmed", unconfirmed, trigger, { client }))
+      .toEqual({ kind: "ask-candidate" });
+  });
+
+  it("rejects invalid or unanchored policy configuration", () => {
+    const invalid = [
+      "not-json", "null", "[]", "42",
+      JSON.stringify({ broken: { senders: [], codePattern: "^code$" } }),
+      JSON.stringify({ "ashby:": { senders: [], codePattern: "^code$" } }),
+      JSON.stringify({ "ashby:example": null }),
+      JSON.stringify({ "ashby:example": [] }),
+      JSON.stringify({ "ashby:example": { senders: "verify@ats.example", codePattern: "^code$" } }),
+      JSON.stringify({ "ashby:example": { senders: [42], codePattern: "^code$" } }),
+      JSON.stringify({ "ashby:example": { senders: ["bad sender"], codePattern: "^code$" } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: 4 } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: "code" } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: "^code" } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: "^code$", linkPattern: 4 } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: "^code$", linkPattern: "link$" } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: "^code$", linkPattern: "^link" } }),
+      JSON.stringify({ "ashby:example": { senders: [], codePattern: "^($" } }),
+    ];
+    for (const value of invalid) {
+      expect(() => parseVerificationEmailPolicies(value)).toThrow("Invalid verification email policy configuration");
+    }
   });
 });

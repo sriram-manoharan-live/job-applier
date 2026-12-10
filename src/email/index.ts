@@ -5,4 +5,8 @@ export {
   type ReaderOptions,
   type VerificationEmailConfig,
 } from "./reader.ts";
-export { readVerificationCodeFor, type VerificationEmailPolicies } from "./policy.ts";
+export {
+  parseVerificationEmailPolicies,
+  readVerificationCodeFor,
+  type VerificationEmailPolicies,
+} from "./policy.ts";

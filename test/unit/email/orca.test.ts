@@ -450,6 +450,29 @@ describe("createOrcaGmailClient", () => {
     expect(argsSeen[2]).toContain("20");
   });
 
+  it("retains fragment state when the first page has no complete messages", async () => {
+    const body = "Your verification code: 482691";
+    const split = 12;
+    let call = 0;
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      call += 1;
+      if (call === 1) callback(null, JSON.stringify({ messages: [{
+        ref: "message:fragment", from: "verify@ats.example", at: "2026-12-09T12:00:00Z",
+        body: body.slice(0, split), part: { from: 0, to: split, of: body.length },
+      }], nextOffset: 20 }));
+      else if (call === 2) callback(new Error("later page failed"), "");
+      else callback(null, JSON.stringify({ messages: [{
+        ref: "message:fragment", from: "verify@ats.example", at: "2026-12-09T12:00:00Z",
+        body: body.slice(split), part: { from: split, to: body.length, of: body.length },
+      }] }));
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
+    await expect(client.read("thread", 100)).rejects.toMatchObject({
+      name: "OrcaReadError", partialMessages: [],
+    });
+    expect(await client.read("thread", 100)).toMatchObject([{ body, complete: true }]);
+  });
+
   it("signals malformed later pages and retains the resume position", async () => {
     let call = 0;
     const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {

@@ -585,6 +585,33 @@ describe("readVerificationCode", () => {
     expect(await readVerificationCode(config, trigger, { client })).toEqual({ kind: "code", code: "482691" });
   });
 
+  it("retries a failed code ref before returning an exact-subject link", async () => {
+    let codeAttempts = 0;
+    let current = 0;
+    const link = message("Continue here:", {
+      ref: "gmail:msg:link-pending-code", subject: "Your verification link", subjectIsExact: true,
+      links: [{ text: "Continue here:", url: "https://ats.example/verify?token=secret" }],
+    });
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => [link.ref, "code-ref"]),
+      read: vi.fn(async (ref) => {
+        if (ref === link.ref) return [link];
+        codeAttempts += 1;
+        if (codeAttempts === 1) throw new Error("transient read failure");
+        return [message("Your verification code is: 482691", { ref })];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 500,
+      initialDelayMs: 1,
+      readTimeoutMs: 10,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(codeAttempts).toBe(2);
+  });
+
   it("does not return a re-read link before processing queued code refs", async () => {
     const refs = ["link-thread", "other-1", "other-2", "other-3", "code-ref"];
     const link = message("Continue here: https://ats.example/verify?token=synthetic", {
@@ -672,6 +699,30 @@ describe("readVerificationCode", () => {
       pollWindowMs: 1_000,
       searchTimeoutMs: 5,
     })).toEqual({ kind: "code", code: "482691" });
+  });
+
+  it("drains cached refs when a refresh search fails", async () => {
+    let current = 0;
+    let searches = 0;
+    const refs = ["head", ...Array.from({ length: 10 }, (_, index) => `ref-${index + 1}`), "code-ref"];
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => {
+        searches += 1;
+        if (searches > 1) throw new Error("search unavailable");
+        return refs;
+      }),
+      read: vi.fn(async (ref) => ref === "code-ref"
+        ? [message("Your verification code is: 482691", { ref })]
+        : []),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 1_000,
+      initialDelayMs: 1,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(searches).toBeGreaterThan(1);
   });
 
   it("does not classify arbitrary URLs as verification links without a link pattern", async () => {

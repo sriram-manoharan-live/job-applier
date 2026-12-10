@@ -117,11 +117,13 @@ export async function readVerificationCode(
   while (now() < deadline) {
     if (deadline - now() <= finalPassReserveMs) finalPassStarted = true;
     let pendingWork = false;
+    let pendingRetryWork = false;
     for (const sender of config.senders) {
       const seenRefs = seenRefsBySender.get(sender) ?? new Set<string>();
       seenRefsBySender.set(sender, seenRefs);
       const failedRefs = failedRefsBySender.get(sender) ?? new Set<string>();
       failedRefsBySender.set(sender, failedRefs);
+      if (failedRefs.size > 0) pendingRetryWork = true;
       const batchNumber = (batchCountBySender.get(sender) ?? 0) + 1;
       batchCountBySender.set(sender, batchNumber);
       const retryAfter = retryAfterBatchBySender.get(sender) ?? new Map<string, number>();
@@ -147,7 +149,9 @@ export async function readVerificationCode(
           refsBySender.set(sender, refs);
           batchesSinceSearchBySender.set(sender, 0);
         } catch {
-          continue;
+          const queuedRefs = cachedRefs?.filter((ref) => !seenRefs.has(ref)) ?? [];
+          if (queuedRefs.length === 0) continue;
+          refs = queuedRefs;
         }
       }
       if (now() >= deadline) break;
@@ -239,6 +243,7 @@ export async function readVerificationCode(
             }
           }
         }
+        if (failedRefs.size > 0) pendingRetryWork = true;
         if (now() >= deadline) break;
     }
     }
@@ -246,7 +251,7 @@ export async function readVerificationCode(
       candidate.subjectIsExact !== false &&
       candidate.subject.trim().length > 0,
     );
-    if (exactLink && !pendingWork && now() < deadline) {
+    if (exactLink && !pendingWork && !pendingRetryWork && now() < deadline) {
       clearReadState();
       return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
     }
@@ -273,7 +278,7 @@ export async function readVerificationCode(
           if (exact && exact.subjectIsExact !== false && exact.subject.trim().length > 0) {
             candidate.subject = exact.subject;
             candidate.subjectIsExact = true;
-            if (!pendingWork) {
+            if (!pendingWork && !pendingRetryWork) {
               clearReadState();
               return { kind: "link", sender: candidate.sender, subject: exact.subject.replace(/https?:\/\/\S+/gi, "[link]") };
             }

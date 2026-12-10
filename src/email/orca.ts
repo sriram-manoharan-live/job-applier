@@ -244,7 +244,7 @@ export function createOrcaGmailClient(
         try {
           output = await run(execFile, executable, args, remaining(deadline, now), signal);
         } catch (error) {
-          if (messages.size > 0) {
+          if (messages.size > 0 || offset !== undefined) {
             state.subject = subject;
             state.offset = offset;
             stateStore.set(ref, state);
