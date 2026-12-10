@@ -26,12 +26,12 @@ export interface OrcaGmailClient {
 }
 
 export class OrcaReadError extends Error {
-  readonly partialMessages: readonly OrcaMessage[];
+  readonly partialMessages!: readonly OrcaMessage[];
 
   constructor(message: string, partialMessages: readonly OrcaMessage[] = []) {
     super(message);
     this.name = "OrcaReadError";
-    this.partialMessages = partialMessages;
+    Object.defineProperty(this, "partialMessages", { value: partialMessages, enumerable: false });
   }
 }
 
@@ -151,7 +151,10 @@ const messageFrom = (
   const body = text(item.body) ?? text(item.text) ?? text(item.snippet) ?? (links && links.length > 0 ? "" : undefined);
   if (!sender || !receivedAt || body === undefined) return undefined;
   const messageRef = text(item.ref) ?? threadRef;
-  const complete = item.part === undefined && item.snippet === undefined && (typeof item.body === "string" || (links?.length ?? 0) > 0);
+  const complete = item.part === undefined && item.snippet === undefined && (
+    typeof item.body === "string" ||
+    ((links?.length ?? 0) > 0 && item.text === undefined)
+  );
   return {
     ref: messageRef,
     sender,
@@ -173,6 +176,15 @@ export function createOrcaGmailClient(
   execFile: ExecFile = nodeExecFile,
   now: () => number = () => performance.now(),
 ): OrcaGmailClient {
+  type FragmentState = { message: OrcaMessage; total: number; chunks: Map<number, { end: number; body: string }> };
+  type ReadState = {
+    messages: Map<string, OrcaMessage>;
+    fragments: Map<string, FragmentState>;
+    seenOffsets: Set<string>;
+    subject?: string;
+    offset?: string;
+  };
+  const readStates = new Map<string, ReadState>();
   return {
     async search(query, timeoutMs, signal) {
       const deadline = operationDeadline(timeoutMs, now);
@@ -211,11 +223,14 @@ export function createOrcaGmailClient(
     },
     async read(ref, timeoutMs, signal) {
       const deadline = operationDeadline(timeoutMs, now);
-      const messages = new Map<string, OrcaMessage>();
-      const fragments = new Map<string, { message: OrcaMessage; total: number; chunks: Map<number, { end: number; body: string }> }>();
-      const seenOffsets = new Set<string>();
-      let subject: string | undefined;
-      let offset: string | undefined;
+      const state = readStates.get(ref) ?? {
+        messages: new Map<string, OrcaMessage>(),
+        fragments: new Map<string, FragmentState>(),
+        seenOffsets: new Set<string>(),
+      };
+      const { messages, fragments, seenOffsets } = state;
+      let subject = state.subject;
+      let offset = state.offset;
       while (remaining(deadline, now) > 0) {
         const args = ["gmail", "read", ref];
         if (offset) args.push("--offset", offset);
@@ -225,12 +240,23 @@ export function createOrcaGmailClient(
           output = await run(execFile, executable, args, remaining(deadline, now), signal);
         } catch (error) {
           if (messages.size > 0) {
+            state.subject = subject;
+            state.offset = offset;
+            readStates.set(ref, state);
             throw new OrcaReadError("Orca Gmail read was incomplete", [...messages.values()]);
           }
           throw error;
         }
         const result = parse(output);
-        if (!result) break;
+        if (!result) {
+          if (offset && messages.size > 0) {
+            state.subject = subject;
+            state.offset = offset;
+            readStates.set(ref, state);
+            throw new OrcaReadError("Orca Gmail read was incomplete", [...messages.values()]);
+          }
+          break;
+        }
         subject ??= text(result.subject);
         const rows = Array.isArray(result.messages) ? result.messages : [result];
         rows.forEach((row, index) => {
@@ -276,7 +302,10 @@ export function createOrcaGmailClient(
         if (!next || seenOffsets.has(next)) break;
         seenOffsets.add(next);
         offset = next;
+        state.subject = subject;
+        state.offset = offset;
       }
+      readStates.delete(ref);
       return [...messages.values()];
     },
   };

@@ -278,5 +278,15 @@ export async function readVerificationCode(
     await sleep(waitMs);
     delay = Math.min(delay * 2, MAX_DELAY_MS);
   }
+  const finalExactLink = linkCandidates.find((candidate) =>
+    candidate.subjectIsExact !== false && candidate.subject.trim().length > 0,
+  );
+  if (finalExactLink) {
+    return {
+      kind: "link",
+      sender: finalExactLink.sender,
+      subject: finalExactLink.subject.replace(/https?:\/\/\S+/gi, "[link]"),
+    };
+  }
   return { kind: "ask-candidate" };
 }

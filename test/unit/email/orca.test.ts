@@ -163,6 +163,17 @@ describe("createOrcaGmailClient", () => {
     }]);
   });
 
+  it("does not treat text fallback plus structured links as a complete body", async () => {
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, JSON.stringify({ messages: [{
+        from: "verify@ats.example", at: "2026-12-09T12:00:00Z",
+        text: "Your verification code is: 482691", links: [{ url: "https://ats.example/verify" }],
+      }] }));
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec).read("gmail:msg:fallback"))
+      .toMatchObject([{ complete: false, body: "Your verification code is: 482691" }]);
+  });
+
   it("replaces a partial row with a later complete duplicate", async () => {
     const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
       callback(null, JSON.stringify({ messages: [
@@ -403,10 +414,64 @@ describe("createOrcaGmailClient", () => {
       ], nextOffset: 20 }));
       else callback(new Error("later read page failed"), "");
     }) as unknown as typeof execFile;
-    await expect(createOrcaGmailClient("fake-orca", fakeExec).read("thread")).rejects.toMatchObject({
-      name: "OrcaReadError",
-      partialMessages: [{ body: "Your verification code is: 482691" }],
+    let thrown: unknown;
+    try {
+      await createOrcaGmailClient("fake-orca", fakeExec).read("thread");
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      name: "OrcaReadError", partialMessages: [{ body: "Your verification code is: 482691" }],
     });
+    expect(JSON.stringify(thrown)).not.toContain("Your verification code is: 482691");
+  });
+
+  it("resumes a failed read at the saved offset and preserves earlier rows", async () => {
+    const argsSeen: string[][] = [];
+    let call = 0;
+    const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      argsSeen.push([...args]);
+      call += 1;
+      if (call === 1) callback(null, JSON.stringify({ messages: [
+        { ref: "message:first", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "First page" },
+      ], nextOffset: 20 }));
+      else if (call === 2) callback(new Error("later page failed"), "");
+      else callback(null, JSON.stringify({ messages: [
+        { ref: "message:second", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Later page code" },
+      ] }));
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
+    await expect(client.read("thread", 100)).rejects.toMatchObject({ name: "OrcaReadError" });
+    expect(await client.read("thread", 100)).toMatchObject([
+      { ref: "message:first", body: "First page" },
+      { ref: "message:second", body: "Later page code" },
+    ]);
+    expect(argsSeen[2]).toContain("--offset");
+    expect(argsSeen[2]).toContain("20");
+  });
+
+  it("signals malformed later pages and retains the resume position", async () => {
+    let call = 0;
+    const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      call += 1;
+      if (call === 1) callback(null, JSON.stringify({ messages: [
+        { ref: "message:first", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Private body" },
+      ], nextOffset: 20 }));
+      else if (call === 2) callback(null, "not-json");
+      else callback(null, JSON.stringify({ messages: [
+        { ref: "message:second", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Recovered" },
+      ] }));
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
+    let thrown: unknown;
+    try {
+      await client.read("thread", 100);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({ partialMessages: [{ body: "Private body" }] });
+    expect(JSON.stringify(thrown)).not.toContain("Private body");
+    expect(await client.read("thread", 100)).toMatchObject([{ body: "Private body" }, { body: "Recovered" }]);
   });
 
   it("clamps an invalid or oversized command timeout", async () => {

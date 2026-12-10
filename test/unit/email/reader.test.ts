@@ -182,6 +182,25 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "ask-candidate" });
   });
 
+  it("returns an exact verification link after the code-search deadline", async () => {
+    const refs = ["gmail:msg:link", ...Array.from({ length: 8 }, (_, index) => `blocked-${index}`)];
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => refs),
+      read: vi.fn(async (ref) => {
+        if (ref === "gmail:msg:link") return [message("Continue here:", {
+          ref, subject: "Your verification link", subjectIsExact: true,
+          links: [{ text: "Continue here:", url: "https://ats.example/verify?token=secret" }],
+        })];
+        return new Promise<readonly OrcaMessage[]>(() => {});
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      pollWindowMs: 100,
+      readTimeoutMs: 500,
+    })).toEqual({ kind: "link", sender, subject: "Your verification link" });
+  });
+
   it("matches a structured destination when link text is unavailable", async () => {
     const item = message("", { links: [{ url: "https://ats.example/verify" }] });
     expect(await readVerificationCode({ ...config, linkPattern: /^ https:\/\/ats\.example\/verify$/ }, trigger, {
@@ -221,9 +240,9 @@ describe("readVerificationCode", () => {
     const result = await readVerificationCode(config, trigger, {
       client,
       now: () => current,
-      pollWindowMs: 5_000,
-      initialDelayMs: 5_000,
-      readTimeoutMs: 200,
+      pollWindowMs: 10_000,
+      initialDelayMs: 1,
+      readTimeoutMs: 2_000,
       sleep: async (ms) => { current += ms; },
     });
     expect(result).toEqual({ kind: "code", code: "482691" });
