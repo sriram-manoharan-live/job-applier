@@ -1,0 +1,7 @@
+- [high] src/net/client.ts:100 — Every final response is buffered without a size limit, so a large or highly compressed response can exhaust process memory before the timeout fires — Enforce a configurable limit on decoded bytes while reading and cancel the body when the limit is exceeded.
+- [medium] src/net/client.ts:167 — The gate uses `URL.host`, which includes the port. Requests to the same hostname on different ports can start simultaneously, and a 429 cooldown applies only to one port — Use the normalized hostname for both queueing and backoff, and add a fake-timer test that changes ports across a redirect.
+- [medium] src/net/clock.ts:9 — A forward wall-clock adjustment can expire spacing and backoff deadlines before the required time has elapsed — Use a monotonic clock for deadlines and a separate wall clock for interpreting HTTP-date `Retry-After` values.
+- [medium] src/net/client.ts:235 — A pending body cancellation can prevent a detected challenge from returning `blocked:challenge` and leave the host queue stuck. The timeout aborts a signal, but the cancellation promise can remain pending — Bound cleanup independently of the fetch signal and test a cancellation that never settles.
+- [medium] src/net/clock.ts:16 — Node clamps delays above 2,147,483,647 ms to 1 ms, but the client accepts larger spacing and backoff settings. The gate starts the next request after that single sleep, bypassing the configured delay — Reject out-of-range timer settings or sleep in bounded chunks until the deadline.
+
+VERDICT: CHANGES

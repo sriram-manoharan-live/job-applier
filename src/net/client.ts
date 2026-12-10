@@ -1,6 +1,6 @@
 import type { Logger } from "../log/logger.ts";
 import { VERSION } from "../version.ts";
-import { systemClock, type Clock } from "./clock.ts";
+import { MAX_TIMER_MS, systemClock, type Clock } from "./clock.ts";
 import { NetError } from "./errors.ts";
 import { createHostGate, HostHeldError } from "./host-gate.ts";
 
@@ -8,6 +8,7 @@ import { createHostGate, HostHeldError } from "./host-gate.ts";
 export const DEFAULT_USER_AGENT = `job-applier/${VERSION}`;
 export const DEFAULT_MAX_REDIRECTS = 5;
 export const DEFAULT_TIMEOUT_MS = 30_000;
+export const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
 
 export interface BackoffOptions {
   /** Retries after the first 429 before giving up. */
@@ -32,6 +33,8 @@ export interface HttpClientOptions {
   maxRedirects?: number;
   /** Per attempt, headers and body: a stalled connection must not hold the host's queue. */
   timeoutMs?: number;
+  /** Limit on the decoded body, which is held in memory. */
+  maxBodyBytes?: number;
   backoff?: Partial<BackoffOptions>;
   logger?: Logger;
 }
@@ -88,20 +91,32 @@ function resolveBackoff(given: Partial<BackoffOptions> = {}): BackoffOptions {
   return backoff;
 }
 
-const discard = async (response: Response): Promise<void> => {
-  // Releases the connection; a failure to cancel changes nothing about the outcome.
-  await response.body?.cancel().catch(() => undefined);
+const discard = (response: Response): void => {
+  // Releases the connection. Not awaited: a cancel that hangs must not hold the host's queue.
+  void response.body?.cancel().catch(() => undefined);
 };
 
 /** Downloads the body, so the transfer is over before the host's next request may start. */
-async function buffered(response: Response): Promise<Response> {
+async function buffered(
+  response: Response,
+  maxBytes: number,
+  tooLarge: () => NetError,
+): Promise<Response> {
   if (response.body === null) return response;
+  const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+  const chunks: Uint8Array[] = [];
+  for (let size = 0; ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      void reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
   const { status, statusText, headers } = response;
-  return new Response(await response.arrayBuffer(), {
-    status,
-    statusText,
-    headers,
-  });
+  return new Response(Buffer.concat(chunks), { status, statusText, headers });
 }
 
 export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
@@ -112,14 +127,17 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     minIntervalMs,
     maxRedirects = DEFAULT_MAX_REDIRECTS,
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
     logger,
   } = options;
   // Printable ASCII only (no CR/LF), and no "@" so an email address cannot slip in.
   if (!/^[\x20-\x3f\x41-\x7e]+$/.test(userAgent) || !userAgent.trim()) {
     throw new Error("Invalid user agent: use a generic product name");
   }
-  for (const [name, value] of Object.entries({ maxRedirects, timeoutMs })) {
-    if (!Number.isSafeInteger(value) || value < 0) {
+  const limits = { maxRedirects, timeoutMs, maxBodyBytes };
+  for (const [name, value] of Object.entries(limits)) {
+    const max = name === "timeoutMs" ? MAX_TIMER_MS : Number.MAX_SAFE_INTEGER;
+    if (!Number.isSafeInteger(value) || value < 0 || value > max) {
       throw new Error(`Invalid ${name}: ${String(value)}`);
     }
   }
@@ -164,7 +182,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     hops: string[],
   ): Promise<T> => {
     try {
-      return await gate.run(url.host, task, {
+      return await gate.run(url.hostname, task, {
         signal,
         maxWaitMs: backoff.maxMs,
       });
@@ -219,7 +237,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
                 ),
                 asked,
               );
-              gate.defer(url.host, delay);
+              gate.defer(url.hostname, delay);
               if (!exhausted) {
                 logger?.warn({
                   step: "net.backoff",
@@ -232,10 +250,20 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
             const blocked = challenged || exhausted;
             // Only a response the caller will see is worth downloading.
             if (blocked || limited || REDIRECTS.has(response.status)) {
-              await discard(response);
+              discard(response);
               return { response, blocked };
             }
-            return { response: await buffered(response), blocked };
+            const complete = await buffered(
+              response,
+              maxBodyBytes,
+              () =>
+                new NetError("body-too-large", {
+                  url: url.href,
+                  status: response.status,
+                  hops,
+                }),
+            );
+            return { response: complete, blocked };
           });
         },
         init.signal ?? undefined,

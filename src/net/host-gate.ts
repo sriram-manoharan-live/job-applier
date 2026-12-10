@@ -1,4 +1,4 @@
-import { systemClock, type Clock } from "./clock.ts";
+import { MAX_TIMER_MS, systemClock, type Clock } from "./clock.ts";
 
 export const DEFAULT_MIN_INTERVAL_MS = 2000;
 
@@ -78,7 +78,10 @@ export function createHostGate(options: HostGateOptions = {}): HostGate {
       const held = (heldUntil.get(host) ?? 0) - now;
       if (held > maxWaitMs) throw new HostHeldError(host, held);
       const wait = Math.max(held, (spacedUntil.get(host) ?? 0) - now);
-      if (wait > 0) await clock.sleep(wait, signal);
+      // In chunks, so a very long wait cannot overflow the timer and fire early.
+      for (let left = wait; left > 0; left -= MAX_TIMER_MS) {
+        await clock.sleep(Math.min(left, MAX_TIMER_MS), signal);
+      }
       signal?.throwIfAborted();
       started = true;
       extend(spacedUntil, host, minIntervalMs);

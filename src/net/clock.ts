@@ -1,3 +1,6 @@
+/** Node fires a longer `setTimeout` after 1 ms instead. */
+export const MAX_TIMER_MS = 2_147_483_647;
+
 export interface Clock {
   now(): number;
   /** Resolves after `ms`; rejects with the signal's reason as soon as it aborts. */

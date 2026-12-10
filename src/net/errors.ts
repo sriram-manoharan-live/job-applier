@@ -2,7 +2,11 @@ import { sanitizeUrl } from "../log/url.ts";
 import type { BlockedReason } from "../types.ts";
 
 export type NetErrorCode =
-  "blocked:challenge" | "too-many-redirects" | "bad-redirect" | "bad-url";
+  | "blocked:challenge"
+  | "too-many-redirects"
+  | "bad-redirect"
+  | "bad-url"
+  | "body-too-large";
 
 export interface NetErrorDetails {
   url: string;

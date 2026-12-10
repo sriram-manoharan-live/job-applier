@@ -558,10 +558,61 @@ describe("timeouts and aborts", () => {
     await expect(bare.get(B)).resolves.toMatchObject({ response: empty });
   });
 
+  it("refuses a body over the limit and frees the host", async () => {
+    const { client } = setup({ [A]: [[200]] }, { maxBodyBytes: 3 });
+    await expect(settle(client.get(A))).rejects.toMatchObject({
+      code: "body-too-large",
+      status: 200,
+    });
+    await expect(settle(client.get(A))).rejects.toBeInstanceOf(NetError);
+    const exact = setup({ [B]: [[200]] }, { maxBodyBytes: 4 });
+    const { response } = await exact.client.get(B);
+    await expect(response.text()).resolves.toBe("body");
+  });
+
+  it("still reports the limit if cancelling the oversized body fails", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new Uint8Array(8)),
+      cancel: () => Promise.reject(new Error("nope")),
+    });
+    const client = createHttpClient({
+      fetch: async () => new Response(body),
+      maxBodyBytes: 4,
+    });
+    await expect(client.get(A)).rejects.toMatchObject({
+      code: "body-too-large",
+    });
+  });
+
+  it("does not wait for a body cancel that never settles", async () => {
+    const body = new ReadableStream({
+      cancel: () => new Promise<void>(() => undefined),
+    });
+    const client = createHttpClient({
+      fetch: async () =>
+        new Response(body, { headers: { "cf-mitigated": "challenge" } }),
+    });
+    await expect(client.get(A)).rejects.toMatchObject({
+      code: "blocked:challenge",
+    });
+  });
+
+  it("queues one hostname together, whatever the port", async () => {
+    const other = "https://a.example:8443/";
+    const { client, calls } = setup({
+      [A]: [to(other)],
+      [other]: [[200]],
+    });
+    await settle(client.get(A));
+    expect(calls.map((c) => c.at)).toEqual([0, 2000]);
+  });
+
   it.each([
     { maxRedirects: NaN },
     { maxRedirects: Infinity },
     { timeoutMs: -1 },
+    { timeoutMs: 2_147_483_648 },
+    { maxBodyBytes: 1.5 },
   ])("rejects an invalid limit %o", (options) => {
     expect(() => createHttpClient(options)).toThrow(/Invalid/);
   });

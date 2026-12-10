@@ -138,6 +138,16 @@ describe("createHostGate limits", () => {
   });
 });
 
+describe("createHostGate long waits", () => {
+  it("does not fire early past the timer maximum", async () => {
+    const gate = createHostGate();
+    gate.defer("a", 3_000_000_000);
+    const run = gate.run("a", async () => Date.now());
+    await vi.advanceTimersByTimeAsync(3_000_000_000);
+    await expect(run).resolves.toBe(3_000_000_000);
+  });
+});
+
 describe("systemClock.sleep", () => {
   it("resolves after the delay", async () => {
     const signal = new AbortController().signal;
