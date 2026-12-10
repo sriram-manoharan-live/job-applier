@@ -1,0 +1,52 @@
+import type { AtsTarget } from "../types.ts";
+
+const segment = /^[\w-]+$/;
+const greenhouseHosts = new Set(["boards.greenhouse.io", "job-boards.greenhouse.io"]);
+
+export function publicUrl(input: string | URL, base?: URL): URL | null {
+  const url = URL.parse(String(input), base?.href);
+  return url && (url.protocol === "https:" || url.protocol === "http:") &&
+    !url.username && !url.password && !url.port ? url : null;
+}
+
+export function greenhouseTarget(host: string, boardToken: string, jobId: string): AtsTarget {
+  return { ats: "greenhouse", boardToken, jobId, applyUrl: `https://${host}/${boardToken}/jobs/${jobId}` };
+}
+
+export function jobviteTarget(tenant: string, jobId: string): AtsTarget {
+  return { ats: "jobvite", tenant, jobId, applyUrl: `https://jobs.jobvite.com/${tenant}/job/${jobId}/apply` };
+}
+
+/** Pure URL matching for the resolver and ATS detector. */
+export function parseAtsUrl(input: string | URL): AtsTarget | undefined {
+  const url = publicUrl(input);
+  if (!url) return;
+  const { hostname, pathname } = url;
+  const path = pathname.replace(/\/$/, "");
+  if (greenhouseHosts.has(hostname)) {
+    const match = /^\/([\w-]+)\/jobs\/(\d+)$/.exec(path);
+    if (match) return greenhouseTarget(hostname, match[1]!, match[2]!);
+  }
+  if (hostname === "jobs.jobvite.com") {
+    const match = /^\/([\w-]+)\/job\/([\w-]+)\/apply$/.exec(path);
+    if (match) return jobviteTarget(match[1]!, match[2]!);
+  }
+  if (hostname === "jobs.ashbyhq.com") {
+    const match = /^\/([\w-]+)\/([\w-]+)(?:\/application)?$/.exec(path);
+    if (match) {
+      const boardToken = match[1]!;
+      const jobId = match[2]!;
+      return { ats: "ashby", boardToken, jobId, applyUrl: `https://jobs.ashbyhq.com/${boardToken}/${jobId}/application` };
+    }
+  }
+  const host = /^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$/.exec(hostname);
+  if (!host) return;
+  const posting = /^\/(?:[a-z]{2,3}-[a-z]{2}\/)?[\w.-]+\/job\/(.+)$/i.exec(path);
+  if (!posting) return;
+  const apply = /\/apply(?:\/(?:autofillWithResume|applyManually))?$/.exec(posting[1]!);
+  const jobPath = posting[1]!.slice(0, apply?.index ?? posting[1]!.length);
+  const slug = jobPath.split("/").at(-1)!;
+  const jobId = slug.slice(slug.lastIndexOf("_") + 1);
+  if (!segment.test(jobId) || jobPath.split("/").includes("apply") || jobPath.includes("//")) return;
+  return { ats: "workday", tenant: host[1]!, jobId, applyUrl: `https://${hostname}${path}${apply ? "" : "/apply"}` };
+}
