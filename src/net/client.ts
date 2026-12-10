@@ -7,6 +7,7 @@ import { createHostGate } from "./host-gate.ts";
 /** Generic on purpose: no personal details. */
 export const DEFAULT_USER_AGENT = `job-applier/${VERSION}`;
 export const DEFAULT_MAX_REDIRECTS = 5;
+export const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface BackoffOptions {
   /** Retries after the first 429 before giving up. */
@@ -29,6 +30,8 @@ export interface HttpClientOptions {
   userAgent?: string;
   minIntervalMs?: number;
   maxRedirects?: number;
+  /** Per attempt; a stalled connection must not hold the host's queue indefinitely. */
+  timeoutMs?: number;
   backoff?: Partial<BackoffOptions>;
   logger?: Logger;
 }
@@ -41,9 +44,17 @@ export interface HttpResult {
   hops: string[];
 }
 
+/** Bodies are resent on 429 retries and 307/308 redirects, so streams are not accepted. */
+export type RequestOptions = Omit<RequestInit, "body" | "redirect"> & {
+  body?: string | URLSearchParams | Uint8Array<ArrayBuffer>;
+};
+
 export interface HttpClient {
-  request(url: string | URL, init?: RequestInit): Promise<HttpResult>;
-  get(url: string | URL, init?: RequestInit): Promise<HttpResult>;
+  request(url: string | URL, init?: RequestOptions): Promise<HttpResult>;
+  get(
+    url: string | URL,
+    init?: Omit<RequestOptions, "body" | "method">,
+  ): Promise<HttpResult>;
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -82,6 +93,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     userAgent = DEFAULT_USER_AGENT,
     minIntervalMs,
     maxRedirects = DEFAULT_MAX_REDIRECTS,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
     logger,
   } = options;
   // Printable ASCII only (no CR/LF), and no "@" so an email address cannot slip in.
@@ -94,6 +106,27 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     ...(minIntervalMs !== undefined && { minIntervalMs }),
   });
 
+  const fetchWithTimeout = async (
+    url: URL,
+    init: RequestInit,
+  ): Promise<Response> => {
+    const controller = new AbortController();
+    // Global setTimeout so fake timers drive it in tests.
+    const timer = setTimeout(() => {
+      controller.abort(
+        new DOMException(`Timed out after ${timeoutMs}ms`, "TimeoutError"),
+      );
+    }, timeoutMs);
+    const signal = init.signal
+      ? AbortSignal.any([init.signal, controller.signal])
+      : controller.signal;
+    try {
+      return await (fetchFn ?? globalThis.fetch)(url.href, { ...init, signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   /** One URL, with 429 backoff. Challenges are never retried. */
   const send = async (
     url: URL,
@@ -102,8 +135,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   ): Promise<Response> => {
     for (let attempt = 0; ; attempt++) {
       const outcome = await gate.run(url.host, async () => {
+        // The wait in the queue may outlast the caller's interest.
+        init.signal?.throwIfAborted();
         const started = clock.now();
-        const response = await (fetchFn ?? globalThis.fetch)(url.href, init);
+        const response = await fetchWithTimeout(url, init);
         logger?.debug({
           step: "net.fetch",
           status: "done",
@@ -114,15 +149,17 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         const mitigated = response.headers.get("cf-mitigated");
         const challenged = mitigated?.trim().toLowerCase() === "challenge";
         const limited = response.status === 429;
-        const exhausted = limited && attempt >= backoff.retries;
+        const asked = limited
+          ? retryAfterMs(response.headers.get("retry-after"), clock.now())
+          : 0;
+        // Retrying sooner than the server asked would only deepen the block.
+        const exhausted =
+          limited && (attempt >= backoff.retries || asked > backoff.maxMs);
         if (limited && !challenged) {
           // Deferring the host (not just this request) also holds back queued requests.
           const delay = Math.min(
             backoff.maxMs,
-            Math.max(
-              backoff.baseMs * backoff.factor ** attempt,
-              retryAfterMs(response.headers.get("retry-after"), clock.now()),
-            ),
+            Math.max(backoff.baseMs * backoff.factor ** attempt, asked),
           );
           gate.defer(url.host, delay);
           if (!exhausted) {
@@ -158,7 +195,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
   const request = async (
     input: string | URL,
-    init: RequestInit = {},
+    init: RequestOptions = {},
   ): Promise<HttpResult> => {
     const first = parse(String(input));
     if (!first || !isHttp(first)) {
@@ -191,7 +228,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       const location = response.headers.get("location");
       const next = location ? parse(location, url) : undefined;
       const details = { url: url.href, status: response.status, hops };
-      if (!next || !isHttp(next)) throw new NetError("bad-redirect", details);
+      const downgrade = url.protocol === "https:" && next?.protocol === "http:";
+      if (!next || !isHttp(next) || downgrade) {
+        throw new NetError("bad-redirect", details);
+      }
       if (hops.length > maxRedirects) {
         throw new NetError("too-many-redirects", details);
       }
@@ -214,7 +254,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
   return {
     request,
-    get: (url, init) => request(url, { ...init, method: "GET" }),
+    get: (url, init = {}) => {
+      // Guards untyped callers: GET with a body makes fetch throw.
+      const options: RequestOptions = { ...init, method: "GET" };
+      delete options.body;
+      return request(url, options);
+    },
   };
 }
 

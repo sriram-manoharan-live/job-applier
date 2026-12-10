@@ -6,6 +6,7 @@ import {
   defaultHttpClient,
   NetError,
   type HttpClientOptions,
+  type RequestOptions,
 } from "../../../src/net/index.ts";
 import { VERSION } from "../../../src/version.ts";
 
@@ -117,7 +118,6 @@ describe("429 backoff", () => {
   it.each([
     ["seconds", "7", 7000],
     ["an HTTP date", new Date(9000).toUTCString(), 9000],
-    ["too large (capped)", "3600", 30_000],
     ["shorter than the backoff", "1", 2000],
     ["in the past", new Date(-9000).toUTCString(), 2000],
     ["garbage", "soon", 2000],
@@ -143,16 +143,31 @@ describe("429 backoff", () => {
     ]);
   });
 
+  it("gives up at once when Retry-After exceeds the cap, still holding the host", async () => {
+    const { client, calls } = setup({
+      [A]: [[429, { "retry-after": "3600" }], [200]],
+    });
+    await expect(settle(client.get(A))).rejects.toMatchObject({
+      code: "blocked:challenge",
+      status: 429,
+    });
+    expect(calls).toHaveLength(1);
+  });
+
   it("backs off after exhaustion too", async () => {
     const { client, calls } = setup(
       { [A]: [[429], [200]] },
-      { backoff: { retries: 0 } },
+      { backoff: { retries: 0, baseMs: 5000 }, minIntervalMs: 0 },
     );
-    await expect(settle(client.get(A))).rejects.toBeInstanceOf(NetError);
-    const before = Date.now();
-    await settle(client.get(A));
-    expect(calls).toHaveLength(2);
-    expect(calls[1]?.at).toBe(before);
+    const first = client.get(A);
+    first.catch(() => undefined);
+    const second = client.get(A);
+    await vi.advanceTimersByTimeAsync(4999);
+    await expect(first).rejects.toBeInstanceOf(NetError);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await second;
+    expect(calls.map((c) => c.at)).toEqual([0, 5000]);
   });
 });
 
@@ -274,7 +289,7 @@ describe("redirects", () => {
       [`${A}n`]: [[200]],
     });
     const body = method === "HEAD" ? undefined : "payload";
-    const init: RequestInit = {
+    const init: RequestOptions = {
       method,
       headers: { "content-type": "text/plain" },
       ...(body && { body }),
@@ -368,5 +383,82 @@ describe("defaults", () => {
     const { response } = await settle(defaultHttpClient().get(A));
     expect(response.status).toBe(404);
     expect(fake.calls).toHaveLength(1);
+  });
+});
+
+/** A fetch that only settles when its signal aborts. */
+function hangingFetch() {
+  const calls: string[] = [];
+  const fetch = ((input: string, init: RequestInit = {}) => {
+    calls.push(input);
+    return new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        reject(init.signal?.reason as Error);
+      });
+    });
+  }) as typeof globalThis.fetch;
+  return { fetch, calls };
+}
+
+describe("timeouts and aborts", () => {
+  it("times out a stalled request and frees the host's queue", async () => {
+    const hang = hangingFetch();
+    const client = createHttpClient({ fetch: hang.fetch, timeoutMs: 1000 });
+    const first = client.get(A);
+    first.catch(() => undefined);
+    const second = client.get(`${A}x`);
+    second.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(first).rejects.toMatchObject({ name: "TimeoutError" });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(hang.calls).toEqual([A, `${A}x`]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(second).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("passes the caller's abort through to fetch", async () => {
+    const hang = hangingFetch();
+    const client = createHttpClient({ fetch: hang.fetch });
+    const controller = new AbortController();
+    const pending = client.get(A, { signal: controller.signal });
+    pending.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort(new Error("stop"));
+    await expect(pending).rejects.toThrow("stop");
+  });
+
+  it("does not fetch once aborted while queued", async () => {
+    const { client, calls } = setup({ [A]: [[200]] });
+    const controller = new AbortController();
+    await client.get(A);
+    const queued = client.get(A, { signal: controller.signal });
+    queued.catch(() => undefined);
+    controller.abort(new Error("gone"));
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(queued).rejects.toThrow("gone");
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("hardening", () => {
+  it("refuses an https to http redirect", async () => {
+    const { client } = setup({ [A]: [to("http://a.example/n")] });
+    await expect(settle(client.get(A))).rejects.toMatchObject({
+      code: "bad-redirect",
+    });
+  });
+
+  it("allows http to https", async () => {
+    const plain = "http://a.example/";
+    const { client } = setup({ [plain]: [to(A)], [A]: [[200]] });
+    await expect(settle(client.get(plain))).resolves.toMatchObject({
+      finalUrl: A,
+    });
+  });
+
+  it("get drops a body from untyped callers", async () => {
+    const { client, calls } = setup({ [A]: [[200]] });
+    await settle(client.get(A, { body: "x" } as RequestOptions));
+    expect(calls[0]).toMatchObject({ method: "GET", body: undefined });
   });
 });
