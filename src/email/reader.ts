@@ -1,4 +1,4 @@
-import type { OrcaGmailClient, OrcaMessage } from "./orca.ts";
+import { OrcaReadError, type OrcaGmailClient, type OrcaMessage } from "./orca.ts";
 import { performance } from "node:perf_hooks";
 
 export type EmailCodeResult =
@@ -167,6 +167,12 @@ export async function readVerificationCode(
           const ref = usableRefs[(start + offset) % usableRefs.length];
           if (ref && !seenRefs.has(ref) && !failedRefs.has(ref) && !selected.includes(ref)) selected.push(ref);
         }
+        // Threads can receive a new message after their first successful read. Revisit
+        // previously scanned refs in cursor order so a busy first thread cannot starve others.
+        for (let offset = 0; offset < usableRefs.length && selected.length < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
+          const ref = usableRefs[(start + offset) % usableRefs.length];
+          if (ref && seenRefs.has(ref) && !failedRefs.has(ref) && !selected.includes(ref)) selected.push(ref);
+        }
         if (usableRefs.some((ref) => !seenRefs.has(ref) && !failedRefs.has(ref) && !selected.includes(ref))) pendingWork = true;
         const lastIndex = usableRefs.indexOf(selected[selected.length - 1] as string);
         refCursorBySender.set(sender, (lastIndex + 1) % usableRefs.length);
@@ -177,7 +183,10 @@ export async function readVerificationCode(
           const readTimeout = Math.max(1, readBudget - Math.min(100, readBudget / 4));
           const result = withDeadline(readBudget, (signal) => options.client.read(
             ref, readTimeout, AbortSignal.any([signal, controller.signal]),
-          )).then((messages) => ({ messages: messages ?? [], failed: messages === undefined })).catch(() => ({ messages: [] as readonly OrcaMessage[], failed: true }));
+          )).then((messages) => ({ messages: messages ?? [], failed: messages === undefined })).catch((error: unknown) => ({
+            messages: error instanceof OrcaReadError ? error.partialMessages : [] as readonly OrcaMessage[],
+            failed: true,
+          }));
           return { ref, controller, result };
         });
         const pending = new Set(reads);

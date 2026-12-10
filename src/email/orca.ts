@@ -25,6 +25,16 @@ export interface OrcaGmailClient {
   read(ref: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly OrcaMessage[]>;
 }
 
+export class OrcaReadError extends Error {
+  readonly partialMessages: readonly OrcaMessage[];
+
+  constructor(message: string, partialMessages: readonly OrcaMessage[] = []) {
+    super(message);
+    this.name = "OrcaReadError";
+    this.partialMessages = partialMessages;
+  }
+}
+
 type JsonObject = Record<string, unknown>;
 type ExecFile = typeof nodeExecFile;
 const COMMAND_TIMEOUT_MS = 15_000;
@@ -214,7 +224,9 @@ export function createOrcaGmailClient(
         try {
           output = await run(execFile, executable, args, remaining(deadline, now), signal);
         } catch (error) {
-          if (messages.size > 0) return [...messages.values()];
+          if (messages.size > 0) {
+            throw new OrcaReadError("Orca Gmail read was incomplete", [...messages.values()]);
+          }
           throw error;
         }
         const result = parse(output);

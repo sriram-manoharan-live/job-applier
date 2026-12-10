@@ -394,7 +394,7 @@ describe("createOrcaGmailClient", () => {
     ]);
   });
 
-  it("keeps a complete message when a later thread read page fails", async () => {
+  it("signals a failed later read page while preserving complete messages", async () => {
     let call = 0;
     const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
       call += 1;
@@ -403,9 +403,10 @@ describe("createOrcaGmailClient", () => {
       ], nextOffset: 20 }));
       else callback(new Error("later read page failed"), "");
     }) as unknown as typeof execFile;
-    expect(await createOrcaGmailClient("fake-orca", fakeExec).read("thread")).toMatchObject([
-      { body: "Your verification code is: 482691" },
-    ]);
+    await expect(createOrcaGmailClient("fake-orca", fakeExec).read("thread")).rejects.toMatchObject({
+      name: "OrcaReadError",
+      partialMessages: [{ body: "Your verification code is: 482691" }],
+    });
   });
 
   it("clamps an invalid or oversized command timeout", async () => {

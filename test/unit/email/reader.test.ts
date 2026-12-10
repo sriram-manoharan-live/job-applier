@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
-import { createOrcaGmailClient } from "../../../src/email/orca.ts";
+import { createOrcaGmailClient, OrcaReadError } from "../../../src/email/orca.ts";
 import { execFile } from "node:child_process";
 import {
   readVerificationCode,
@@ -226,7 +226,7 @@ describe("readVerificationCode", () => {
       readTimeoutMs: 200,
       sleep: async (ms) => { current += ms; },
     });
-    expect(result).toEqual({ kind: "ask-candidate" });
+    expect(result).toEqual({ kind: "code", code: "482691" });
     expect(read).toHaveBeenCalled();
   });
 
@@ -293,6 +293,29 @@ describe("readVerificationCode", () => {
       pollWindowMs: 200,
       readTimeoutMs: 100,
     })).toEqual({ kind: "code", code: "482691" });
+  });
+
+  it("retries an incomplete Orca read and finds a code on a later page", async () => {
+    let current = 0;
+    let reads = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["gmail:thread:paged-retry"]),
+      read: vi.fn(async () => {
+        reads += 1;
+        if (reads === 1) {
+          throw new OrcaReadError("incomplete", [message("A non-code first page")]);
+        }
+        return [message("Your verification code is: 482691")];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 100,
+      initialDelayMs: 1,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(reads).toBe(2);
   });
 
   it("returns at the deadline and aborts a client that never settles", async () => {
@@ -567,6 +590,28 @@ describe("readVerificationCode", () => {
       sleep: async (ms) => { current += ms; },
     })).toEqual({ kind: "code", code: "482691" });
     expect(reads).toBe(2);
+  });
+
+  it("revisits non-head known threads fairly", async () => {
+    let nonHeadReads = 0;
+    let current = 0;
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["head-thread", "non-head-thread"]),
+      read: vi.fn(async (ref) => {
+        if (ref === "non-head-thread" && ++nonHeadReads > 1) {
+          return [message("Your verification code is: 482691", { ref })];
+        }
+        return [];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 100,
+      initialDelayMs: 1,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(nonHeadReads).toBe(2);
   });
 
   it("processes refs already collected when a later search page is slow", async () => {
