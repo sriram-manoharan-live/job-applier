@@ -142,7 +142,7 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
     );
   }
 
-  async function listen(): Promise<{ server: Server; port: number }> {
+  async function listen(host: string, port = 0): Promise<{ server: Server; port: number }> {
     const server = createServer((req, res) => {
       handle(req, res).catch(() => {
         if (!res.headersSent) res.writeHead(500);
@@ -151,15 +151,27 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(0, '127.0.0.1', resolve);
+      server.listen(port, host, resolve);
     });
     return { server, port: (server.address() as AddressInfo).port };
   }
 
-  const primary = await listen();
-  const alt = await listen();
+  const primary = await listen('127.0.0.1');
+  const alt = await listen('127.0.0.1');
+  const servers = [primary.server, alt.server];
+  // `localhost` may resolve to ::1 first (common on Linux CI); listen there too on the same port so
+  // the alt origin never depends on an IPv4 fallback. Hosts without IPv6 skip this.
+  try {
+    servers.push((await listen('::1', alt.port)).server);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'EADDRNOTAVAIL' && code !== 'EAFNOSUPPORT') {
+      await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+      throw error;
+    }
+  }
   origin = `http://127.0.0.1:${primary.port}`;
-  // `localhost` resolves to the same loopback listener but is a different host to the browser.
+  // `localhost` reaches the same handler but is a different host, so a different origin, to the browser.
   altOrigin = `http://localhost:${alt.port}`;
 
   const route: FixtureServer['route'] = (method, match, handler) =>
@@ -181,10 +193,11 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
         match,
         remaining: injection.times ?? Number.POSITIVE_INFINITY,
         handler: (_req, res) => {
-          res.writeHead(injection.status, {
-            'content-type': CONTENT_TYPES['.html'],
-            ...injection.headers,
-          });
+          // Lower-case keys so a caller's `Content-Type` replaces the default rather than duplicating it.
+          const headers = Object.fromEntries(
+            Object.entries(injection.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value]),
+          );
+          res.writeHead(injection.status, { 'content-type': CONTENT_TYPES['.html'], ...headers });
           res.end(injection.body ?? '');
         },
       }),
@@ -197,7 +210,7 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
     },
     async close() {
       await Promise.all(
-        [primary.server, alt.server].map(
+        servers.map(
           (server) =>
             new Promise<void>((resolve) => {
               server.close(() => resolve());

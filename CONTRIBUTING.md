@@ -57,5 +57,5 @@ Fixtures must contain no personal data. Profiles, resumes and screenshots of fil
 ## Tests
 
 - `test/unit/**`: fast, no browser. Mirrors the `src/` layout.
-- `test/integration/**`: may launch Chromium against local fixtures. Never hits live sites. The run shares one headless Chromium (`HEADED=1` to watch) and a fixture server (`test/support/`): use `useFixtureBrowser()` to open a fixture page, or `startFixtureServer()` for redirects, injected responses and upload checks.
+- `test/integration/**`: may launch Chromium against local fixtures. Never hits live sites. The run shares one headless Chromium (`HEADED=1` to watch) and a fixture server (`test/support/`): use `useFixtureBrowser()` for `openFixture()` (a fixture page) or `newPage()` (a blank page to hook before navigating), and `useFixtureServer()` for a per-file server with redirects, injected responses and upload checks (its hooks are reset after each test).
 - `npm test` runs both; `npm run test:unit` and `npm run test:integration` run one each.

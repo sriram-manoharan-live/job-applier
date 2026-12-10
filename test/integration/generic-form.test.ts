@@ -1,8 +1,10 @@
 import type { Page } from 'playwright';
 import { describe, expect, inject, it } from 'vitest';
 import { useFixtureBrowser } from '../support/browser.ts';
+import { useFixtureServer } from '../support/use-fixture-server.ts';
 
-const openFixture = useFixtureBrowser();
+const { newPage, openFixture } = useFixtureBrowser();
+const server = useFixtureServer();
 const openForm = async () => (await openFixture('/generic/form.html')).page;
 const validate = (page: Page) => page.evaluate<string[]>('window.__fixture.validate()');
 const model = (page: Page) => page.evaluate<Record<string, unknown>>('window.__fixture.model');
@@ -95,6 +97,34 @@ describe('generic form fixture', () => {
     expect(await model(page)).toMatchObject({ skill: 'Python' });
   });
 
+  it('keeps the chosen combobox option when later typing is abandoned', async () => {
+    const page = await openForm();
+    const skill = page.getByRole('combobox', { name: 'Primary skill' });
+    await skill.fill('Rus');
+    await page.getByRole('option', { name: 'Rust' }).click();
+    await skill.fill('Py');
+    await skill.blur();
+    expect(await skill.inputValue()).toBe('Rust');
+    expect(await model(page)).toMatchObject({ skill: 'Rust' });
+  });
+
+  it('commits the prompt popup on Enter after results load and closes it on an outside click', async () => {
+    const page = await openForm();
+    const search = page.getByRole('textbox', { name: 'Search sources' });
+    await page.locator('#source').click();
+    await search.fill('website');
+    await page.getByRole('option', { name: 'Company website' }).waitFor();
+    await search.press('Enter');
+    expect(await model(page)).toMatchObject({ source: 'Company website' });
+    expect(await page.locator('#source-popup').isHidden()).toBe(true);
+
+    await page.locator('#source').click();
+    expect(await page.locator('#source-popup').isVisible()).toBe(true);
+    await page.getByRole('heading').first().click();
+    expect(await page.locator('#source-popup').isHidden()).toBe(true);
+    expect(await model(page)).toMatchObject({ source: 'Company website' });
+  });
+
   it('selects from the prompt popup and the multiselect', async () => {
     const page = await openForm();
     await page.locator('#source').click();
@@ -112,6 +142,10 @@ describe('generic form fixture', () => {
     expect(await model(page)).toMatchObject({ source: 'Employee referral', languages: ['Tamil'] });
     await page.getByRole('button', { name: 'Remove Tamil' }).click();
     expect(await validate(page)).toContain('languages');
+    expect(await languages.getAttribute('aria-invalid')).toBe('true');
+    await languages.fill('Hindi');
+    await page.getByRole('option', { name: 'Hindi' }).click();
+    expect(await languages.getAttribute('aria-invalid')).toBeNull();
   });
 
   it('sets hidden coordinates only when a location suggestion is chosen', async () => {
@@ -128,7 +162,7 @@ describe('generic form fixture', () => {
   });
 
   it('handles radio, checkbox and the hidden file input', async () => {
-    const page = await openForm();
+    const { page } = await openFixture('/generic/form.html', { server: server() });
     await page.getByRole('radio', { name: 'No' }).check();
     await page.getByRole('checkbox').check();
     const chooser = page.waitForEvent('filechooser');
@@ -136,6 +170,9 @@ describe('generic form fixture', () => {
     await (await chooser).setFiles({ name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from('cv') });
     await page.getByTestId('resume-name').filter({ hasText: 'resume.txt' }).waitFor();
     expect(await model(page)).toMatchObject({ relocate: 'no', consent: true, resume: 'resume.txt' });
+    expect(server().uploads).toEqual([
+      { field: 'resume', filename: 'resume.txt', contentType: 'text/plain', size: 2 },
+    ]);
   });
 
   it('records clicks on the fake Submit and Create Account buttons without navigating', async () => {
@@ -159,5 +196,14 @@ describe('generic form fixture', () => {
     expect(frameOrigin).not.toBe(parentOrigin);
     // The browser enforces it: the parent cannot reach into the frame.
     expect(await page.evaluate('document.getElementById("embed").contentDocument')).toBeNull();
+  });
+
+  it('gives a blank page for tests that must hook it before navigating', async () => {
+    const { page } = await newPage();
+    const loaded: string[] = [];
+    page.on('framenavigated', (frame) => loaded.push(new URL(frame.url()).pathname));
+    expect(page.url()).toBe('about:blank');
+    await page.goto(new URL('/generic/form.html', inject('fixtureOrigin')).href);
+    expect(loaded).toContain('/generic/form.html');
   });
 });

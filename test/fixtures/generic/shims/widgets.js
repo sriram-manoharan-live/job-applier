@@ -54,7 +54,7 @@
     });
   }
 
-  // react-select: unchosen typed text is discarded on blur.
+  // react-select: unchosen typed text is discarded on blur; the last chosen option is kept.
   const skills = ['TypeScript', 'Rust', 'Go', 'Python'];
   const skill = $('skill');
   fixture.register('skill', skill);
@@ -62,21 +62,18 @@
     input: skill,
     listbox: $('skill-listbox'),
     options: (query) => matching(skills, query),
-    onType: () => fixture.set('skill', ''),
     onPick: (label) => {
       skill.value = label;
       $('skill-value').value = label;
       fixture.set('skill', label);
     },
     onClose: () => {
-      if (!fixture.model.skill) {
-        skill.value = '';
-        $('skill-value').value = '';
-      }
+      skill.value = fixture.model.skill ?? '';
     },
   });
 
   // Workday prompt popup: button opens a searchable listbox; the choice renders as a pill.
+  // Results arrive after a short delay, like Workday's server-side search; Enter commits the first.
   const sources = ['Job board', 'Company website', 'Employee referral', 'Other'];
   const source = $('source');
   const popup = $('source-popup');
@@ -86,12 +83,18 @@
     popup.hidden = true;
     source.setAttribute('aria-expanded', 'false');
   };
-  const listSources = () =>
-    renderOptions($('source-listbox'), matching(sources, search.value), (label) => {
-      $('source-pill').textContent = label;
-      fixture.set('source', label);
-      closePrompt();
-    });
+  let pending;
+  const listSources = () => {
+    clearTimeout(pending);
+    $('source-listbox').replaceChildren();
+    pending = setTimeout(() => {
+      renderOptions($('source-listbox'), matching(sources, search.value), (label) => {
+        $('source-pill').textContent = label;
+        fixture.set('source', label);
+        closePrompt();
+      });
+    }, 100);
+  };
   source.addEventListener('click', () => {
     search.value = '';
     listSources();
@@ -102,6 +105,13 @@
   search.addEventListener('input', listSources);
   search.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closePrompt();
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      $('source-listbox').querySelector('[role="option"]')?.click();
+    }
+  });
+  document.addEventListener('mousedown', (event) => {
+    if (!popup.hidden && !popup.contains(event.target) && event.target !== source) closePrompt();
   });
 
   // Searchable multiselect with removable chips.
@@ -121,6 +131,7 @@
         remove.textContent = '×';
         remove.addEventListener('click', () => {
           selected.splice(selected.indexOf(label), 1);
+          fixture.set('languages', selected);
           renderChips();
         });
         chip.append(remove);
