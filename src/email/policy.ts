@@ -4,6 +4,7 @@ import {
   type ReaderOptions,
   type VerificationEmailConfig,
   isSafeEmailPattern,
+  isVerificationCodePattern,
 } from "./reader.ts";
 
 export type VerificationEmailPolicies = Readonly<Record<string, VerificationEmailConfig>>;
@@ -33,16 +34,17 @@ export function parseVerificationEmailPolicies(serialized: string): Verification
       !Array.isArray(value.senders) ||
       !value.senders.every((sender) => typeof sender === "string" && SAFE_SENDER.test(sender)) ||
       typeof value.codePattern !== "string" ||
-      !isSafeEmailPattern(value.codePattern) ||
-      (value.linkPattern !== undefined && (typeof value.linkPattern !== "string" || !isSafeEmailPattern(value.linkPattern)))
+      !isVerificationCodePattern(value.codePattern) ||
+      typeof value.linkPattern !== "string" ||
+      !isSafeEmailPattern(value.linkPattern)
     ) throw new Error("Invalid verification email policy configuration");
     try {
       const codePattern = new RegExp(value.codePattern);
-      const linkPattern = typeof value.linkPattern === "string" ? new RegExp(value.linkPattern) : undefined;
+      const linkPattern = new RegExp(value.linkPattern as string);
       policies[key] = {
         senders: value.senders as string[],
         codePattern,
-        ...(linkPattern ? { linkPattern } : {}),
+        linkPattern,
       };
     } catch {
       throw new Error("Invalid verification email policy configuration");

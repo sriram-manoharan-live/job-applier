@@ -154,8 +154,8 @@ describe("readVerificationCode", () => {
   });
 
   it("rejects broad captures that could return the entire message body", async () => {
-    const client = clientFor([message("A private body that is not a bounded code value.")]);
-    expect(await readVerificationCode({ senders: [sender], codePattern: /^(.*)$/ }, trigger, { client, pollWindowMs: 1 }))
+    const client = clientFor([message("Your verification code is: a private message body that is not a code value.")]);
+    expect(await readVerificationCode({ senders: [sender], codePattern: /^Your verification code is: (.*)$/ }, trigger, { client, pollWindowMs: 1 }))
       .toEqual({ kind: "ask-candidate" });
   });
 
@@ -297,6 +297,27 @@ describe("readVerificationCode", () => {
     });
     expect(await readVerificationCode(config, trigger, { client: clientFor([item]) }))
       .toEqual({ kind: "link", sender, subject: "" });
+  });
+
+  it("does not trust a conflicting message returned during subject lookup", async () => {
+    let reads = 0;
+    const ref = "gmail:msg:subject-conflict";
+    const initial = message("Continue here:", {
+      ref, subject: "Thread subject", subjectIsExact: false,
+      links: [{ text: "Continue here:", url: "https://ats.example/verify?token=secret" }],
+    });
+    const conflicting = message("Continue here:", {
+      ref, subject: "Untrusted subject", subjectIsExact: true,
+      authenticatedSender: "spoof@ats.example",
+      links: [{ text: "Continue here:", url: "https://ats.example/verify?token=secret" }],
+    });
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => [ref]),
+      read: vi.fn(async () => [++reads === 1 ? initial : conflicting]),
+    };
+    expect(await readVerificationCode(config, trigger, { client, pollWindowMs: 50 }))
+      .toEqual({ kind: "ask-candidate" });
+    expect(reads).toBeGreaterThan(1);
   });
 
   it("does not treat a matching snippet as a complete plain-text link", async () => {

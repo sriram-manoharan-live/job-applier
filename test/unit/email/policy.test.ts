@@ -55,7 +55,10 @@ describe("readVerificationCodeFor", () => {
     expect(await readVerificationCodeFor("ashby", "unknown", policies, trigger, { client }))
       .toEqual({ kind: "ask-candidate" });
     const unconfirmed = parseVerificationEmailPolicies(JSON.stringify({
-      "ashby:unconfirmed": { senders: [], codePattern: "^Your verification code is: (\\d{6})$" },
+      "ashby:unconfirmed": {
+        senders: [], codePattern: "^Your verification code is: (\\d{6})$",
+        linkPattern: "^Continue here: https://ats\\.example/verify$",
+      },
     }));
     expect(await readVerificationCodeFor("ashby", "unconfirmed", unconfirmed, trigger, { client }))
       .toEqual({ kind: "ask-candidate" });
@@ -67,6 +70,7 @@ describe("readVerificationCodeFor", () => {
         "ashby:example co": {
           senders: ["verify@ats.example"],
           codePattern: "^Your verification code is: (\\d{6})$",
+          linkPattern: "^Continue here: https://ats\\.example/verify$",
         },
       }),
     };
@@ -95,6 +99,22 @@ describe("readVerificationCodeFor", () => {
     expect(client.search).not.toHaveBeenCalled();
   });
 
+  it("requires link wording in configured policies before searching", async () => {
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => ["must-not-search"]),
+      read: vi.fn(async () => []),
+    };
+    expect(await readVerificationCodeForConfiguredPair("ashby", "example", trigger, { client }, {
+      SF_VERIFICATION_EMAIL_POLICIES: JSON.stringify({
+        "ashby:example": {
+          senders: ["verify@ats.example"],
+          codePattern: "^Your verification code is: (\\d{6})$",
+        },
+      }),
+    })).toEqual({ kind: "ask-candidate" });
+    expect(client.search).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid or unanchored policy configuration", () => {
     const invalid = [
       "not-json", "null", "[]", "42",
@@ -115,6 +135,9 @@ describe("readVerificationCodeFor", () => {
       JSON.stringify({ "ashby:example": { senders: [], codePattern: "^a+b+$" } }),
       JSON.stringify({ "ashby:example": { senders: [], codePattern: "^a{1,}$" } }),
       JSON.stringify({ "ashby:example": { senders: [], codePattern: "^a{1,101}$" } }),
+      JSON.stringify({ "ashby:example": { senders: ["verify@ats.example"], codePattern: "^(\\d{6})$", linkPattern: "^Continue https://ats\\.example$" } }),
+      JSON.stringify({ "ashby:example": { senders: ["verify@ats.example"], codePattern: "^Your verification code is: (\\d{6})$" } }),
+      JSON.stringify({ "ashby:example": { senders: ["verify@ats.example"], codePattern: "^Your verification code is: (\\d{6})$", linkPattern: "^($" } }),
     ];
     for (const value of invalid) {
       expect(() => parseVerificationEmailPolicies(value)).toThrow("Invalid verification email policy configuration");

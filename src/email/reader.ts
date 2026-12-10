@@ -61,7 +61,7 @@ const defaultSleep = (milliseconds: number): Promise<void> =>
 const validConfig = (config: VerificationEmailConfig): boolean =>
   config.senders.length > 0 &&
   config.senders.every((sender) => SAFE_SENDER.test(sender)) &&
-  isSafeEmailPattern(config.codePattern) &&
+  isVerificationCodePattern(config.codePattern) &&
   (config.linkPattern === undefined || isSafeEmailPattern(config.linkPattern));
 
 /** Accept only a bounded regex subset to keep untrusted message matching predictable. */
@@ -80,6 +80,22 @@ export const isSafeEmailPattern = (pattern: RegExp | string): boolean => {
   }
   return true;
 };
+
+export const isVerificationCodePattern = (pattern: RegExp | string): boolean => {
+  if (!isSafeEmailPattern(pattern)) return false;
+  const source = typeof pattern === "string" ? pattern : pattern.source;
+  const atoms = source.replace(/\\./g, "x").replace(/\[[^\]]*\]/g, "x");
+  const captures = atoms.match(/\(/g) ?? [];
+  const withoutCapture = atoms.replace(/\([^)]*\)/g, " ");
+  return captures.length === 1 && /[A-Za-z]{3}/.test(withoutCapture);
+};
+
+const hasVerificationLink = (message: OrcaMessage, pattern: RegExp): boolean =>
+  (message.complete !== false && LINK_PATTERN.test(message.body) && matchesWholeInput(message.body.trim(), pattern)) ||
+  (message.links ?? []).some((link) => {
+    const candidate = link.text ? `${link.text} ${link.url}` : link.url;
+    return LINK_PATTERN.test(link.url) && matchesWholeInput(candidate, pattern);
+  });
 
 const codeFrom = (body: string, pattern: RegExp): string | undefined => {
   pattern.lastIndex = 0;
@@ -264,14 +280,7 @@ export async function readVerificationCode(
               return { kind: "code", code };
             }
             const linkPattern = config.linkPattern && new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""));
-            const expectedLink = linkPattern && (
-              (message.complete !== false && LINK_PATTERN.test(message.body) && matchesWholeInput(message.body.trim(), linkPattern)) ||
-              (message.links ?? []).some((link) => {
-                const candidate = link.text ? `${link.text} ${link.url}` : link.url;
-                return LINK_PATTERN.test(link.url) && matchesWholeInput(candidate, linkPattern);
-              })
-            );
-            if (linkPattern && expectedLink) {
+            if (linkPattern && hasVerificationLink(message, linkPattern)) {
               const duplicate = linkCandidates.findIndex((candidate) => candidate.ref === message.ref);
               if (duplicate < 0) linkCandidates.push(message);
               else if (
@@ -310,7 +319,14 @@ export async function readVerificationCode(
             candidate.ref, remainingMs, signal,
           ));
           if (now() >= deadline) break;
-          const exact = exactMessages?.find((item) => item.ref === candidate.ref);
+          const exact = exactMessages?.find((item) =>
+            item.ref === candidate.ref &&
+            item.sender.toLowerCase() === candidate.sender.toLowerCase() &&
+            item.authenticatedSender?.toLowerCase() === item.sender.toLowerCase() &&
+            isAfterTrigger(item, triggerMs) &&
+            config.linkPattern !== undefined &&
+            hasVerificationLink(item, new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""))),
+          );
           if (exact && hasExactSubject(exact)) {
             candidate.subject = exact.subject;
             candidate.subjectIsExact = true;
