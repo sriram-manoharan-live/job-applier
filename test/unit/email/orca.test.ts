@@ -474,6 +474,89 @@ describe("createOrcaGmailClient", () => {
     expect(await client.read("thread", 100)).toMatchObject([{ body: "Private body" }, { body: "Recovered" }]);
   });
 
+  it("retains the cursor when a successful page exhausts the read budget", async () => {
+    let current = 0;
+    let call = 0;
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      call += 1;
+      if (call === 1) {
+        current = 101;
+        callback(null, JSON.stringify({ messages: [
+          { ref: "message:first", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "First" },
+        ], nextOffset: 20 }));
+      } else callback(null, JSON.stringify({ messages: [
+        { ref: "message:later", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Later code" },
+      ] }));
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec, () => current);
+    await expect(client.read("thread", 100)).rejects.toMatchObject({ name: "OrcaReadError" });
+    expect(await client.read("thread", 100)).toMatchObject([
+      { body: "First" }, { body: "Later code" },
+    ]);
+  });
+
+  it("does not restore continuation state after poll cleanup", async () => {
+    let calls = 0;
+    let finishLaterPage: ((error: Error | null, stdout: string) => void) | undefined;
+    const argsSeen: string[][] = [];
+    const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      calls += 1;
+      argsSeen.push([...args]);
+      if (calls === 1) callback(null, JSON.stringify({ messages: [
+        { ref: "message:first", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "First" },
+      ], nextOffset: 20 }));
+      else if (calls === 2) finishLaterPage = callback;
+      else callback(null, JSON.stringify({ messages: [
+        { ref: "message:restart", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Restarted" },
+      ] }));
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
+    const pending = client.read("thread", 1_000);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toBe(2);
+    client.clearReadState?.();
+    finishLaterPage?.(null, "not-json");
+    await expect(pending).rejects.toMatchObject({ name: "OrcaReadError" });
+    expect(await client.read("thread", 1_000)).toMatchObject([{ body: "Restarted" }]);
+    expect(argsSeen[2]).not.toContain("--offset");
+  });
+
+  it("does not save an exhausted cursor after poll cleanup", async () => {
+    let current = 0;
+    let calls = 0;
+    const argsSeen: string[][] = [];
+    const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      calls += 1;
+      argsSeen.push([...args]);
+      if (calls === 1) {
+        current = 101;
+        callback(null, JSON.stringify({ messages: [
+          { ref: "message:first", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "First" },
+        ], nextOffset: 20 }));
+      } else callback(null, JSON.stringify({ messages: [
+        { ref: "message:restart", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Restarted" },
+      ] }));
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec, () => current);
+    const pending = client.read("thread", 100);
+    client.clearReadState?.();
+    await expect(pending).rejects.toMatchObject({ name: "OrcaReadError" });
+    expect(await client.read("thread", 100)).toMatchObject([{ body: "Restarted" }]);
+    expect(argsSeen[1]).not.toContain("--offset");
+  });
+
+  it("reports malformed pagination even before collecting a complete message", async () => {
+    let call = 0;
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      call += 1;
+      callback(null, call === 1
+        ? JSON.stringify({ messages: [], nextOffset: 20 })
+        : "not-json");
+    }) as unknown as typeof execFile;
+    await expect(createOrcaGmailClient("fake-orca", fakeExec).read("thread", 100))
+      .rejects.toMatchObject({ name: "OrcaReadError", partialMessages: [] });
+  });
+
   it("clamps an invalid or oversized command timeout", async () => {
     const timeouts: number[] = [];
     const fakeExec = ((_: string, __: readonly string[], options: { timeout?: number }, callback: (error: Error | null, stdout: string) => void) => {

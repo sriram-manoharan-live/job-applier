@@ -23,6 +23,7 @@ export interface OrcaLink {
 export interface OrcaGmailClient {
   search(query: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly string[]>;
   read(ref: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly OrcaMessage[]>;
+  clearReadState?(): void;
 }
 
 export class OrcaReadError extends Error {
@@ -184,8 +185,11 @@ export function createOrcaGmailClient(
     subject?: string;
     offset?: string;
   };
-  const readStates = new Map<string, ReadState>();
+  let readStates = new Map<string, ReadState>();
   return {
+    clearReadState() {
+      readStates = new Map<string, ReadState>();
+    },
     async search(query, timeoutMs, signal) {
       const deadline = operationDeadline(timeoutMs, now);
       const refs = new Set<string>();
@@ -222,8 +226,9 @@ export function createOrcaGmailClient(
       return [...refs];
     },
     async read(ref, timeoutMs, signal) {
+      const stateStore = readStates;
       const deadline = operationDeadline(timeoutMs, now);
-      const state = readStates.get(ref) ?? {
+      const state = stateStore.get(ref) ?? {
         messages: new Map<string, OrcaMessage>(),
         fragments: new Map<string, FragmentState>(),
         seenOffsets: new Set<string>(),
@@ -242,7 +247,7 @@ export function createOrcaGmailClient(
           if (messages.size > 0) {
             state.subject = subject;
             state.offset = offset;
-            readStates.set(ref, state);
+            stateStore.set(ref, state);
             throw new OrcaReadError("Orca Gmail read was incomplete", [...messages.values()]);
           }
           throw error;
@@ -252,7 +257,7 @@ export function createOrcaGmailClient(
           if (offset && messages.size > 0) {
             state.subject = subject;
             state.offset = offset;
-            readStates.set(ref, state);
+            stateStore.set(ref, state);
             throw new OrcaReadError("Orca Gmail read was incomplete", [...messages.values()]);
           }
           break;
@@ -297,15 +302,27 @@ export function createOrcaGmailClient(
           if (!prior || prior.complete === false || message.complete === true) messages.set(key, message);
         });
         const nextOffset = result.nextOffset;
-        if (typeof nextOffset !== "string" && typeof nextOffset !== "number") break;
+        if (typeof nextOffset !== "string" && typeof nextOffset !== "number") {
+          offset = undefined;
+          break;
+        }
         const next = String(nextOffset);
-        if (!next || seenOffsets.has(next)) break;
+        if (!next || seenOffsets.has(next)) {
+          offset = undefined;
+          break;
+        }
         seenOffsets.add(next);
         offset = next;
         state.subject = subject;
         state.offset = offset;
       }
-      readStates.delete(ref);
+      if (offset) {
+        state.subject = subject;
+        state.offset = offset;
+        stateStore.set(ref, state);
+        throw new OrcaReadError("Orca Gmail read was incomplete", [...messages.values()]);
+      }
+      stateStore.delete(ref);
       return [...messages.values()];
     },
   };

@@ -90,6 +90,7 @@ export async function readVerificationCode(
   if (!Number.isFinite(triggerMs)) return { kind: "ask-candidate" };
 
   const now = options.now ?? (() => performance.now());
+  const clearReadState = () => options.client.clearReadState?.();
   const sleep = options.sleep ?? defaultSleep;
   const windowMs = Math.max(
     0,
@@ -104,6 +105,7 @@ export async function readVerificationCode(
   const seenRefsBySender = new Map<string, Set<string>>();
   const failedRefsBySender = new Map<string, Set<string>>();
   const retryAfterBatchBySender = new Map<string, Map<string, number>>();
+  const failedRetryCursorBySender = new Map<string, number>();
   const batchCountBySender = new Map<string, number>();
   const refsBySender = new Map<string, readonly string[]>();
   const batchesSinceSearchBySender = new Map<string, number>();
@@ -157,11 +159,19 @@ export async function readVerificationCode(
         if (!failedRefs.has(head)) selected.push(head);
         const hasUnvisited = usableRefs.some((ref) => ref !== head && !seenRefs.has(ref) && !failedRefs.has(ref));
         const failedLimit = hasUnvisited ? MAX_REFS_PER_SENDER_PER_PASS - 1 : MAX_REFS_PER_SENDER_PER_PASS;
-        for (const ref of failedRefs) {
+        const failedOrder = [...failedRefs];
+        const failedStart = failedOrder.length > 0
+          ? (failedRetryCursorBySender.get(sender) ?? 0) % failedOrder.length
+          : 0;
+        for (let offset = 0; offset < failedOrder.length; offset += 1) {
+          const ref = failedOrder[(failedStart + offset) % failedOrder.length] as string;
           const readyToRetry = batchNumber >= (retryAfter.get(ref) as number);
           if (selected.length >= failedLimit) break;
           if (!readyToRetry) continue;
           selected.push(ref);
+        }
+        if (failedOrder.length > 0) {
+          failedRetryCursorBySender.set(sender, (failedStart + 1) % failedOrder.length);
         }
         for (let offset = 0; offset < usableRefs.length && selected.length < MAX_REFS_PER_SENDER_PER_PASS; offset += 1) {
           const ref = usableRefs[(start + offset) % usableRefs.length];
@@ -211,6 +221,7 @@ export async function readVerificationCode(
             const code = codeFrom(message.body, config.codePattern);
             if (code) {
               for (const read of pending) read.controller.abort();
+              clearReadState();
               return { kind: "code", code };
             }
             const linkPattern = config.linkPattern && new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""));
@@ -235,7 +246,10 @@ export async function readVerificationCode(
       candidate.subjectIsExact !== false &&
       candidate.subject.trim().length > 0,
     );
-    if (exactLink && !pendingWork && now() < deadline) return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+    if (exactLink && !pendingWork && now() < deadline) {
+      clearReadState();
+      return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+    }
     if (linkCandidates.length > 0) {
       let candidate: OrcaMessage | undefined;
       for (let offset = 0; offset < linkCandidates.length; offset += 1) {
@@ -259,7 +273,10 @@ export async function readVerificationCode(
           if (exact && exact.subjectIsExact !== false && exact.subject.trim().length > 0) {
             candidate.subject = exact.subject;
             candidate.subjectIsExact = true;
-            if (!pendingWork) return { kind: "link", sender: candidate.sender, subject: exact.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+            if (!pendingWork) {
+              clearReadState();
+              return { kind: "link", sender: candidate.sender, subject: exact.subject.replace(/https?:\/\/\S+/gi, "[link]") };
+            }
           }
         } catch {
           // Try the next validated message when Orca cannot retrieve this subject.
@@ -282,11 +299,13 @@ export async function readVerificationCode(
     candidate.subjectIsExact !== false && candidate.subject.trim().length > 0,
   );
   if (finalExactLink) {
+    clearReadState();
     return {
       kind: "link",
       sender: finalExactLink.sender,
       subject: finalExactLink.subject.replace(/https?:\/\/\S+/gi, "[link]"),
     };
   }
+  clearReadState();
   return { kind: "ask-candidate" };
 }

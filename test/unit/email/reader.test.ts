@@ -220,11 +220,13 @@ describe("readVerificationCode", () => {
 
   it("reads a verification code through the actual Orca adapter and fake executable", async () => {
     const client = createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca"));
+    const clearReadState = vi.spyOn(client, "clearReadState");
     const stdout = vi.spyOn(process.stdout, "write");
     const stderr = vi.spyOn(process.stderr, "write");
     try {
       const result = await readVerificationCode(config, trigger, { client });
       expect(result).toEqual({ kind: "code", code: "482691" });
+      expect(clearReadState).toHaveBeenCalledOnce();
       const output = [...stdout.mock.calls, ...stderr.mock.calls].flat().map(String).join("\n");
       expect(output).not.toContain("Your verification code is: 482691");
     } finally {
@@ -541,6 +543,31 @@ describe("readVerificationCode", () => {
       sleep: async (ms) => { current += ms; },
     })).toEqual({ kind: "ask-candidate" });
     expect(client.read).toHaveBeenCalledWith("unvisited-1", expect.any(Number), expect.any(AbortSignal));
+  });
+
+  it("rotates failed-ref retries so a later transient failure can recover", async () => {
+    let current = 0;
+    let recoveryAttempts = 0;
+    const permanent = new Set(["failure-1", "failure-2", "failure-3", "failure-4", "failure-5", "failure-6"]);
+    const refs = ["head", ...permanent, "recover"];
+    const client: OrcaGmailClient = {
+      search: vi.fn(async () => refs),
+      read: vi.fn(async (ref) => {
+        if (permanent.has(ref)) throw new Error("permanent read failure");
+        if (ref === "recover" && ++recoveryAttempts === 1) throw new Error("transient read failure");
+        if (ref === "recover") return [message("Your verification code is: 482691", { ref })];
+        return [];
+      }),
+    };
+    expect(await readVerificationCode(config, trigger, {
+      client,
+      now: () => current,
+      pollWindowMs: 500,
+      initialDelayMs: 1,
+      readTimeoutMs: 10,
+      sleep: async (ms) => { current += ms; },
+    })).toEqual({ kind: "code", code: "482691" });
+    expect(recoveryAttempts).toBeGreaterThan(1);
   });
 
   it("reads queued codes before returning an exact-subject link", async () => {
