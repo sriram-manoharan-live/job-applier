@@ -68,7 +68,7 @@
       fixture.set('skill', label);
     },
     onClose: () => {
-      skill.value = fixture.model.skill ?? '';
+      skill.value = fixture.model.skill;
     },
   });
 
@@ -118,8 +118,7 @@
   const languages = ['English', 'French', 'German', 'Hindi', 'Spanish', 'Tamil'];
   const languageInput = $('languages');
   const selected = [];
-  fixture.register('languages', languageInput);
-  fixture.model.languages = selected;
+  fixture.register('languages', languageInput, selected);
   const renderChips = () => {
     $('languages-chips').replaceChildren(
       ...selected.map((label) => {

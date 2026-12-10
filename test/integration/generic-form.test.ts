@@ -1,10 +1,10 @@
 import type { Page } from 'playwright';
-import { describe, expect, inject, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { useFixtureBrowser } from '../support/browser.ts';
 import { useFixtureServer } from '../support/use-fixture-server.ts';
 
-const { newPage, openFixture } = useFixtureBrowser();
 const server = useFixtureServer();
+const { newPage, openFixture } = useFixtureBrowser(server);
 const openForm = async () => (await openFixture('/generic/form.html')).page;
 const validate = (page: Page) => page.evaluate<string[]>('window.__fixture.validate()');
 const model = (page: Page) => page.evaluate<Record<string, unknown>>('window.__fixture.model');
@@ -162,7 +162,7 @@ describe('generic form fixture', () => {
   });
 
   it('handles radio, checkbox and the hidden file input', async () => {
-    const { page } = await openFixture('/generic/form.html', { server: server() });
+    const { page } = await openFixture('/generic/form.html');
     await page.getByRole('radio', { name: 'No' }).check();
     await page.getByRole('checkbox').check();
     const chooser = page.waitForEvent('filechooser');
@@ -187,23 +187,23 @@ describe('generic form fixture', () => {
   it('embeds the iframe from a different origin than the parent', async () => {
     const page = await openForm();
     await page.frameLocator('#embed').getByRole('textbox', { name: 'Referrer name' }).fill('Sam');
-    const frame = page.frames().find((f) => f.url().endsWith('/generic/iframe-embed.html'));
-    expect(frame).toBeDefined();
+    const frame = page.frame({ url: /\/generic\/iframe-embed\.html$/ });
+    expect(frame).not.toBeNull();
     const parentOrigin = await page.evaluate<string>('location.origin');
     const frameOrigin = await frame?.evaluate<string>('location.origin');
-    expect(parentOrigin).toBe(inject('fixtureOrigin'));
-    expect(frameOrigin).toBe(inject('fixtureAltOrigin'));
+    expect(parentOrigin).toBe(server().origin);
+    expect(frameOrigin).toBe(server().altOrigin);
     expect(frameOrigin).not.toBe(parentOrigin);
     // The browser enforces it: the parent cannot reach into the frame.
     expect(await page.evaluate('document.getElementById("embed").contentDocument')).toBeNull();
   });
 
   it('gives a blank page for tests that must hook it before navigating', async () => {
-    const { page } = await newPage();
+    const page = await newPage();
     const loaded: string[] = [];
     page.on('framenavigated', (frame) => loaded.push(new URL(frame.url()).pathname));
     expect(page.url()).toBe('about:blank');
-    await page.goto(new URL('/generic/form.html', inject('fixtureOrigin')).href);
+    await page.goto('/generic/form.html');
     expect(loaded).toContain('/generic/form.html');
   });
 });

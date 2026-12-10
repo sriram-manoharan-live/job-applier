@@ -20,7 +20,7 @@ is not under the 100% gate (but is exercised by its own tests anyway).
 - Static files from `test/fixtures/**`: resolve + `startsWith(root + sep)` guard against traversal,
   content types for html/js/css/json/png/pdf, 404 otherwise, `Cache-Control: no-store`. Binds loopback
   only.
-- `{{ALT_ORIGIN}}` / `{{ORIGIN}}` placeholder substitution in served `.html` so `form.html` can embed
+- `{{ALT_ORIGIN}}` placeholder substitution in served `.html` so `form.html` can embed
   the iframe from the alt origin without hard-coded ports.
 - Route hooks, checked before static files, matched by method + exact path (or RegExp):
   - `server.route(method, path, handler)` — arbitrary handler, returns an unregister fn.
@@ -47,7 +47,7 @@ is not under the 100% gate (but is exercised by its own tests anyway).
   `test/support/browser.ts` exposes:
   - `connectBrowser()` — memoized `chromium.connect(inject('browserWsEndpoint'))`, closed in an
     `afterAll` registered by the helper.
-  - `openFixture(path, { server? })` → `{ page, context, server }`: new isolated context + page, goes to
+  - `openFixture(path)` → `{ page, response }`: new isolated context + page, goes to
     `<origin>/<path>`; uses the shared global server by default, or a per-file server from
     `startFixtureServer()` when a test needs route hooks. Context closed in `afterEach`.
 - `vitest.config.ts`: integration project gets `globalSetup: ['test/support/global-setup.ts']`.

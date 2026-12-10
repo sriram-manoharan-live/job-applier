@@ -4,17 +4,16 @@ import type { Browser, BrowserContext, Page, Response } from 'playwright';
 import { afterAll, afterEach, inject } from 'vitest';
 import type { FixtureServer } from './fixture-server.ts';
 
-export type FreshPage = { page: Page; context: BrowserContext };
-export type OpenedFixture = FreshPage & { response: Response };
+export type OpenedFixture = { page: Page; response: Response };
 
 /**
  * Call once at the top of a test file. Every page lives in a fresh, isolated context that is
- * closed after each test.
+ * closed after each test. Relative URLs resolve against the file's fixture server: pass the
+ * `useFixtureServer()` getter to use its route hooks, otherwise the run-wide server is used.
  * - `newPage()` returns a blank page, for tests that must attach listeners or `route()` first.
- * - `openFixture(pathname)` opens a fixture page. Pass a per-file `server` to use its route hooks;
- *   otherwise the run-wide fixture server is used.
+ * - `openFixture(pathname)` opens a fixture page.
  */
-export function useFixtureBrowser() {
+export function useFixtureBrowser(server?: () => FixtureServer) {
   let browser: Promise<Browser> | undefined;
   const contexts: BrowserContext[] = [];
 
@@ -25,22 +24,19 @@ export function useFixtureBrowser() {
     await (await browser)?.close();
   });
 
-  async function newPage(): Promise<FreshPage> {
+  async function newPage(): Promise<Page> {
     browser ??= chromium.connect(inject('browserWsEndpoint'));
-    const context = await (await browser).newContext();
+    const baseURL = server?.().origin ?? inject('fixtureOrigin');
+    const context = await (await browser).newContext({ baseURL });
     contexts.push(context);
-    return { page: await context.newPage(), context };
+    return context.newPage();
   }
 
-  async function openFixture(
-    pathname: string,
-    options: { server?: FixtureServer } = {},
-  ): Promise<OpenedFixture> {
-    const { page, context } = await newPage();
-    const origin = options.server?.origin ?? inject('fixtureOrigin');
-    const response = await page.goto(new URL(pathname, origin).href);
+  async function openFixture(pathname: string): Promise<OpenedFixture> {
+    const page = await newPage();
+    const response = await page.goto(pathname);
     if (!response) throw new Error(`no response for ${pathname}`);
-    return { page, context, response };
+    return { page, response };
   }
 
   return { newPage, openFixture };

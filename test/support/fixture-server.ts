@@ -5,13 +5,15 @@
  * Uploaded files are described (name, type, size) and never written to disk.
  */
 import { readFile } from 'node:fs/promises';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 
-export const FIXTURES_ROOT = fileURLToPath(new URL('../fixtures', import.meta.url));
+const FIXTURES_ROOT = fileURLToPath(new URL('../fixtures', import.meta.url));
 
 const CONTENT_TYPES: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
@@ -56,9 +58,21 @@ export type FixtureServer = {
   close(): Promise<void>;
 };
 
+async function closeAll(servers: Server[]): Promise<void> {
+  await Promise.all(
+    servers.map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        }),
+    ),
+  );
+}
+
 type Route = { method: string; match: string | RegExp; handler: RouteHandler; remaining: number };
 
-export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<FixtureServer> {
+export async function startFixtureServer(): Promise<FixtureServer> {
   const routes: Route[] = [];
   const uploads: Upload[] = [];
   const requests: RequestRecord[] = [];
@@ -78,9 +92,7 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
     const url = new URL(req.url ?? '/', `http://${host}`);
     const method = req.method ?? 'GET';
     requests.push({ method, host, path: url.pathname });
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
-    const body = Buffer.concat(chunks);
+    const body = await buffer(req);
 
     const route = routes.find(
       (r) =>
@@ -123,8 +135,8 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
     let file: string;
     let content: Buffer;
     try {
-      file = path.resolve(root, `.${decodeURIComponent(pathname)}`);
-      if (!file.startsWith(path.resolve(root) + path.sep)) throw new Error('outside fixture root');
+      file = path.resolve(FIXTURES_ROOT, `.${decodeURIComponent(pathname)}`);
+      if (!file.startsWith(path.resolve(FIXTURES_ROOT) + path.sep)) throw new Error('outside fixture root');
       content = await readFile(file);
     } catch {
       res.writeHead(404).end('not found');
@@ -137,7 +149,7 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
     });
     res.end(
       extension === '.html'
-        ? content.toString('utf8').replaceAll('{{ORIGIN}}', origin).replaceAll('{{ALT_ORIGIN}}', altOrigin)
+        ? content.toString('utf8').replaceAll('{{ALT_ORIGIN}}', altOrigin)
         : content,
     );
   }
@@ -149,10 +161,8 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
         res.end();
       });
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(port, host, resolve);
-    });
+    server.listen(port, host);
+    await once(server, 'listening'); // rejects if the server emits 'error' first
     return { server, port: (server.address() as AddressInfo).port };
   }
 
@@ -166,7 +176,7 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'EADDRNOTAVAIL' && code !== 'EAFNOSUPPORT') {
-      await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+      await closeAll(servers);
       throw error;
     }
   }
@@ -193,10 +203,8 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
         match,
         remaining: injection.times ?? Number.POSITIVE_INFINITY,
         handler: (_req, res) => {
-          // Lower-case keys so a caller's `Content-Type` replaces the default rather than duplicating it.
-          const headers = Object.fromEntries(
-            Object.entries(injection.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value]),
-          );
+          // `Headers` lower-cases names, so a caller's `Content-Type` replaces the default.
+          const headers = Object.fromEntries(new Headers(injection.headers));
           res.writeHead(injection.status, { 'content-type': CONTENT_TYPES['.html'], ...headers });
           res.end(injection.body ?? '');
         },
@@ -208,16 +216,6 @@ export async function startFixtureServer(root: string = FIXTURES_ROOT): Promise<
       uploads.length = 0;
       requests.length = 0;
     },
-    async close() {
-      await Promise.all(
-        servers.map(
-          (server) =>
-            new Promise<void>((resolve) => {
-              server.close(() => resolve());
-              server.closeAllConnections();
-            }),
-        ),
-      );
-    },
+    close: () => closeAll(servers),
   };
 }

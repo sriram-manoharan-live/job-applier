@@ -8,10 +8,10 @@
   window.__fixture = {
     model,
     clicks,
-    // `required` fields are the ones validate() reports when their model entry is empty.
-    register(name, element) {
+    // validate() reports every registered field whose model entry is empty.
+    register(name, element, initial = '') {
       fields.set(name, element);
-      model[name] = '';
+      model[name] = initial;
     },
     set(name, value) {
       model[name] = value;
