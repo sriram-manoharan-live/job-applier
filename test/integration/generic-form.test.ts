@@ -1,0 +1,163 @@
+import type { Page } from 'playwright';
+import { describe, expect, inject, it } from 'vitest';
+import { useFixtureBrowser } from '../support/browser.ts';
+
+const openFixture = useFixtureBrowser();
+const openForm = async () => (await openFixture('/generic/form.html')).page;
+const validate = (page: Page) => page.evaluate<string[]>('window.__fixture.validate()');
+const model = (page: Page) => page.evaluate<Record<string, unknown>>('window.__fixture.model');
+// Assigns `.value` the way a naive autofill would: no events.
+const assign = (page: Page, selector: string, value: string) =>
+  page.locator(selector).evaluate((element: { value: string }, next) => {
+    element.value = next;
+  }, value);
+
+describe('generic form fixture', () => {
+  it('has every control the fill layer must support', async () => {
+    const page = await openForm();
+    const controls = [
+      page.getByRole('textbox', { name: 'Full name' }),
+      page.getByRole('textbox', { name: 'Summary' }),
+      page.locator('select#country'),
+      page.getByRole('combobox', { name: 'Primary skill' }),
+      page.locator('button#source[aria-haspopup="listbox"]'),
+      page.getByRole('combobox', { name: 'Languages' }),
+      page.getByRole('radio', { name: 'Yes' }),
+      page.getByRole('radio', { name: 'No' }),
+      page.getByRole('checkbox', { name: 'I agree to the example terms' }),
+      page.getByRole('textbox', { name: 'Month' }),
+      page.getByRole('textbox', { name: 'Year' }),
+      page.getByRole('combobox', { name: 'Location' }),
+      page.locator('input#latitude[type="hidden"]'),
+      page.locator('input#longitude[type="hidden"]'),
+      page.locator('input#resume[type="file"][hidden]'),
+      page.getByRole('button', { name: 'Attach' }),
+      page.locator('iframe#embed'),
+      page.frameLocator('#embed').getByRole('textbox', { name: 'Referrer name' }),
+      page.getByRole('button', { name: 'Submit' }),
+      page.getByRole('button', { name: 'Create Account' }),
+    ];
+    for (const control of controls) {
+      await control.waitFor({ state: 'attached' });
+      expect(await control.count()).toBe(1);
+    }
+  });
+
+  it('treats a direct .value write as empty and accepts typed input', async () => {
+    const page = await openForm();
+    const values = {
+      fullName: ['#fullName', 'Jordan Example'],
+      summary: ['#summary', 'Builds examples.'],
+      country: ['#country', 'ca'],
+    } as const;
+
+    for (const [selector, value] of Object.values(values)) await assign(page, selector, value);
+    await assign(page, '#startMonth', '04');
+    await assign(page, '#startYear', '2031');
+    for (const [selector, value] of Object.values(values)) {
+      expect(await page.locator(selector).inputValue()).toBe(value); // it looks filled...
+    }
+    // ...but validation still sees nothing.
+    expect(await validate(page)).toEqual(expect.arrayContaining([...Object.keys(values), 'startDate']));
+    expect(await page.locator('#fullName').getAttribute('aria-invalid')).toBe('true');
+
+    await page.locator('#fullName').pressSequentially(' Jr');
+    await page.locator('#summary').fill('Builds examples.');
+    await page.locator('#country').selectOption('ca');
+    await page.locator('#startMonth').fill('04');
+    await page.locator('#startYear').fill('2031');
+    const invalid = await validate(page);
+    for (const name of [...Object.keys(values), 'startDate']) expect(invalid).not.toContain(name);
+    expect(await model(page)).toMatchObject({ startDate: '04/2031', country: 'ca' });
+    expect(await page.locator('#fullName').getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('rejects an out-of-range split date', async () => {
+    const page = await openForm();
+    await page.locator('#startMonth').fill('13');
+    await page.locator('#startYear').fill('2031');
+    expect(await validate(page)).toContain('startDate');
+  });
+
+  it('discards typed combobox text unless an option is chosen', async () => {
+    const page = await openForm();
+    const skill = page.getByRole('combobox', { name: 'Primary skill' });
+    await skill.fill('Rus');
+    await skill.blur();
+    expect(await skill.inputValue()).toBe('');
+    expect(await validate(page)).toContain('skill');
+
+    await skill.fill('Rus');
+    await page.getByRole('option', { name: 'Rust' }).click();
+    expect(await skill.inputValue()).toBe('Rust');
+    await skill.fill('Py');
+    await skill.press('Enter');
+    expect(await model(page)).toMatchObject({ skill: 'Python' });
+  });
+
+  it('selects from the prompt popup and the multiselect', async () => {
+    const page = await openForm();
+    await page.locator('#source').click();
+    await page.getByRole('textbox', { name: 'Search sources' }).fill('referral');
+    await page.getByRole('option', { name: 'Employee referral' }).click();
+    expect(await page.getByTestId('source-pill').textContent()).toBe('Employee referral');
+    expect(await page.locator('#source-popup').isHidden()).toBe(true);
+
+    const languages = page.getByRole('combobox', { name: 'Languages' });
+    for (const language of ['French', 'Tamil']) {
+      await languages.fill(language);
+      await page.getByRole('option', { name: language }).click();
+    }
+    await page.getByRole('button', { name: 'Remove French' }).click();
+    expect(await model(page)).toMatchObject({ source: 'Employee referral', languages: ['Tamil'] });
+    await page.getByRole('button', { name: 'Remove Tamil' }).click();
+    expect(await validate(page)).toContain('languages');
+  });
+
+  it('sets hidden coordinates only when a location suggestion is chosen', async () => {
+    const page = await openForm();
+    const location = page.getByRole('combobox', { name: 'Location' });
+    await location.fill('Spring');
+    expect(await page.locator('#latitude').inputValue()).toBe('');
+    await page.getByRole('option', { name: 'Springfield, Exampleland' }).click();
+    expect(await page.locator('#latitude').inputValue()).toBe('10.5');
+    expect(await page.locator('#longitude').inputValue()).toBe('20.25');
+    await location.fill('Shel');
+    expect(await page.locator('#latitude').inputValue()).toBe('');
+    expect(await validate(page)).toContain('location');
+  });
+
+  it('handles radio, checkbox and the hidden file input', async () => {
+    const page = await openForm();
+    await page.getByRole('radio', { name: 'No' }).check();
+    await page.getByRole('checkbox').check();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Attach' }).click();
+    await (await chooser).setFiles({ name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from('cv') });
+    await page.getByTestId('resume-name').filter({ hasText: 'resume.txt' }).waitFor();
+    expect(await model(page)).toMatchObject({ relocate: 'no', consent: true, resume: 'resume.txt' });
+  });
+
+  it('records clicks on the fake Submit and Create Account buttons without navigating', async () => {
+    const page = await openForm();
+    const url = page.url();
+    await page.getByRole('button', { name: 'Submit' }).click();
+    await page.getByRole('button', { name: 'Create Account' }).click();
+    expect(await page.evaluate('window.__fixture.clicks')).toEqual(['submit', 'createAccount']);
+    expect(page.url()).toBe(url);
+  });
+
+  it('embeds the iframe from a different origin than the parent', async () => {
+    const page = await openForm();
+    await page.frameLocator('#embed').getByRole('textbox', { name: 'Referrer name' }).fill('Sam');
+    const frame = page.frames().find((f) => f.url().endsWith('/generic/iframe-embed.html'));
+    expect(frame).toBeDefined();
+    const parentOrigin = await page.evaluate<string>('location.origin');
+    const frameOrigin = await frame?.evaluate<string>('location.origin');
+    expect(parentOrigin).toBe(inject('fixtureOrigin'));
+    expect(frameOrigin).toBe(inject('fixtureAltOrigin'));
+    expect(frameOrigin).not.toBe(parentOrigin);
+    // The browser enforces it: the parent cannot reach into the frame.
+    expect(await page.evaluate('document.getElementById("embed").contentDocument')).toBeNull();
+  });
+});

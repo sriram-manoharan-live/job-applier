@@ -20,4 +20,12 @@ export default tseslint.config(
     files: ['src/**/page-scripts/*.js'],
     languageOptions: { globals: { window: 'readonly', document: 'readonly' } },
   },
+  {
+    // Fixture shims are classic browser scripts.
+    files: ['test/fixtures/**/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: { window: 'readonly', document: 'readonly', fetch: 'readonly', FormData: 'readonly' },
+    },
+  },
 );
