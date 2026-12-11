@@ -7,7 +7,7 @@ import { launchBrowser, type BrowserOptions } from '../browser/launcher.ts';
 import { captureScreenshot } from '../browser/screenshots.ts';
 import type { CommandOutcome } from '../cli/commands/types.ts';
 import { detect } from '../detect/index.ts';
-import { loadDrivers } from '../drivers/registry.ts';
+import { loadDriver } from '../drivers/registry.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
 import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
 import { getJobHints } from '../metadata/index.ts';
@@ -18,8 +18,8 @@ import {
   acquireApplicationLock, applicationId, ApplicationLockBusy, ApplicationStore,
   type ApplicationState, type ReleaseLock,
 } from '../state/index.ts';
-import type { AtsDriver, AtsTarget, BlockedReason, FieldStatus, RunMode, StepResult } from '../types.ts';
-import { waitForClose } from './hold.ts';
+import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, RunMode, StepResult } from '../types.ts';
+import { signals, waitForClose } from './hold.ts';
 
 export type Stage = 'resolve' | 'detect' | 'fill' | 'review';
 
@@ -35,7 +35,7 @@ export interface EngineDeps {
   resolve: typeof resolve;
   getJobHints: typeof getJobHints;
   detect: typeof detect;
-  loadDrivers: typeof loadDrivers;
+  loadDriver: (ats: AtsName) => Promise<AtsDriver | undefined>;
   acquireLock: (hostname: string, mode: RunMode) => Promise<ReleaseLock>;
   launch: (options: BrowserOptions) => Promise<{ context: BrowserContext; close: () => Promise<void> }>;
   home: () => Promise<HomePaths>;
@@ -46,7 +46,7 @@ export interface EngineDeps {
 }
 
 const defaults: EngineDeps = {
-  resolve, getJobHints, detect, loadDrivers, waitForClose,
+  resolve, getJobHints, detect, loadDriver, waitForClose,
   acquireLock: acquireApplicationLock,
   launch: launchBrowser,
   home: () => ensureHome(resolveHomeRoot()),
@@ -65,6 +65,8 @@ interface Application {
   directory: string;
   screenshots: string;
   sequence: number;
+  /** Hides profile values in text a driver supplies before it is stored. */
+  redact: (text: string) => string;
 }
 
 interface Run {
@@ -76,6 +78,10 @@ interface Run {
   /** Where the run is, for the result and the log. */
   step: string;
 }
+
+/** For best-effort work whose failure another path already reports. */
+const ignore = () => undefined;
+const messageOf = (error: unknown) => error instanceof Error ? error.message : 'unexpected pipeline error';
 
 function blocked(step: string, reason: BlockedReason, detail: string): CommandOutcome {
   const message = reason === 'needs-employer-link' ? needsEmployerLink : detail;
@@ -90,7 +96,12 @@ export async function run(input: string, options: RunOptions, overrides: Partial
     if (!state) return { kind: 'error', step: 'resolve', message: 'No stored application has that ID' };
     target = state.target;
   } else {
-    const resolved = await deps.resolve(input);
+    let resolved: Awaited<ReturnType<typeof resolve>>;
+    try {
+      resolved = await deps.resolve(input);
+    } catch (error) {
+      return { kind: 'error', step: 'resolve', message: messageOf(error) };
+    }
     if ('kind' in resolved) {
       return resolved.kind === 'blocked'
         ? blocked('resolve', resolved.reason, resolved.detail)
@@ -123,26 +134,63 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
     try {
       await browser?.close();
     } finally {
-      await release();
+      try {
+        await endSession(current);
+      } finally {
+        await release();
+      }
     }
   };
+  // Playwright's signal handlers are off so the review window can outlive the run's own code; until
+  // the hold takes over, an interrupt closes the browser, which ends the pending driver call.
+  let interrupted = false;
+  const interrupt = () => {
+    interrupted = true;
+    void browser?.close().catch(ignore);
+  };
+  const stopListening = () => { for (const signal of signals) process.removeListener(signal, interrupt); };
+  for (const signal of signals) process.on(signal, interrupt);
   let held = false;
+  let outcome: CommandOutcome | undefined;
   try {
     // Detection alone records nothing.
-    if (options.until !== 'detect') current.app = await openApplication(current);
+    if (options.until !== 'detect') {
+      try {
+        current.app = await openApplication(current);
+      } catch (error) {
+        return outcome = { kind: 'error', appId: current.appId, step: 'start', message: messageOf(error) };
+      }
+    }
     browser = await deps.launch({ headless: options.headless, handleSignals: false });
     const page = browser.context.pages()[0] ?? await browser.context.newPage();
-    const outcome = await visit(current, page).catch((error: unknown) => failed(current, page, error));
+    const stopped = (): CommandOutcome => ({ kind: 'error', step: current.step, message: 'Interrupted: the browser was closed.' });
+    outcome = interrupted ? stopped() : await visit(current, page).catch((error: unknown) => failed(current, page, error));
+    // The driver may still have finished its step: an interrupt wins.
+    if (interrupted) outcome = stopped();
     if (current.app) outcome.screenshotDir = current.app.screenshots;
     outcome.appId = current.appId;
     if (outcome.kind === 'review' && options.until === 'review' && (deps.keepAlive ?? !options.headless)) {
       held = true;
+      stopListening();
       outcome.hold = deps.waitForClose(browser.context).finally(close);
     }
     return outcome;
   } finally {
-    if (!held) await close();
+    if (!held) {
+      stopListening();
+      // A failure while closing must not replace the result already reached; without one, the
+      // original error is the one to report.
+      await close().catch((error: unknown) => {
+        if (outcome) outcome.message = [outcome.message, `Cleanup failed: ${messageOf(error)}`].filter(Boolean).join('\n');
+      });
+    }
   }
+}
+
+/** Marks the session over, so the submission gate never trusts a closed review window. */
+async function endSession(current: Run): Promise<void> {
+  const session = current.app?.state.session;
+  if (session) await record(current, { session: { ...session, endedAt: new Date().toISOString() } });
 }
 
 async function openApplication({ options, deps, target, appId }: Run): Promise<Application> {
@@ -161,7 +209,8 @@ async function openApplication({ options, deps, target, appId }: Run): Promise<A
   // Earlier runs keep their screenshots, so numbering carries on after them.
   const numbers = (await readdir(screenshots)).map((name) => Number.parseInt(name, 10)).filter(Number.isInteger);
   logger.info({ step: 'start', status: 'started', url: target.applyUrl });
-  return { store, state, logger, directory, screenshots, sequence: Math.max(0, ...numbers) };
+  const { text: redact } = createRedactor(stringLeaves(options.profile));
+  return { store, state, logger, directory, screenshots, sequence: Math.max(0, ...numbers), redact };
 }
 
 async function visit(current: Run, page: Page): Promise<CommandOutcome> {
@@ -173,7 +222,7 @@ async function visit(current: Run, page: Page): Promise<CommandOutcome> {
   current.step = 'detect';
   const found = await deps.detect(page, { expected: target });
   if (found.kind !== 'detected') return stopUnsupported(current, page, found.detail);
-  const driver = (await deps.loadDrivers()).get(found.ats);
+  const driver = await deps.loadDriver(found.ats);
   if (!driver) return stopUnsupported(current, page, `There is no driver for ${found.ats} yet.`);
   // Detection already confirmed an embedded application's own frame.
   if (found.via === 'page' && !await driver.confirm(page)) {
@@ -205,7 +254,7 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
 async function screenshot(current: Run, page: Page, name: string, fullPage = false): Promise<void> {
   const { app } = current;
   if (!app) return;
-  const safe = name.replace(/[^a-z\d_-]+/gi, '-').replace(/^[-_]+/, '').slice(0, 100) || 'step';
+  const safe = app.redact(name).replace(/[^a-z\d_-]+/gi, '-').replace(/^[-_]+/, '').slice(0, 100) || 'step';
   await captureScreenshot(page, app.directory, ++app.sequence, safe, fullPage);
 }
 
@@ -215,13 +264,13 @@ async function record(current: Run, progress: Parameters<ApplicationStore['updat
 }
 
 async function saveStep(current: Run, page: Page, result: Extract<StepResult, { kind: 'filled' }>): Promise<void> {
-  const { appId, step, options } = current;
+  const { appId, step } = current;
   const app = current.app!;
+  const { redact } = app;
   await screenshot(current, page, step);
-  const redactor = createRedactor(stringLeaves(options.profile));
   // Only these keys are kept: a driver cannot smuggle a value into state through an extra one.
   const fields: FieldStatus[] = result.fields.map(({ key, label, status }) =>
-    ({ key, step, status, ...(label !== undefined && { label: redactor.text(label) }) }));
+    ({ key: redact(key), step, status, ...(label !== undefined && { label: redact(label) }) }));
   if (!app.state.completedSteps.includes(step)) {
     await record(current, { currentStep: step });
     app.state = await app.store.completeStep(appId, { step, nextStep: `after:${step}`, fields });
@@ -235,10 +284,13 @@ async function needsInput(
   current: Run, page: Page, result: Extract<StepResult, { kind: 'needs-input' }>,
 ): Promise<CommandOutcome> {
   const { step } = current;
+  // Filling always has an application record.
+  const { redact } = current.app!;
+  const questions = result.questions.map((question) => ({ ...question, label: redact(question.label) }));
   await screenshot(current, page, step);
-  await record(current, { pendingQuestions: result.questions, lastResult: { status: 'needs-input', step } });
+  await record(current, { pendingQuestions: questions, lastResult: { status: 'needs-input', step } });
   current.app?.logger.warn({ step, status: 'blocked', msg: 'needs input' });
-  return { kind: 'needs-input', step, pendingQuestions: result.questions };
+  return { kind: 'needs-input', step, pendingQuestions: questions };
 }
 
 async function stopBlocked(current: Run, page: Page, reason: BlockedReason, detail: string): Promise<CommandOutcome> {
@@ -281,10 +333,10 @@ async function reachReview(current: Run, page: Page): Promise<CommandOutcome> {
 async function failed(current: Run, page: Page, error: unknown): Promise<CommandOutcome> {
   const { app, step } = current;
   if (error instanceof GuardStop) return reachReview(current, page);
-  const message = error instanceof Error ? error.message : 'unexpected pipeline error';
+  const message = messageOf(error);
   app?.logger.error({ step, status: 'failed', msg: message });
   // Recording the failure is best effort: the original error is the one to report.
-  await screenshot(current, page, `${step}-error`).catch(() => undefined);
-  await record(current, { lastResult: { status: 'error', step } }).catch(() => undefined);
+  await screenshot(current, page, `${step}-error`).catch(ignore);
+  await record(current, { lastResult: { status: 'error', step } }).catch(ignore);
   return { kind: 'error', step, message };
 }

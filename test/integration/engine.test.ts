@@ -7,7 +7,7 @@ import { launchBrowser } from '../../src/browser/launcher.ts';
 import { commandRegistry } from '../../src/cli/commands/index.ts';
 import { createRunCommand } from '../../src/cli/commands/run.ts';
 import { main } from '../../src/cli/main.ts';
-import { loadDrivers } from '../../src/drivers/registry.ts';
+import { loadDriver } from '../../src/drivers/registry.ts';
 import type { EngineDeps, Stage } from '../../src/engine/run.ts';
 import { applicationId, ApplicationLockBusy, ApplicationStore } from '../../src/state/index.ts';
 import { ensureHome } from '../../src/home/layout.ts';
@@ -44,7 +44,7 @@ function fakeDeps(overrides: Partial<EngineDeps> = {}) {
     getJobHints: vi.fn<EngineDeps['getJobHints']>(async () => ({ open: 'unknown' as const, expectedQuestions: [] })),
     detect: vi.fn<EngineDeps['detect']>(async (page) =>
       ({ kind: 'detected', ats: 'greenhouse', via: 'page', frame: page.mainFrame() })),
-    loadDrivers: vi.fn<EngineDeps['loadDrivers']>(() => loadDrivers(fakeDriverDirectory)),
+    loadDriver: vi.fn<EngineDeps['loadDriver']>((ats) => loadDriver(ats, fakeDriverDirectory)),
     acquireLock: vi.fn<EngineDeps['acquireLock']>(async () => release),
     launch: vi.fn<EngineDeps['launch']>(launchBrowser),
     ...overrides,
@@ -53,7 +53,7 @@ function fakeDeps(overrides: Partial<EngineDeps> = {}) {
 }
 
 const using = (driver: AtsDriver): Partial<EngineDeps> =>
-  ({ loadDrivers: async () => new Map([[driver.ats, driver]]) });
+  ({ loadDriver: async () => driver });
 const behaving = (behavior: FakeBehavior) => using(fakeDriver(behavior));
 const scripted = (...results: StepResult[]) =>
   using({ ...fakeDriver('review'), steps: async function* () { yield* results; } });
@@ -114,6 +114,18 @@ describe('apply with a fake driver', () => {
     expect(leaking.stderr).toContain('[REDACTED]');
   });
 
+  it('keeps profile values out of field keys and pending questions a driver stores', async () => {
+    const label = 'Is Zebulon Quillfeather you?';
+    const run = await cli(fakeDeps(scripted(
+      { kind: 'filled', step: 'contact', fields: [{ key: label, step: 'contact', label, status: 'filled' }] },
+      { kind: 'needs-input', step: 'questions', questions: [{ key: 'who', label, type: 'text', required: true }] },
+    )).deps);
+    expect(run.code).toBe(10);
+    const stored = await readFile(appFile('state.json'), 'utf8');
+    for (const secret of secrets) expect(stored + run.stdout).not.toContain(secret);
+    expect(await state()).toMatchObject({ pendingQuestions: [{ key: 'who', label: expect.stringContaining('[REDACTED]') }] });
+  });
+
   it('treats a guard stop as review and never presses the dangerous control', async () => {
     const run = await cli(fakeDeps(behaving('guard')).deps);
     expect(run.code).toBe(0);
@@ -153,7 +165,7 @@ describe('apply with a fake driver', () => {
     };
     const run = await cli(fakeDeps(using(driver)).deps);
     expect(run.code).toBe(1);
-    expect(run.stderr).toBe('unexpected pipeline error\n');
+    expect(run.stderr).toBe('unexpected pipeline error\nCleanup failed: Application state is missing\n');
   });
 
   it('exits 30 for an unsupported page, a missing driver or a driver that does not recognize it', async () => {
@@ -162,7 +174,7 @@ describe('apply with a fake driver', () => {
     expect(mismatch.result).toMatchObject({ status: 'unsupported', step: 'detect' });
     expect(mismatch.stderr).toBe('No form here.\n');
 
-    const missing = await cli(fakeDeps({ loadDrivers: () => loadDrivers(path.join(home, 'browser')) }).deps);
+    const missing = await cli(fakeDeps({ loadDriver: (ats) => loadDriver(ats, path.join(home, 'browser')) }).deps);
     expect(missing.code).toBe(30);
     expect(missing.stderr).toContain('no driver for greenhouse');
 
@@ -225,6 +237,7 @@ describe('apply with a fake driver', () => {
     const { deps, release } = fakeDeps();
     const run = await cli(deps);
     expect(run.code).toBe(1);
+    expect(run.result).toMatchObject({ appId, status: 'error', step: 'start' });
     expect(run.stderr).toContain('Application is finished');
     expect(deps.launch).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledOnce();
@@ -283,6 +296,77 @@ describe('before the browser opens', () => {
   it('releases the lock when the browser cannot launch', async () => {
     const { deps, release } = fakeDeps({ launch: async () => { throw new Error('no chromium'); } });
     expect((await cli(deps)).code).toBe(1);
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('reports the original error when cleanup also fails', async () => {
+    const run = await cli(fakeDeps({
+      launch: async () => { throw new Error('no chromium'); },
+      acquireLock: async () => async () => { throw new Error('unlock failed'); },
+    }).deps);
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain('no chromium');
+    expect(run.stderr).not.toContain('unlock failed');
+  });
+
+  it('reports a resolver failure at the resolve step', async () => {
+    const run = await cli(fakeDeps({ resolve: async () => { throw new Error('resolver down'); } }).deps);
+    expect(run.result).toMatchObject({ status: 'error', step: 'resolve', exitCode: 1 });
+    expect(run.stderr).toContain('resolver down');
+  });
+});
+
+describe('cleanup and interrupts', () => {
+  const sigint = (on: { mock: { calls: unknown[][] } }) =>
+    (on.mock.calls.findLast(([signal]) => signal === 'SIGINT')![1] as () => void)();
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('keeps the result when closing the browser fails, and still releases the lock', async () => {
+    const { deps, release } = fakeDeps({
+      launch: async (options) => {
+        const browser = await launchBrowser(options);
+        return { context: browser.context, close: async () => { await browser.close(); throw new Error('trace lost'); } };
+      },
+    });
+    const run = await cli(deps);
+    expect(run.code).toBe(0);
+    expect(run.result).toMatchObject({ appId, status: 'review' });
+    expect(run.stderr).toContain('Cleanup failed: trace lost');
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('closes the browser and ends the run on an interrupt during filling', async () => {
+    const on = vi.spyOn(process, 'on');
+    const listeners = process.listenerCount('SIGINT');
+    let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
+    const driver: AtsDriver = {
+      ...fakeDriver('review'),
+      steps: async function* ({ page }) {
+        yield filled('contact');
+        sigint(on);
+        await page.locator('#fullName').fill('late');
+        yield done;
+      },
+    };
+    const { deps, release } = fakeDeps({ ...using(driver), launch: async (options) => (browser = await launchBrowser(options)) });
+    const run = await cli(deps);
+    expect(run.code).toBe(1);
+    expect(run.result).toMatchObject({ status: 'error', step: 'contact' });
+    expect(run.stderr).toContain('Interrupted');
+    expect(browser!.context.pages()).toHaveLength(0);
+    expect(release).toHaveBeenCalledOnce();
+    expect(process.listenerCount('SIGINT')).toBe(listeners);
+    expect(await state()).toMatchObject({ session: { endedAt: expect.any(String) } });
+  });
+
+  it('closes a browser that finishes launching after an interrupt', async () => {
+    const on = vi.spyOn(process, 'on');
+    const { deps, release } = fakeDeps({
+      launch: async (options) => { sigint(on); return launchBrowser(options); },
+    });
+    const run = await cli(deps);
+    expect(run.result).toMatchObject({ status: 'error', step: 'start' });
+    expect(deps.detect).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledOnce();
   });
 });
@@ -345,6 +429,7 @@ describe('headed keep-alive', () => {
     await browser!.context.pages()[0]!.close();
     expect(await running).toBe(0);
     expect(release).toHaveBeenCalledOnce();
+    expect(await state()).toMatchObject({ session: { endedAt: expect.any(String) } });
   });
 
   it('exits immediately after review when headless', async () => {

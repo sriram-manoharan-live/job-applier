@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { loadDrivers } from '../../../src/drivers/registry.ts';
+import { loadDriver, loadDrivers } from '../../../src/drivers/registry.ts';
 
 let root: string;
 beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'ja-drivers-')); });
@@ -26,6 +26,13 @@ it('discovers each directory with an entry point, without a central list', async
 
 it('loads the shipped drivers directory by default', async () => {
   await expect(loadDrivers()).resolves.toBeInstanceOf(Map);
+});
+
+it('loads one driver by name, without importing the others', async () => {
+  await driver('greenhouse', source('greenhouse'));
+  await driver('ashby', 'export default null;\n');
+  await expect(loadDriver('greenhouse', root)).resolves.toMatchObject({ ats: 'greenhouse' });
+  await expect(loadDriver('workday', root)).resolves.toBeUndefined();
 });
 
 it.each([

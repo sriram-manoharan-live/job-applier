@@ -1,6 +1,6 @@
 import type { BrowserContext, Page } from 'playwright';
 
-const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+export const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
 /** Resolves when the candidate closes the browser or its last window, or interrupts the process. */
 export function waitForClose(context: BrowserContext): Promise<void> {

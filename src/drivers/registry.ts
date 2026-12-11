@@ -15,19 +15,28 @@ function isDriver(value: unknown, ats: string): value is AtsDriver {
 }
 
 /**
- * Discovers `<directory>/<ats>/index.ts`, each default-exporting an `AtsDriver` named after its
- * directory. There is no central list: adding a driver is adding its directory.
+ * Loads `<directory>/<ats>/index.ts`, which default-exports an `AtsDriver` named after its
+ * directory. A directory without an entry point is a driver not written yet: `undefined`.
+ * Only the one driver is imported, so a broken driver cannot stop runs on other systems.
+ */
+export async function loadDriver(ats: string, directory: string = driversDirectory): Promise<AtsDriver | undefined> {
+  const file = path.join(directory, ats, 'index.ts');
+  if (!await stat(file).catch(() => undefined)) return undefined;
+  const { default: driver } = await import(/* @vite-ignore */ pathToFileURL(file).href) as { default?: unknown };
+  if (!isDriver(driver, ats)) throw new Error(`Invalid driver: ${ats}`);
+  return driver;
+}
+
+/**
+ * Discovers every `<directory>/<ats>/index.ts`. There is no central list: adding a driver is adding
+ * its directory. Validating them all at once is for tests, so a broken driver fails CI.
  */
 export async function loadDrivers(directory: string = driversDirectory): Promise<Map<AtsName, AtsDriver>> {
   const drivers = new Map<AtsName, AtsDriver>();
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const file = path.join(directory, entry.name, 'index.ts');
-    // A directory without an entry point is a driver not written yet.
-    if (!await stat(file).catch(() => undefined)) continue;
-    const { default: driver } = await import(/* @vite-ignore */ pathToFileURL(file).href) as { default?: unknown };
-    if (!isDriver(driver, entry.name)) throw new Error(`Invalid driver: ${entry.name}`);
-    drivers.set(driver.ats, driver);
+    const driver = await loadDriver(entry.name, directory);
+    if (driver) drivers.set(driver.ats, driver);
   }
   return drivers;
 }
