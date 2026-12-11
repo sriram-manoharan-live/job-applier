@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import type { Page } from 'playwright';
+import { createActionGuard } from '../../src/browser/guard.ts';
+import { createAshbyDriver } from '../../src/drivers/ashby/index.ts';
+import { fillEntry } from '../../src/drivers/ashby/fields.ts';
+import { pendingQuestions, scan } from '../../src/drivers/ashby/form.ts';
+import { ProfileSchema } from '../../src/profile/schema.ts';
+import type { StepResult } from '../../src/types.ts';
+import { useFixtureBrowser } from '../support/browser.ts';
+import { useFixtureServer } from '../support/use-fixture-server.ts';
+import { syntheticProfile } from '../unit/profile/fixture.ts';
+
+const server = useFixtureServer();
+const { newPage } = useFixtureBrowser(server);
+
+const profile = (extra: Record<string, unknown> = {}) => ProfileSchema.parse(syntheticProfile(extra));
+const guard = createActionGuard({ mode: 'dry-run', logger: { warn: () => undefined } });
+
+const entry = (title: string, control: string, required = false) =>
+  `<div class="ashby-application-form-field-entry"><div class="ashby-application-form-question-title${required ? ' _required' : ''}">${title}</div>${control}</div>`;
+
+async function pageWith(html: string): Promise<Page> {
+  const page = await newPage();
+  await page.setContent(`<div class="ashby-application-form-container">${html}</div>`);
+  return page;
+}
+
+const context = (page: Page, extra: Record<string, unknown> = {}) => ({
+  page, guard, target: { ats: 'ashby' as const, jobId: 'j', applyUrl: page.url() },
+  mode: 'dry-run' as const, appId: 'app', profile: profile(extra),
+});
+
+async function run(driver: ReturnType<typeof createAshbyDriver>, page: Page, extra: Record<string, unknown> = {}, frame = false) {
+  const results: StepResult[] = [];
+  for await (const result of driver.steps({ ...context(page, extra), ...(frame && { frame: page.mainFrame() }) })) results.push(result);
+  return results;
+}
+
+describe('reading the rendered form', () => {
+  it('maps each control kind and each answer source, asking only for required unknowns', async () => {
+    const page = await pageWith([
+      entry('Full name', '<input>', true),
+      entry('Misc', '', true),
+      entry('Team size', '<label><input type="radio" name="t"> Small</label><label><input type="radio" name="t"> Large</label>', true),
+      entry('Resume', '<input type="file">'),
+      entry('Phone', '<input>'),
+      entry('Gender', '<select><option value="">Select…</option><option>Male</option></select>'),
+      entry('Cover letter', '<textarea></textarea>'),
+      entry('Open to travel', '<div class="ashby-application-form-boolean"><button>Yes</button><button>No</button></div>', true),
+      entry('Tools', '<label><input type="checkbox"> Vim</label>', true),
+      entry('Where are you based', '<input role="combobox">', true),
+      entry('Anything else', '<input>', false),
+    ].join(''));
+    const entries = await scan(page, profile({ answers: { resume: '/tmp/resume.pdf' } }));
+    expect(entries.map(({ key, kind, required, options, step, value }) => ({ key, kind, required, options, step, value }))).toEqual([
+      { key: 'full name', kind: 'text', required: true, options: [], step: 'application', value: 'Taylor Example' },
+      { key: 'misc', kind: 'text', required: true, options: [], step: 'application', value: undefined },
+      { key: 'team size', kind: 'radio', required: true, options: ['Small', 'Large'], step: 'application', value: undefined },
+      { key: 'resume', kind: 'file', required: false, options: [], step: 'resume', value: '/tmp/resume.pdf' },
+      { key: 'phone', kind: 'text', required: false, options: [], step: 'application', value: '+1 555-0142' },
+      { key: 'gender', kind: 'select', required: false, options: ['Male'], step: 'voluntary', value: 'Decline' },
+      { key: 'cover letter', kind: 'textarea', required: false, options: [], step: 'application', value: undefined },
+      { key: 'open to travel', kind: 'yesno', required: true, options: ['Yes', 'No'], step: 'application', value: undefined },
+      { key: 'tools', kind: 'checkbox', required: true, options: ['Vim'], step: 'application', value: undefined },
+      { key: 'where are you based', kind: 'location', required: true, options: [], step: 'application', value: undefined },
+      { key: 'anything else', kind: 'text', required: false, options: [], step: 'application', value: undefined },
+    ]);
+    expect(pendingQuestions(entries)).toEqual([
+      { key: 'misc', label: 'Misc', type: 'text', required: true },
+      { key: 'team size', label: 'Team size', type: 'radio', required: true, options: ['Small', 'Large'] },
+      { key: 'open to travel', label: 'Open to travel', type: 'radio', required: true, options: ['Yes', 'No'] },
+      { key: 'tools', label: 'Tools', type: 'multiselect', required: true, options: ['Vim'] },
+      { key: 'where are you based', label: 'Where are you based', type: 'text', required: true },
+    ]);
+  });
+
+  it('takes the resume from the profile before a saved answer, and knows Ashby label variants', async () => {
+    const page = await pageWith(entry('Resume', '<input type="file">') + entry('Website / Portfolio', '<input>'));
+    const entries = await scan(page, profile({ resume: '/tmp/a.pdf', answers: { resume: '/tmp/b.pdf' }, links: { website: 'https://example.com' } }));
+    expect(entries.map((found) => found.value)).toEqual(['/tmp/a.pdf', 'https://example.com']);
+  });
+});
+
+describe('filling the awkward questions', () => {
+  async function fill(html: string, extra: Record<string, unknown>) {
+    const page = await pageWith(html);
+    const entries = await scan(page, profile(extra));
+    const nodes = page.locator('.ashby-application-form-field-entry');
+    const statuses = [];
+    for (const found of entries) {
+      statuses.push(await fillEntry({ guard, step: 'application', timeoutMs: 1_500 }, nodes.nth(found.index), found));
+    }
+    return { page, statuses };
+  }
+  const pressing = '<script>for (const b of document.querySelectorAll("button")) b.addEventListener("click", () => {' +
+    'window.clicks = (window.clicks ?? 0) + 1; for (const o of b.parentElement.children) o.setAttribute("aria-pressed", String(o === b)); });</script>';
+  const yesNo = (title: string) => entry(title, '<div class="ashby-application-form-boolean"><button aria-pressed="false">Yes</button><button aria-pressed="false">No</button></div>');
+
+  it('skips a question with no answer, and never joins a list into a wrong control', async () => {
+    const { page, statuses } = await fill(entry('Anything else', '<input>') + entry('Hobbies', '<input>'),
+      { answers: { hobbies: ['chess', 'go'] } });
+    expect(statuses).toEqual([
+      { key: 'anything else', step: 'application', status: 'skipped', reason: 'no answer', label: 'Anything else' },
+      { key: 'hobbies', step: 'application', status: 'filled', label: 'Hobbies' },
+    ]);
+    expect(await page.locator('input').nth(1).inputValue()).toBe('chess, go');
+  });
+
+  it('presses yes/no once, leaves a chosen one alone, and skips an answer that is neither', async () => {
+    const { page, statuses } = await fill(yesNo('Open to travel') + yesNo('Night shifts') + pressing,
+      { answers: { 'open to travel': 'yes', 'night shifts': 'Maybe' } });
+    expect(statuses.map(({ status, reason }) => ({ status, reason }))).toEqual([
+      { status: 'filled' }, { status: 'skipped', reason: 'no matching option' },
+    ]);
+    // A second pass finds it chosen already: no second click.
+    const again = await page.locator('.ashby-application-form-field-entry').first();
+    await fillEntry({ guard, step: 'application', timeoutMs: 1_500 }, again,
+      (await scan(page, profile({ answers: { 'open to travel': 'yes' } })))[0]!);
+    expect(await page.evaluate('window.clicks')).toBe(1);
+  });
+
+  it('checks the listed boxes, takes a single answer as a list, and reports what it cannot do', async () => {
+    const boxes = (names: string[], extra = '') => names.map((name) => `<label><input type="checkbox" ${extra}> ${name}</label>`).join('');
+    const { page, statuses } = await fill(
+      entry('Tools', boxes(['Vim', 'Emacs'])) + entry('Editors', boxes(['Vim'])) + entry('Shells', boxes(['Zsh'], 'onchange="this.checked = false"')),
+      { answers: { tools: 'Emacs', editors: ['COBOL'], shells: ['Zsh'] } },
+    );
+    expect(statuses.map(({ status, reason }) => ({ status, reason }))).toEqual([
+      { status: 'filled', reason: undefined }, { status: 'skipped', reason: 'no matching option' }, { status: 'mismatch', reason: 'action failed' },
+    ]);
+    expect(await page.getByRole('checkbox').evaluateAll((all) => all.map((box) => (box as unknown as { checked: boolean }).checked)))
+      .toEqual([false, true, false, false]);
+  });
+});
+
+describe('the driver on a page that misbehaves', () => {
+  it('fails clearly when the form never renders', async () => {
+    const page = await newPage();
+    await page.setContent('<div id="root"></div>');
+    await expect(run(createAshbyDriver({ renderTimeoutMs: 300 }), page)).rejects.toThrow(/Timeout 300ms/);
+  });
+
+  it('fails clearly when the resume parse never finishes', async () => {
+    const page = await newPage();
+    await page.goto(`${server().origin}/ashby/application.html?parse=hang`);
+    const file = new URL('../fixtures/ashby/application.html', import.meta.url).pathname; // any real file will do
+    const answered = { resume: file, answers: { 'why do you want to work here': 'Because.' } };
+    await expect(run(createAshbyDriver({ parseTimeoutMs: 500 }), page, answered))
+      .rejects.toThrow(/Timeout 500ms/);
+  });
+
+  it('works inside a frame, and with a form that has no resume question', async () => {
+    const page = await pageWith(entry('Phone', '<input>'));
+    const results = await run(createAshbyDriver({ fillTimeoutMs: 2_000 }), page, {}, true);
+    expect(results.map((result) => result.kind === 'blocked' ? 'blocked' : result.step)).toEqual(['resume', 'application', 'voluntary', 'review']);
+    expect(results[0]).toEqual({ kind: 'filled', step: 'resume', fields: [] });
+    expect(results[1]).toMatchObject({ fields: [{ key: 'phone', status: 'filled' }] });
+  });
+
+  it('skips an optional resume question the profile cannot answer', async () => {
+    const page = await pageWith(entry('Resume', '<input type="file">'));
+    const results = await run(createAshbyDriver(), page);
+    expect(results[0]).toMatchObject({ kind: 'filled', step: 'resume', fields: [{ key: 'resume', status: 'skipped' }] });
+  });
+
+  it('asks for a required resume before touching the form', async () => {
+    const page = await pageWith(entry('Resume', '<input type="file">', true));
+    const results = await run(createAshbyDriver(), page);
+    expect(results).toEqual([{
+      kind: 'needs-input', step: 'application',
+      questions: [{ key: 'resume', label: 'Resume', type: 'file', required: true }],
+    }]);
+  });
+});

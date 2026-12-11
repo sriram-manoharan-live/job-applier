@@ -1,0 +1,102 @@
+import type { Frame, Locator, Page } from 'playwright';
+import { getProfileValue, matchQuestion, mergeSynonyms, defaultTables } from '../../fill/match/index.ts';
+import { normalizeQuestionKey } from '../../profile/normalize.ts';
+import type { Profile } from '../../profile/index.ts';
+import type { PendingQuestion } from '../../types.ts';
+import synonymData from './synonyms.json' with { type: 'json' };
+import { controlKinds, selectors } from './selectors.ts';
+
+export type Root = Page | Frame;
+export type Kind = (typeof controlKinds)[number][0];
+export type Value = string | boolean | string[];
+export type Step = 'resume' | 'application' | 'voluntary';
+
+/** One question of the rendered form and what the profile says to answer it. */
+export interface Entry {
+  /** Position among the form's entries; the DOM is addressed by it on every pass. */
+  index: number;
+  label: string;
+  /** Normalized label: the key of `profile.answers` and of a pending question. */
+  key: string;
+  required: boolean;
+  kind: Kind;
+  options: string[];
+  step: Step;
+  /** `undefined` when nothing in the profile answers it. */
+  value?: Value;
+}
+
+const tables = mergeSynonyms(defaultTables, synonymData);
+
+const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** Ashby shows one "Name" field; the profile keeps the two halves. */
+const fullNameKeys = new Set(['name', 'full name']);
+
+async function kindOf(node: Locator): Promise<Kind> {
+  for (const [kind, selector] of controlKinds) {
+    if (await node.locator(selector).count() > 0) return kind;
+  }
+  return 'text';
+}
+
+const optionSelectors: Partial<Record<Kind, string>> = {
+  radio: selectors.groupOption,
+  checkbox: selectors.groupOption,
+  select: selectors.dropdownOption,
+  yesno: selectors.yesNoButton,
+};
+
+async function optionsOf(node: Locator, kind: Kind): Promise<string[]> {
+  const selector = optionSelectors[kind];
+  return selector ? (await node.locator(selector).allInnerTexts()).map(squash) : [];
+}
+
+/** The resume is a file path, from the profile or from a saved answer to a "Resume" question. */
+const resumeOf = (profile: Profile): Value | undefined => profile.resume ?? profile.answers['resume'];
+
+function answerFor(label: string, kind: Kind, profile: Profile): Pick<Entry, 'step' | 'value'> {
+  if (kind === 'file') return { step: 'resume', value: resumeOf(profile) };
+  if (fullNameKeys.has(normalizeQuestionKey(label))) {
+    return { step: 'application', value: `${profile.person.firstName} ${profile.person.lastName}` };
+  }
+  const match = matchQuestion(label, profile, tables);
+  if (match.kind === 'path') {
+    return {
+      step: match.path.startsWith('voluntary.') ? 'voluntary' : 'application',
+      value: getProfileValue(profile, match.path) as Value,
+    };
+  }
+  return { step: 'application', value: match.kind === 'answer' ? profile.answers[match.answerKey] : undefined };
+}
+
+/** Reads every question on the rendered form, and the profile's answer to each. */
+export async function scan(root: Root, profile: Profile): Promise<Entry[]> {
+  const nodes = root.locator(selectors.entry);
+  const entries: Entry[] = [];
+  for (let index = 0, count = await nodes.count(); index < count; index++) {
+    const node = nodes.nth(index);
+    const label = squash(await node.locator(selectors.title).first().innerText());
+    const kind = await kindOf(node);
+    entries.push({
+      index, label, key: normalizeQuestionKey(label), kind,
+      required: await node.locator(selectors.requiredTitle).count() > 0,
+      options: await optionsOf(node, kind),
+      ...answerFor(label, kind, profile),
+    });
+  }
+  return entries;
+}
+
+const questionTypes: Record<Kind, PendingQuestion['type']> = {
+  file: 'file', location: 'text', yesno: 'radio', radio: 'radio', checkbox: 'multiselect',
+  select: 'select', textarea: 'textarea', text: 'text',
+};
+
+/** Required questions nothing in the profile answers: the run asks instead of guessing (R12). */
+export function pendingQuestions(entries: readonly Entry[]): PendingQuestion[] {
+  return entries.filter((entry) => entry.required && entry.value === undefined).map((entry) => ({
+    key: entry.key, label: entry.label, type: questionTypes[entry.kind], required: true,
+    ...(entry.options.length > 0 && { options: entry.options }),
+  }));
+}
