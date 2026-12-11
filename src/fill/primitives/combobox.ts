@@ -14,8 +14,8 @@ export interface ComboboxField extends MatchOptionSettings {
   /** Button that opens a Workday-style prompt popup holding `input`. */
   trigger?: Locator;
   /**
-   * Where the committed choice shows: react-select's value label, a Workday pill, or a hidden
-   * input the widget sets. Required because the search input's own text proves nothing: real
+   * Where the committed choice shows as the option's label: react-select's value label, a Workday
+   * pill's text, or an input holding the label (not an ID or code the widget stores). Required because the search input's own text proves nothing: real
    * widgets clear it on commit, and typed text can equal a label that was never picked.
    */
   selected: Locator;

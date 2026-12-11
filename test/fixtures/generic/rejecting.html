@@ -26,6 +26,7 @@
   <input id="place" role="combobox" aria-controls="place-list" autocomplete="off">
   <ul id="place-list" role="listbox"><li role="option">Springfield, Exampleland</li></ul>
   <input type="hidden" id="lat"><input type="hidden" id="long">
+  <input type="hidden" id="old-lat" value="1.5"><input type="hidden" id="old-long" value="2.5">
 
   <label for="stubborn">Stubborn location</label>
   <input id="stubborn" role="combobox" aria-controls="stubborn-list" autocomplete="off">
@@ -47,7 +48,7 @@
   <input id="twins" role="combobox" aria-controls="twins-list" autocomplete="off">
   <ul id="twins-list" role="listbox"><li role="option">Remote</li><li role="option">Remote</li></ul>
   <label for="twin-select">Level</label>
-  <select id="twin-select"><option>Senior</option><option>Senior</option><option disabled>Junior</option></select>
+  <select id="twin-select"><option>Senior</option><option>Senior</option><option disabled>Junior</option><option label="">Lead</option></select>
   <fieldset id="twin-radios"><legend>Shift</legend>
     <label><input type="radio" name="shift"> Day</label><label><input type="radio" name="shift"> Day</label>
   </fieldset>

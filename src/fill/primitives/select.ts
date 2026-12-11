@@ -10,7 +10,8 @@ export interface SelectField extends MatchOptionSettings {
 }
 
 const optionLabel = async (ctx: FillContext, option: Locator): Promise<string> =>
-  await option.getAttribute('label', timeoutOf(ctx)) ?? normalize(await option.textContent(timeoutOf(ctx)) as string);
+  // An empty label attribute falls back to the text, as the browser shows it.
+  await option.getAttribute('label', timeoutOf(ctx)) || normalize(await option.textContent(timeoutOf(ctx)) as string);
 
 export function fillSelect(ctx: FillContext, { key, select, value, ...settings }: SelectField): Promise<FieldStatus> {
   return attempt(ctx, key, async () => {

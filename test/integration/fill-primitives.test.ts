@@ -5,6 +5,7 @@ import {
   fillCheckbox, fillCombobox, fillFile, fillLocation, fillMultiselect, fillRadio, fillSelect,
   fillSplitDate, fillText, fillTextarea, type FillContext,
 } from '../../src/fill/primitives/index.ts';
+import { readText } from '../../src/fill/primitives/core.ts';
 import { useFixtureBrowser } from '../support/browser.ts';
 import { useFixtureServer } from '../support/use-fixture-server.ts';
 
@@ -85,6 +86,21 @@ describe('field primitives on the generic form', () => {
     expect(await page.locator('#location').inputValue()).toBe('Shelbyville, Exampleland');
     expect(await page.locator('#latitude').inputValue()).toBe('11.75');
     expect(await page.locator('#longitude').inputValue()).toBe('21.5');
+    // Already committed: left alone rather than searched (and cleared) again.
+    expect(await fillLocation(context(), location(page, 'shelbyville exampleland'))).toEqual(filled('location'));
+    expect(await page.locator('#location').inputValue()).toBe('Shelbyville, Exampleland');
+    expect(await fillLocation(context(), location(page, 'Springfield, Exampleland'))).toEqual(filled('location'));
+    expect(await page.locator('#latitude').inputValue()).not.toBe('11.75');
+  });
+
+  it('reads back controls and text inside an iframe', async () => {
+    const page = await open();
+    const frame = page.frameLocator('#embed');
+    const ctx = context();
+    expect(await fillText(ctx, { key: 'referrer', input: frame.locator('#referrer'), value: 'Sam Example' }))
+      .toEqual(filled('referrer'));
+    expect(await readText(ctx, frame.locator('#referrer'))).toBe('Sam Example');
+    expect(await readText(ctx, frame.locator('label'))).toBe('Referrer name');
   });
 
   it('attaches a synthetic PDF through the hidden input', async () => {
@@ -153,6 +169,9 @@ describe('field primitives on the generic form', () => {
     expect(await page.locator('input[name="shift"]:checked').count()).toBe(0);
     expect(await fillSelect(ctx, { key: 'level', select: page.locator('#twin-select'), value: 'Junior' }))
       .toMatchObject({ status: 'skipped', reason: 'no matching option' });
+    // An empty label attribute falls back to the option's text.
+    expect(await fillSelect(ctx, { key: 'level', select: page.locator('#twin-select'), value: 'Lead' }))
+      .toEqual(filled('level'));
     const bare = page.locator('input[name="bare"]');
     expect(await fillRadio(ctx, { key: 'bare', radios: bare, value: 'Alpha' })).toEqual(filled('bare'));
     expect(await fillRadio(ctx, { key: 'bare', radios: bare, value: 'beta' })).toEqual(filled('bare'));
@@ -190,6 +209,12 @@ describe('field primitives on the generic form', () => {
     ];
     expect(results.map(({ key, status }) => [key, status])).toEqual(results.map(({ key }) => [key, 'mismatch']));
     expect(results.find(({ key }) => key === 'place')?.reason).toBe('coordinates not set');
+    // Coordinates set by an earlier pick that do not change prove nothing.
+    await at('place').fill('');
+    expect(await fillLocation(ctx, {
+      key: 'stale', input: at('place'), listbox: at('place-list'), latitude: at('old-lat'),
+      longitude: at('old-long'), value: 'Springfield, Exampleland',
+    })).toMatchObject({ status: 'mismatch', reason: 'coordinates not set' });
     expect(JSON.stringify(results)).not.toMatch(/Example|Springfield|2031|resume/);
   });
 

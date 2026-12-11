@@ -17,7 +17,9 @@ async function chipLabels(ctx: FillContext, chips: Locator): Promise<string[]> {
   for (const chip of await chips.all()) {
     let text = await chip.textContent(timeoutOf(ctx)) as string;
     for (const control of await chip.locator('button, [role="button"]').allTextContents()) {
-      text = text.replace(control, '');
+      // Remove controls follow the label, so strip from the end: the label may contain the same text.
+      const at = text.lastIndexOf(control);
+      text = text.slice(0, at) + text.slice(at + control.length);
     }
     labels.push(normalize(text));
   }

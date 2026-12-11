@@ -43,11 +43,14 @@ export async function attempt(
   }
 }
 
-/** Polls `check` until it holds or the timeout passes. */
+/**
+ * Polls `check` until it holds or the timeout passes. A check that throws counts as not yet
+ * holding: a re-render can briefly detach or duplicate the element being read.
+ */
 export async function settles(ctx: FillContext, check: () => Promise<boolean>): Promise<boolean> {
   const deadline = Date.now() + timeoutOf(ctx).timeout;
   for (;;) {
-    if (await check()) return true;
+    if (await check().catch(() => false)) return true;
     if (Date.now() >= deadline) return false;
     await sleep(pollMs);
   }
@@ -59,7 +62,8 @@ export async function settles(ctx: FillContext, check: () => Promise<boolean>): 
  */
 export async function readText(ctx: FillContext, locator: Locator): Promise<string> {
   if (await locator.count() === 0) return '';
-  const control = locator.and(locator.page().locator('input, textarea, select'));
+  // Relative to the element itself, so it also works inside an iframe (Greenhouse embeds).
+  const control = locator.locator('xpath=self::input | self::textarea | self::select');
   return await control.count() > 0
     ? await locator.inputValue(timeoutOf(ctx))
     : await locator.innerText(timeoutOf(ctx));
@@ -86,6 +90,12 @@ async function readOptions(ctx: FillContext, listbox: Locator): Promise<string[]
 
 type Picked = { label: string } | { skip: string };
 
+/** Matches an element whose whole text is `label`, however layout spaces it. */
+function wholeText(label: string): RegExp {
+  const words = label.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`^\\s*${words.join('\\s*')}\\s*$`);
+}
+
 /**
  * Types `value` into a search input and clicks the option that `matchOption` picks. With
  * `browseAll`, an unmatched search is retried with an empty query, so that wordings the page's
@@ -108,7 +118,10 @@ export async function pickOption(
     if (labels.length === 0) continue;
     const match = matchOption(value, labels, settings);
     if (match.kind === 'option') {
-      await ctx.guard(listbox.getByRole('option').nth(match.index), { kind: 'click' });
+      // If the list re-rendered since it was read, the option at that index no longer has the
+      // matched text, and the click times out rather than picking something else.
+      const option = listbox.getByRole('option').nth(match.index).filter({ hasText: wholeText(match.option) });
+      await ctx.guard(option, { kind: 'click' });
       return { label: match.option };
     }
     reason = matchReason(match);

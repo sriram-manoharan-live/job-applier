@@ -16,6 +16,12 @@ describe('primitive helpers', () => {
     const ctx = { guard: async () => {}, step: 's' };
     expect(await settles({ ...ctx, timeoutMs: 1 }, async () => false)).toBe(false);
     expect(await settles(ctx, async () => true)).toBe(true);
+    let calls = 0;
+    expect(await settles(ctx, async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('detached');
+      return true;
+    })).toBe(true);
   });
 
   it('never assigns .value from the primitives', () => {
