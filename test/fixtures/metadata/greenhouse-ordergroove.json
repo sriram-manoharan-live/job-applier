@@ -1,0 +1,21 @@
+{
+  "id": 8752556002,
+  "questions": [
+    { "label": "First Name", "required": true },
+    { "label": "Last Name", "required": true },
+    { "label": "Preferred First Name", "required": false },
+    { "label": "Email", "required": true },
+    { "label": "Phone", "required": true },
+    { "label": "Resume/CV", "required": true },
+    { "label": "Cover Letter", "required": false },
+    { "label": "LinkedIn Profile", "required": false },
+    { "label": "Website", "required": false }
+  ],
+  "location_questions": [
+    { "label": "Longitude", "required": true },
+    { "label": "Latitude", "required": true },
+    { "label": "Location", "required": true }
+  ],
+  "compliance": null,
+  "demographic_questions": null
+}
