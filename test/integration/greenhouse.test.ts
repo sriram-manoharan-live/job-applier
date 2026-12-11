@@ -28,6 +28,9 @@ const extra = () => `${inject('fixtureOrigin')}/greenhouse/extra.html`;
 const target = (applyUrl: string): AtsTarget => ({ ats: 'greenhouse', boardToken: 'acme', jobId: '1', applyUrl });
 const hints = (jobId = '8752556002') => greenhouseHints(ordergroove, { ...target(base()), jobId }) as JobHints;
 
+const dryRunGuard = () =>
+  createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() }, dangerousActions: driver.dangerousActions });
+
 let home: string;
 const profilePath = () => path.join(home, 'profile.json');
 const appId = (applyUrl = base()) => applicationId(target(applyUrl));
@@ -78,6 +81,8 @@ async function cli(engine: Partial<EngineDeps>, args: string[]) {
   return { code, stdout, stderr, result: JSON.parse(stdout) as Record<string, unknown> };
 }
 
+const storedProfile = async () => JSON.parse(await readFile(profilePath(), 'utf8')) as { answers: Record<string, unknown>; [key: string]: unknown };
+
 const fieldsOf = async (applyUrl = base()) => (await state(applyUrl))['fields'] as { key: string; step: string; status: string; reason?: string }[];
 
 describe('Greenhouse hosted form through the engine', () => {
@@ -103,8 +108,8 @@ describe('Greenhouse hosted form through the engine', () => {
 
   it('shows the page the filled values, the coordinates and an untouched Submit', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
-    const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() }, dangerousActions: driver.dangerousActions });
-    const context = { page, guard, target: target(base()), mode: 'dry-run', appId: 'a', profile: JSON.parse(await readFile(profilePath(), 'utf8')) } as RunContext;
+    const guard = dryRunGuard();
+    const context = { page, guard, target: target(base()), mode: 'dry-run', appId: 'a', profile: await storedProfile() } as RunContext;
     const results = [];
     for await (const result of driver.steps(context)) results.push(result);
     expect(results.map((result) => result.kind)).toEqual(['filled', 'filled', 'filled', 'review']);
@@ -128,7 +133,7 @@ describe('Greenhouse hosted form through the engine', () => {
 
   it('refuses the submit and send-code controls in dry-run', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
-    const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() }, dangerousActions: driver.dangerousActions });
+    const guard = dryRunGuard();
     await expect(guard(page.getByRole('button', { name: 'Submit application' }), { kind: 'click' }))
       .rejects.toMatchObject({ actionClass: 'submit' });
     await expect(guard(page.getByRole('button', { name: 'Send verification code' }), { kind: 'click' }))
@@ -170,7 +175,7 @@ describe('Greenhouse hosted form through the engine', () => {
     const resumed = await cli(deps(extra()), ['resume', id, '--answers', answers]);
     expect(resumed.code).toBe(0);
     expect(resumed.result).toMatchObject({ status: 'review' });
-    expect(JSON.parse(await readFile(profilePath(), 'utf8')).answers['how did you hear about us']).toBe('Referral');
+    expect((await storedProfile()).answers['how did you hear about us']).toBe('Referral');
     const fields = await fieldsOf(extra());
     const statusOf = (key: string) => fields.find((field) => field.key === key)?.status;
     expect(statusOf('how did you hear about us')).toBe('filled');
@@ -182,7 +187,7 @@ describe('Greenhouse hosted form through the engine', () => {
   }, 180_000); // Two full engine runs: slow when the whole suite shares the machine.
 
   it('asks for a missing resume and location as questions of their own type', async () => {
-    const stored = JSON.parse(await readFile(profilePath(), 'utf8')) as Record<string, unknown>;
+    const stored = await storedProfile();
     delete stored['resume'];
     delete stored['location'];
     await writeFile(profilePath(), JSON.stringify(stored), { mode: 0o600 });
@@ -206,8 +211,8 @@ describe('Greenhouse driver', () => {
   it('writes a yes/no answer as words into a text box', async () => {
     for (const [answer, shown] of [[true, 'Yes'], [false, 'No']] as const) {
       const { page } = await openFixture('/greenhouse/hosted.html');
-      const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() }, dangerousActions: driver.dangerousActions });
-      const profile = JSON.parse(await readFile(profilePath(), 'utf8')) as { answers: Record<string, unknown> };
+      const guard = dryRunGuard();
+      const profile = await storedProfile();
       profile.answers['why do you want to work here'] = answer;
       for await (const result of driver.steps({ page, guard, profile } as unknown as RunContext)) void result;
       expect(await page.locator('#motivation').inputValue()).toBe(shown);
@@ -218,8 +223,8 @@ describe('Greenhouse driver', () => {
 describe('Greenhouse driver inside an embedded frame', () => {
   it('fills through the frame it is given', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
-    const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() }, dangerousActions: driver.dangerousActions });
-    const profile = JSON.parse(await readFile(profilePath(), 'utf8')) as unknown;
+    const guard = dryRunGuard();
+    const profile = await storedProfile();
     const context = { page, frame: page.mainFrame(), guard, profile, hints: hints() } as unknown as RunContext;
     const kinds = [];
     for await (const result of driver.steps(context)) kinds.push(result.kind);
@@ -228,8 +233,8 @@ describe('Greenhouse driver inside an embedded frame', () => {
 
   it('refuses to reach review on a page whose form it does not recognize', async () => {
     const { page } = await openFixture('/generic/form.html');
-    const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() }, dangerousActions: driver.dangerousActions });
-    const profile = JSON.parse(await readFile(profilePath(), 'utf8')) as unknown;
+    const guard = dryRunGuard();
+    const profile = await storedProfile();
     const kinds: string[] = [];
     const run = async () => { for await (const result of driver.steps({ page, guard, profile } as unknown as RunContext)) kinds.push(result.kind); };
     await expect(run()).rejects.toThrow(/not recognized/);

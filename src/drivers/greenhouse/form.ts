@@ -51,7 +51,7 @@ async function controlOf(root: Locator): Promise<Control> {
 export async function scan(page: Page | Frame, selector: string): Promise<Block[]> {
   const blocks: Block[] = [];
   for (const root of await page.locator(selector).all()) {
-    const text = normalize(await root.locator(':scope > label, :scope > span, :scope label').first().innerText());
+    const text = normalize(await root.locator(':scope > span, label').first().innerText());
     const label = text.replace(/\s*\*$/, '');
     // A trailing asterisk, or the control's own required flag.
     const required = label !== text || await root.locator('[aria-required=true], [required]').count() > 0;
