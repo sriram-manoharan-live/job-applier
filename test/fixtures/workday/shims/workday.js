@@ -3,6 +3,8 @@
 //   ?step=<name>      start on that step              ?nomarker=<name>  render that step without its marker
 //   ?inject=<field>   clear the field on the first Next, so it errors once (a fixer can recover)
 //   ?reject=<field>   report the field as invalid on every Next (a fixer cannot recover)
+//   ?bounce=<name>    after the first valid Next on that step, render the same step again
+// Like Workday, Next validates after a delay and leaves the last errors up until then.
 (() => {
   const fixture = window.__fixture;
   const params = new window.URLSearchParams(window.location.search);
@@ -196,6 +198,7 @@
 
   let step = params.get('step') ?? 'my-information';
   let injected = !params.get('inject');
+  let bounced = !params.get('bounce');
 
   async function load(name) {
     step = name;
@@ -220,11 +223,19 @@
       injected = true;
       clearers.get(params.get('inject'))?.();
     }
+    await new Promise((resolve) => setTimeout(resolve, 300));
     const invalid = validate(slot);
     if (invalid.length > 0) {
       const banner = element('div', 'errorBanner', { role: 'alert' });
       banner.textContent = `Errors found: ${invalid.length}`;
       slot.prepend(banner);
+      return;
+    }
+    if (!bounced && params.get('bounce') === step) {
+      bounced = true;
+      slot.replaceChildren(); // the step is gone long enough to be seen gone, then comes back
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await load(step);
       return;
     }
     await load(flow[flow.indexOf(step) + 1]);

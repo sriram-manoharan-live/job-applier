@@ -1,6 +1,6 @@
 import type { Profile } from '../../../profile/index.ts';
 import type { FillContext } from '../../../fill/primitives/index.ts';
-import type { FieldStatus, PendingQuestion } from '../../../types.ts';
+import type { BlockedReason, FieldStatus, PendingQuestion } from '../../../types.ts';
 import { StepNotImplemented } from '../errors.ts';
 import type { Root, Selector } from '../selectors.ts';
 
@@ -11,8 +11,14 @@ export interface StepContext {
   profile: Profile;
 }
 
-/** What filling a step produced: its fields, or the questions only the candidate can answer. */
-export type StepFill = { fields: FieldStatus[] } | { questions: PendingQuestion[] };
+/**
+ * What filling a step produced: its fields, the questions only the candidate can answer, or a
+ * reason the run cannot go on by itself (a sign-in, a verification code, a CAPTCHA).
+ */
+export type StepFill =
+  | { fields: FieldStatus[] }
+  | { questions: PendingQuestion[] }
+  | { blocked: { reason: BlockedReason; detail: string } };
 
 export interface WorkdayStep {
   /** Also the step's file name in `steps/`. */
@@ -23,6 +29,10 @@ export interface WorkdayStep {
   readonly marker: Selector;
   /** This step's own selectors, keyed by what the driver calls the control. */
   readonly selectors: Readonly<Record<string, Selector>>;
+  /** The button that leaves the step, when it is not the shared footer Next (sign-in, for one). */
+  readonly next?: Selector;
+  /** The run ends here: the navigator yields `review` and never fills or advances the step. */
+  readonly terminal?: boolean;
   fill(context: StepContext): Promise<StepFill>;
 }
 

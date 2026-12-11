@@ -48,9 +48,18 @@ export async function currentStep(
   return only;
 }
 
-async function readErrors(root: Root, step: WorkdayStep): Promise<ValidationError[]> {
+/** Marks the errors a page already shows, so the answer to the next click is not taken from them. */
+const stale = 'data-sf-stale';
+
+/** Runs in the page (Playwright sends its source): marks each error node as already seen. */
+export function markStale(nodes: readonly { setAttribute(name: string, value: string): void }[], name: string): void {
+  for (const node of nodes) node.setAttribute(name, '');
+}
+
+async function readErrors(root: Root, step: WorkdayStep, freshOnly: boolean): Promise<ValidationError[]> {
   const errors: ValidationError[] = [];
-  for (const message of await locateAll(root, common.errorMessage).all()) {
+  const query = `[data-automation-id="${common.errorMessage.automationId}"]${freshOnly ? `:not([${stale}])` : ''}`;
+  for (const message of await root.locator(query).all()) {
     const container = message.locator(`xpath=ancestor::*[starts-with(@data-automation-id, "${containerPrefix}")][1]`);
     const id = await container.count() > 0
       ? (await container.getAttribute('data-automation-id') as string).slice(containerPrefix.length) : undefined;
@@ -61,20 +70,25 @@ async function readErrors(root: Root, step: WorkdayStep): Promise<ValidationErro
 }
 
 /**
- * Clicks Next through the guard, then waits for the page to answer: the step's marker going away,
- * or validation errors appearing. A page that does neither is stuck, which is an error.
+ * Clicks the step's Next through the guard, then waits for the page to answer: the step's marker
+ * going away, or validation errors appearing. Errors shown before the click are the last answer,
+ * not this one: Workday keeps them up while it validates again. Only if the page settles on them,
+ * with nothing new, are they the answer. A page that does neither is stuck, which is an error.
  */
 export async function advance(root: Root, step: WorkdayStep, ctx: FillContext): Promise<Advance> {
-  await ctx.guard(locate(root, common.next), { kind: 'click' });
+  await locateAll(root, common.errorMessage).evaluateAll(markStale, stale);
+  await ctx.guard(locate(root, step.next ?? common.next), { kind: 'click' });
   const seen: { outcome?: Advance } = {};
   await settles(ctx, async () => {
-    const errors = await readErrors(root, step);
+    const errors = await readErrors(root, step, true);
     if (errors.length > 0) seen.outcome = { kind: 'errors', errors };
     else if (!await locate(root, step.marker).isVisible()) seen.outcome = { kind: 'advanced' };
     return seen.outcome !== undefined;
   });
-  if (!seen.outcome) throw new Error(`Workday step ${step.name} did not advance and showed no validation errors`);
-  return seen.outcome;
+  if (seen.outcome) return seen.outcome;
+  const errors = await readErrors(root, step, false);
+  if (errors.length > 0) return { kind: 'errors', errors };
+  throw new Error(`Workday step ${step.name} did not advance and showed no validation errors`);
 }
 
 /** The fields as the page's validation left them: each error marks its field a mismatch. */
@@ -100,7 +114,12 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
   for (;;) {
     const navigation: FillContext = { guard: ctx.guard, step: 'navigation', timeoutMs };
     const step = await currentStep(root, steps, previous, navigation);
-    if (step.name === 'review') {
+    // Each pass moves forward, so the walk ends: a step that comes back after it advanced (Workday
+    // re-rendering it once its server-side checks failed) must not be filled and clicked again.
+    if (previous && step.order <= previous.order) {
+      throw new Error(`Workday returned to step ${step.name} after ${previous.name} advanced`);
+    }
+    if (step.terminal) {
       yield { kind: 'review', step: step.name };
       return;
     }
@@ -110,6 +129,10 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
     for (let attempt = 0; attempt < 2 && outcome?.kind !== 'advanced'; attempt++) {
       if ('questions' in result) {
         yield { kind: 'needs-input', step: step.name, questions: result.questions };
+        return;
+      }
+      if ('blocked' in result) {
+        yield { kind: 'blocked', ...result.blocked };
         return;
       }
       yield { kind: 'filled', step: step.name, fields: result.fields };

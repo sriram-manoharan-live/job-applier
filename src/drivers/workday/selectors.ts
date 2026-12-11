@@ -15,10 +15,16 @@ export interface Selector {
 
 export const byId = (automationId: string): Selector => ({ automationId });
 
-/** The first element with the automation id, else the first one with the role and name. */
+/**
+ * The first element with the automation id. Only when the page has none, the first one with the
+ * role and name: the fallback must never win over the id because it comes earlier in the page.
+ */
 export function locate(root: Root, { automationId, role, name }: Selector): Locator {
-  const found = root.locator(`[data-automation-id="${automationId}"]`);
-  return (role ? found.or(root.getByRole(role, name ? { name } : {})) : found).first();
+  const id = `[data-automation-id="${automationId}"]`;
+  const found = root.locator(id);
+  if (!role) return found.first();
+  const fallback = root.locator(`html:not(:has(${id}))`).getByRole(role, name ? { name } : {});
+  return found.or(fallback).first();
 }
 
 /** Every element with the automation id (the error messages of a page). */
@@ -27,7 +33,7 @@ export const locateAll = (root: Root, { automationId }: Selector): Locator =>
 
 /** Shared by every step: the footer button, the shared popups and the error markers. */
 export const common = {
-  next: { automationId: 'bottom-navigation-next-button', role: 'button', name: /save and continue|next|submit/i },
+  next: { automationId: 'bottom-navigation-next-button', role: 'button', name: /^\s*(save and continue|next)\s*$/i },
   popupSearch: byId('searchBox'),
   popupOptions: byId('promptOptions'),
   dropdownList: byId('dropdownList'),

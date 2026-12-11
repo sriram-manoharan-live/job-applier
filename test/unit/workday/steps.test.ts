@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadDriver, loadDrivers } from '../../../src/drivers/registry.ts';
 import { StepMarkerMissing, StepNotImplemented } from '../../../src/drivers/workday/errors.ts';
-import { withErrors } from '../../../src/drivers/workday/navigator.ts';
+import { markStale, withErrors } from '../../../src/drivers/workday/navigator.ts';
 import { loadSteps } from '../../../src/drivers/workday/steps/index.ts';
 import { notImplemented, type StepContext } from '../../../src/drivers/workday/steps/types.ts';
 
@@ -85,6 +85,15 @@ describe('loading steps from a directory', () => {
     await expect(loadSteps(directory)).rejects.toThrow('steps a and b share an order or marker');
     await writeFile(path.join(directory, 'b.ts'), step('b', 2, 'one'));
     await expect(loadSteps(directory)).rejects.toThrow('steps a and b share an order or marker');
+  });
+});
+
+describe('markStale', () => {
+  it('marks every error node it is given', () => {
+    const marked: string[] = [];
+    const node = { setAttribute: (name: string, value: string) => { marked.push(`${name}=${value}`); } };
+    markStale([node, node], 'data-sf-stale');
+    expect(marked).toEqual(['data-sf-stale=', 'data-sf-stale=']);
   });
 });
 

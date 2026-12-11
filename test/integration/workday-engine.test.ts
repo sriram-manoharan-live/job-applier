@@ -22,7 +22,7 @@ beforeEach(async () => {
   vi.stubEnv('JOB_APPLIER_HOME', home);
   await writeFile(path.join(home, 'profile.json'), JSON.stringify(syntheticProfile({
     dummy: true,
-    address: { line1: '1 Example Way', city: 'Springfield', state: 'NY', postalCode: '00000', country: 'United States' },
+    address: { line1: 'Building 1', city: 'Springfield', state: 'NY', postalCode: '00000', country: 'United States' },
     phoneType: 'Mobile',
     answers: {
       [normalizeQuestionKey('How Did You Hear About Us?')]: 'Job board',

@@ -23,7 +23,7 @@ const { openFixture, newPage } = useFixtureBrowser(server);
 const sourceLabel = 'How Did You Hear About Us?';
 const workerLabel = 'Have you previously worked for this company?';
 const profile = (overrides: Record<string, unknown> = {}) => ProfileSchema.parse(syntheticProfile({
-  address: { line1: '1 Example Way', city: 'Springfield', state: 'NY', postalCode: '00000', country: 'United States' },
+  address: { line1: 'Building 1', city: 'Springfield', state: 'NY', postalCode: '00000', country: 'United States' },
   phoneType: 'Mobile',
   answers: { [normalizeQuestionKey(sourceLabel)]: 'Job board', [normalizeQuestionKey(workerLabel)]: false },
   ...overrides,
@@ -75,7 +75,7 @@ describe('My Information from the signed-in fixture', () => {
     expect(await model(page)).toMatchObject({
       source: 'Job board', candidateIsPreviousWorker: 'no', country: 'United States of America',
       legalNameSection_firstName: 'Taylor', legalNameSection_lastName: 'Example',
-      addressSection_addressLine1: '1 Example Way', addressSection_city: 'Springfield',
+      addressSection_addressLine1: 'Building 1', addressSection_city: 'Springfield',
       addressSection_countryRegion: 'New York', addressSection_postalCode: '00000',
       email: 'taylor@example.com', 'phone-device-type': 'Mobile', 'phone-number': '555-0142',
     });
@@ -257,6 +257,41 @@ describe('the navigator on its own', () => {
     expect(await clicks(page)).toEqual(['next']);
   });
 
+  it('refuses a step that comes back after it advanced, instead of clicking Next again', async () => {
+    const page = await open('?bounce=my-information');
+    const { results, error } = await drive(driver, runContext(page));
+    expect(kinds(results)).toEqual(['filled']);
+    expect(String(error)).toContain('Workday returned to step my-information after my-information advanced');
+    expect(await clicks(page)).toEqual(['next']);
+  });
+
+  it('stops blocked when a step says the run cannot go on by itself', async () => {
+    const page = await open('?step=my-information');
+    const blocked = fakeStep(async () => ({ blocked: { reason: 'captcha', detail: 'a CAPTCHA is on the page' } }));
+    const results: StepResult[] = [];
+    for await (const result of walk(runContext(page), [blocked], 3_000)) results.push(result);
+    expect(results).toEqual([{ kind: 'blocked', reason: 'captcha', detail: 'a CAPTCHA is on the page' }]);
+    expect(await clicks(page)).toEqual([]);
+  });
+
+  it("leaves a step by the step's own button when it has one", async () => {
+    const page = await newPage();
+    await page.setContent(`<section data-automation-id="applyFlowMyInfoPage">x</section>
+      <button data-automation-id="bottom-navigation-next-button">Save and Continue</button>
+      <button data-automation-id="ownNext" onclick="document.querySelector('section').remove()">Sign In</button>`);
+    const step = { ...fakeStep(async () => ({ fields: [] })), next: byId('ownNext') };
+    expect(await advance(page, step, ctx())).toEqual({ kind: 'advanced' });
+  });
+
+  it('waits past the errors of the last Next for the answer to this one', async () => {
+    const page = await newPage();
+    await page.setContent(`<section data-automation-id="applyFlowMyInfoPage">
+      <div data-automation-id="errorMessage">Old</div></section>
+      <button data-automation-id="bottom-navigation-next-button"
+        onclick="setTimeout(() => document.querySelector('section').remove(), 200)">Save and Continue</button>`);
+    expect(await advance(page, fakeStep(async () => ({ fields: [] })), ctx())).toEqual({ kind: 'advanced' });
+  });
+
   it('keeps a step it ran through when Workday skips the next one', async () => {
     const page = await open('?step=my-information');
     const done = fakeStep(async () => {
@@ -283,6 +318,12 @@ describe('selectors', () => {
     await page.setContent('<button data-automation-id="bottom-navigation-next-button">Next</button>');
     expect(await locate(page, common.next).count()).toBe(1);
     expect(await locate(page, { automationId: 'x', role: 'button' }).count()).toBe(1);
+    // An earlier button that fits the fallback never wins over the automation id, and Submit never fits.
+    await page.setContent(`<button>Next</button><button>Submit</button>
+      <button data-automation-id="bottom-navigation-next-button">Save and Continue</button>`);
+    expect(await locate(page, common.next).innerText()).toBe('Save and Continue');
+    await page.setContent('<button>Submit</button><button>Next month</button>');
+    expect(await locate(page, common.next).count()).toBe(0);
   });
 });
 

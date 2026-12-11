@@ -76,7 +76,7 @@ async function fillField(
   const { key, domain } = field;
   const status = field.kind === 'text' ? await fillText(fill, { key, input: control, value: value as string })
     : field.kind === 'prompt' ? await fillPrompt(fill, root, {
-      key, trigger: control, selected: locate(root, common.selectedItem), value: value as string,
+      key, trigger: control, selected: container.locator(`[data-automation-id="${common.selectedItem.automationId}"]`).first(), value: value as string,
     })
     : field.kind === 'dropdown' ? await fillDropdown(fill, root, { key, button: control, value, domain })
     : await fillChoice(fill, { key, container, value });
