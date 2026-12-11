@@ -67,7 +67,7 @@ function judge(page: Page, rule: AtsTarget | undefined, { apps, slots }: Scan, d
   if (rule && deadline && shown.length) {
     return {
       kind: 'mismatch', urlAts: rule.ats, domAts: shown,
-      detail: `URL is a ${label([rule.ats])} job (${new URL(rule.applyUrl).hostname}) but the page shows ${label(shown)} markers; ` +
+      detail: `The link points to a ${label([rule.ats])} job (${new URL(rule.applyUrl).hostname}) but the page shows ${label(shown)} markers; ` +
         'stopping instead of guessing. Check the link.',
     };
   }
@@ -79,7 +79,7 @@ function judge(page: Page, rule: AtsTarget | undefined, { apps, slots }: Scan, d
     };
   }
   if (deadline) {
-    const claimed = rule ? ` The URL is a ${label([rule.ats])} job, but the job may be closed or the page changed.` : '';
+    const claimed = rule ? ` The link points to a ${label([rule.ats])} job, but the job may be closed or the page changed.` : '';
     const slot = slots.length ? ` The page has an embedded ${label(slots)} slot, but its form never loaded.` : '';
     return { kind: 'unsupported', detail: `No supported application system was found on the page.${claimed}${slot}` };
   }
@@ -87,7 +87,8 @@ function judge(page: Page, rule: AtsTarget | undefined, { apps, slots }: Scan, d
 
 async function loaded(page: Page, timeout: number): Promise<void> {
   try {
-    await page.waitForLoadState('domcontentloaded', { timeout });
+    // Playwright reads a zero timeout as "wait forever".
+    await page.waitForLoadState('domcontentloaded', { timeout: Math.max(1, timeout) });
   } catch (error) {
     // A slow page still gets one scan, so the verdict stays within the caller's timeout.
     if ((error as Error).name !== 'TimeoutError') throw error;
@@ -103,10 +104,12 @@ export async function detect(page: Page, options: DetectOptions = {}): Promise<D
   const end = clock.now() + timeoutMs;
   await loaded(page, timeoutMs);
   for (;;) {
+    const found = await scan(page);
+    // Checked after the scan, so a scan that ends past the deadline gives the final verdict.
     const deadline = clock.now() >= end;
     // The URL rule: the page's own URL, else the resolver's target.
-    const result = judge(page, parseAtsUrl(page.url()) ?? expected, await scan(page), deadline);
+    const result = judge(page, parseAtsUrl(page.url()) ?? expected, found, deadline);
     if (result) return result;
-    await clock.sleep(pollMs);
+    await clock.sleep(Math.min(pollMs, end - clock.now()));
   }
 }

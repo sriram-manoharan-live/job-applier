@@ -8,7 +8,8 @@ import { workday } from './workday.ts';
 
 export const markers: Record<AtsName, Marker> = { workday, greenhouse, ashby, jobvite };
 
-const frameGone = /context was destroyed|navigat|detached/i;
+// Playwright's errors for a frame that navigated away or was removed mid-query.
+const frameGone = /Execution context was destroyed|Frame was detached|frame got detached/i;
 
 async function present(frame: Frame, selectors: readonly string[]): Promise<boolean> {
   try {

@@ -135,6 +135,32 @@ describe('detect verdicts', () => {
     await expect(run(page)).rejects.toThrow('Target closed');
   });
 
+  it('never gives Playwright a zero (unbounded) load timeout', async () => {
+    let timeout: number | undefined;
+    const page = {
+      ...fakePage(greenhouseUrl, fakeFrame({ dom: () => [app('greenhouse')] })),
+      waitForLoadState: async (_state: string, options: { timeout: number }) => { timeout = options.timeout; },
+    } as unknown as Page;
+
+    expect(await detect(page, { timeoutMs: 0, clock: fakeClock() })).toMatchObject({ kind: 'detected' });
+    expect(timeout).toBe(1);
+  });
+
+  it.each([
+    // The first scan takes 1200ms: it ends past the deadline, so its verdict is final.
+    ['a scan that ends past the deadline', 1200, 1200],
+    // Scans end at 400, 650 and 900; the last sleep is capped at 100ms to land on the deadline.
+    ['the last sleep before the deadline', 400, 1000],
+  ])('stops on time after %s', async (_label, firstScanMs, endsAt) => {
+    const clock = fakeClock();
+    let slow = true;
+    const dom = () => { if (slow) { slow = false; void clock.sleep(firstScanMs); } return []; };
+
+    expect(await detect(fakePage(careersUrl, fakeFrame({ dom })), { timeoutMs: 1000, pollMs: 250, clock }))
+      .toMatchObject({ kind: 'unsupported' });
+    expect(clock.now()).toBe(endsAt);
+  });
+
   it('defaults to the system clock', async () => {
     const page = fakePage(greenhouseUrl, fakeFrame({ dom: () => [app('greenhouse')] }));
 
@@ -145,7 +171,8 @@ describe('detect verdicts', () => {
 describe('frame failures', () => {
   it.each([
     ['a detached frame', { error: new Error('boom'), detached: true }],
-    ['a navigating frame', { error: new Error('Execution context was destroyed') }],
+    ['a navigating frame', { error: new Error('Execution context was destroyed, most likely because of a navigation') }],
+    ['a removed frame', { error: new Error('Frame was detached') }],
   ])('skips %s', async (_label, options) => {
     const page = fakePage(careersUrl, fakeFrame({}), fakeFrame(options));
 
@@ -154,6 +181,7 @@ describe('frame failures', () => {
 
   it.each([
     ['an unrelated error', { error: new Error('boom') }],
+    ['an error that only mentions navigation', { error: new Error('selector failed during navigation step') }],
     ['a closed page', { error: new Error('Target closed'), detached: true, closed: true }],
   ])('rethrows %s', async (_label, options) => {
     await expect(confirmAts(fakePage(careersUrl, fakeFrame(options)), 'ashby')).rejects.toThrow(options.error);
