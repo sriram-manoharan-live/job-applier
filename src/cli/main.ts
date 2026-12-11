@@ -10,7 +10,7 @@ import type { CommandContext, CommandHandler, CommandOutcome } from './commands/
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application\n  capture <url>          Capture a job page\n  prune --older-than <d> Remove old captures\n\nOptions: --profile <path> --json --live --version --help\n`;
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application\n  capture <url>          Capture a job page\n  prune --older-than <d> Remove old captures\n\nOptions: --profile <path> --json --live --headless --version --help\n`;
 const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
 const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture']);
 
@@ -29,6 +29,7 @@ function parse(argv: string[]) {
       version: { type: 'boolean' },
       json: { type: 'boolean' },
       live: { type: 'boolean' },
+      headless: { type: 'boolean' },
       profile: { type: 'string' },
       'older-than': { type: 'string' },
     },
@@ -111,11 +112,17 @@ export async function main(
       options: { ...parsed.values, 'older-than': parsed.values['older-than'] },
       mode,
       profilePath,
+      profile,
     };
     const outcome = await handler(context);
     const result = redactResult(resultFor(outcome, mode), redactor.text, sensitiveValues);
     if (json) out.write(`${JSON.stringify(result)}\n`);
     if (outcome.message) err.write(`${redactText(outcome.message, redactor.text, sensitiveValues)}\n`);
+    // The result is already out; a failure while closing the review window must not print a second one.
+    await outcome.hold?.catch((error: unknown) => {
+      const why = error instanceof Error ? error.message : 'browser cleanup failed';
+      err.write(`${redactText(why, redactor.text, sensitiveValues)}\n`);
+    });
     return result.exitCode;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'unexpected CLI error';

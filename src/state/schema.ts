@@ -24,6 +24,7 @@ const mode = z.enum(['live', 'dry-run']) satisfies z.ZodType<RunMode>;
 const field = z.object({
   key: text,
   step: text,
+  label: z.string().optional(),
   status: z.enum(['filled', 'mismatch', 'skipped']),
 }) satisfies z.ZodType<FieldStatus>;
 const question = z.object({
@@ -71,6 +72,13 @@ export const stateSchema = z.object({
     step: text,
   }).nullable(),
   finished: z.boolean(),
+  /** The run that last drove the application; the submission gate (R17) checks it is still current. */
+  session: z.object({
+    id: z.uuid(),
+    pid: z.number().int().positive(),
+    startedAt: timestamp,
+    reviewReachedAt: timestamp.nullable(),
+  }).optional(),
   createdAt: timestamp,
   updatedAt: timestamp,
 }).refine((state) => state.ats === state.target.ats &&

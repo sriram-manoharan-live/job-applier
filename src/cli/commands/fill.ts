@@ -1,2 +1,2 @@
-import { notImplemented } from './types.ts';
-export const fillCommand = notImplemented('fill');
+import { createRunCommand } from './run.ts';
+export const fillCommand = createRunCommand('fill');

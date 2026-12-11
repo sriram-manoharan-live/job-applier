@@ -20,11 +20,11 @@ function setup(handler: CommandHandler = () => ({ kind: 'review', step: 'review'
 }
 
 describe('CLI command registry', () => {
-  it('provides a not-implemented stub for every command', async () => {
+  it('registers every command, with stubs for those not built yet', async () => {
     const names = Object.keys(commandRegistry) as (keyof typeof commandRegistry)[];
     expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
-    for (const name of names) {
-      const outcome = await commandRegistry[name]({ command: name, args: [], options: {}, mode: 'dry-run', profilePath: '/p' });
+    for (const name of ['submit', 'status', 'resume', 'capture', 'prune'] as const) {
+      const outcome = await commandRegistry[name]({ command: name, args: [], options: {}, mode: 'dry-run', profilePath: '/p', profile });
       expect(outcome).toMatchObject({ kind: 'error', step: name, message: `not implemented: ${name}` });
     }
   });
@@ -95,9 +95,9 @@ describe('main', () => {
       await writeFile(path.join(temp, 'profile.json'), JSON.stringify(syntheticProfile()), { mode: 0o600 });
       const out = { write: vi.fn() };
       const err = { write: vi.fn() };
-      expect(await main(['https://jobs.example/1', '--json'], out, err, { start: async () => undefined })).toBe(1);
-      expect(JSON.parse(out.write.mock.calls[0]?.[0] as string)).toMatchObject({ appId: null, status: 'error', step: 'apply', exitCode: 1, screenshotDir: null });
-      expect(err.write).toHaveBeenCalledWith('not implemented: apply\n');
+      expect(await main(['status', '--json'], out, err, { start: async () => undefined })).toBe(1);
+      expect(JSON.parse(out.write.mock.calls[0]?.[0] as string)).toMatchObject({ appId: null, status: 'error', step: 'status', exitCode: 1, screenshotDir: null });
+      expect(err.write).toHaveBeenCalledWith('not implemented: status\n');
     } finally {
       if (previous === undefined) delete process.env['JOB_APPLIER_HOME'];
       else process.env['JOB_APPLIER_HOME'] = previous;
@@ -152,9 +152,9 @@ describe('main', () => {
   });
 
   it('prints not-implemented errors and still returns error code', async () => {
-    const run = setup(commandRegistry.apply);
-    expect(await main(['https://jobs.example/1', '--json'], run.out, run.err, { ...run.deps, registry: commandRegistry })).toBe(1);
-    expect(run.err.write).toHaveBeenCalledWith('not implemented: apply\n');
+    const run = setup();
+    expect(await main(['status', '--json'], run.out, run.err, { ...run.deps, registry: commandRegistry })).toBe(1);
+    expect(run.err.write).toHaveBeenCalledWith('not implemented: status\n');
     expect(JSON.parse(run.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ status: 'error', exitCode: 1 });
 
     const thrown = setup(async () => { throw new Error('Taylor Example'); });
@@ -200,6 +200,26 @@ describe('main', () => {
       const invoke = vi.fn(() => ({ kind: 'review' as const, step: name }));
       expect(await main([...args, '--json'], run.out, run.err, { ...run.deps, registry: { ...commandRegistry, [name]: invoke } })).toBe(0);
       expect(invoke).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('prints the result, then waits for a held review window and reports its cleanup failure', async () => {
+    let close!: () => void;
+    const held = setup(() => ({ kind: 'review', step: 'review', hold: new Promise<void>((resolve) => { close = resolve; }) }));
+    let finished = false;
+    const running = main(['https://jobs.example/1', '--json', '--headless'], held.out, held.err, held.deps)
+      .then((code) => { finished = true; return code; });
+    await vi.waitFor(() => expect(held.out.write).toHaveBeenCalledOnce());
+    expect(finished).toBe(false);
+    expect(held.invoke).toHaveBeenCalledWith(expect.objectContaining({ options: expect.objectContaining({ headless: true }) }));
+    close();
+    expect(await running).toBe(0);
+
+    for (const [reason, message] of [[new Error('Taylor Example stuck'), '[REDACTED] [REDACTED] stuck\n'], ['x', 'browser cleanup failed\n']] as const) {
+      const failing = setup(() => ({ kind: 'review', step: 'review', hold: Promise.resolve().then(() => { throw reason; }) }));
+      expect(await main(['https://jobs.example/1', '--json'], failing.out, failing.err, failing.deps)).toBe(0);
+      expect(failing.out.write).toHaveBeenCalledOnce();
+      expect(failing.err.write).toHaveBeenCalledWith(message);
     }
   });
 

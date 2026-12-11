@@ -1,6 +1,7 @@
 // Type-only shared contracts (scope §Data and interfaces).
 // Extend these; do not fork them in other modules. No enums: erasable syntax only.
-import type { Page } from 'playwright';
+import type { Frame, Page } from 'playwright';
+import type { ActionGuard } from './browser/guard.ts';
 
 export type AtsName = 'workday' | 'greenhouse' | 'ashby' | 'jobvite';
 
@@ -37,6 +38,8 @@ export type BlockedReason =
 export interface FieldStatus {
   key: string;
   step: string;
+  /** The page's own label for the field, for the review summary. Never a value. */
+  label?: string;
   status: 'filled' | 'mismatch' | 'skipped';
   /** Why a field was skipped or mismatched. Never contains the field value. */
   reason?: string;
@@ -65,6 +68,10 @@ export type RunMode = 'dry-run' | 'live';
 
 export interface RunContext {
   page: Page;
+  /** The frame holding the application, when it is not the main one. */
+  frame?: Frame;
+  /** Every click, key press or selection goes through the guard (R15). */
+  guard: ActionGuard;
   target: AtsTarget;
   mode: RunMode;
   appId: string;

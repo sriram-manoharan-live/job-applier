@@ -1,2 +1,2 @@
-import { notImplemented } from './types.ts';
-export const resolveCommand = notImplemented('resolve');
+import { createRunCommand } from './run.ts';
+export const resolveCommand = createRunCommand('resolve');
