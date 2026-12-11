@@ -1,0 +1,106 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { Locator } from 'playwright';
+import { GuardStop, type createActionGuard } from '../../browser/guard.ts';
+import type { FieldStatus } from '../../types.ts';
+import { matchOption, type MatchOptionSettings, type OptionMatch } from '../match/index.ts';
+
+export interface FillContext {
+  guard: ReturnType<typeof createActionGuard>;
+  step: string;
+  /** Limit for each browser action and for read-back to settle. */
+  timeoutMs?: number;
+}
+
+const defaultTimeoutMs = 5_000;
+const pollMs = 100;
+
+export const timeoutOf = (ctx: FillContext) => ({ timeout: ctx.timeoutMs ?? defaultTimeoutMs });
+
+/** Collapses the whitespace that layout and line endings add, so read-back compares content. */
+export const normalize = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+export const skipped = (ctx: FillContext, key: string, reason: string): FieldStatus =>
+  ({ key, step: ctx.step, status: 'skipped', reason });
+
+/** Reasons never include field values: they end up in logs and reports. */
+export const verified = (ctx: FillContext, key: string, ok: boolean, reason = 'read-back differs'): FieldStatus =>
+  ok ? { key, step: ctx.step, status: 'filled' } : { key, step: ctx.step, status: 'mismatch', reason };
+
+/**
+ * Turns an ordinary browser failure (including a control that refuses the change) into a
+ * `mismatch`. A guard refusal of a dangerous action is a run-level stop and is rethrown.
+ */
+export async function attempt(
+  ctx: FillContext,
+  key: string,
+  run: () => Promise<FieldStatus>,
+): Promise<FieldStatus> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof GuardStop && error.actionClass !== 'safe') throw error;
+    return verified(ctx, key, false, 'action failed');
+  }
+}
+
+/** Polls `check` until it holds or the timeout passes. */
+export async function settles(ctx: FillContext, check: () => Promise<boolean>): Promise<boolean> {
+  const deadline = Date.now() + timeoutOf(ctx).timeout;
+  for (;;) {
+    if (await check()) return true;
+    if (Date.now() >= deadline) return false;
+    await sleep(pollMs);
+  }
+}
+
+export const matchReason = (match: Exclude<OptionMatch, { kind: 'option' }>): string =>
+  match.kind === 'ambiguous'
+    ? `ambiguous option (${match.candidates.length} candidates)`
+    : 'no matching option';
+
+/** Option labels once the list is non-empty and unchanged between two polls (or at the timeout). */
+async function readOptions(ctx: FillContext, listbox: Locator): Promise<string[]> {
+  let previous: string | undefined;
+  let labels: string[] = [];
+  await settles(ctx, async () => {
+    labels = await listbox.getByRole('option').allInnerTexts();
+    const snapshot = JSON.stringify(labels);
+    const stable = labels.length > 0 && snapshot === previous;
+    previous = snapshot;
+    return stable;
+  });
+  return labels;
+}
+
+export type Picked = { label: string } | { skip: string };
+
+/**
+ * Types `value` into a search input and clicks the option that `matchOption` picks. With
+ * `browseAll`, an unmatched search is retried with an empty query, so that wordings the page's
+ * own filter hides ("USA" for "United States") can still match.
+ */
+export async function pickOption(
+  ctx: FillContext,
+  input: Locator,
+  listbox: Locator,
+  value: string,
+  settings: MatchOptionSettings & { browseAll?: boolean } = {},
+): Promise<Picked> {
+  // Typed Enter or Tab would submit the form or leave the field, bypassing the guard.
+  if (/[\r\n\t]/.test(value)) return { skip: 'value has control characters' };
+  let reason = 'no options';
+  for (const query of settings.browseAll === false ? [value] : [value, '']) {
+    await input.clear(timeoutOf(ctx));
+    if (query) await input.pressSequentially(query, timeoutOf(ctx));
+    const labels = await readOptions(ctx, listbox);
+    if (labels.length === 0) continue;
+    const match = matchOption(value, labels, settings);
+    if (match.kind === 'option') {
+      await ctx.guard(listbox.getByRole('option').nth(match.index), { kind: 'click' });
+      return { label: match.option };
+    }
+    reason = matchReason(match);
+    if (match.kind === 'ambiguous') break;
+  }
+  return { skip: reason };
+}
