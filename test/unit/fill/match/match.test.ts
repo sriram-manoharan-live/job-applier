@@ -22,12 +22,11 @@ const full = profileWith({
   gpa: '3.5',
 });
 
-type Kind = (typeof optionClasses)[number]['kind'];
-const domainFor = (kind: Kind) => (kind === 'country' || kind === 'state' ? { domain: kind as 'country' | 'state' } : {});
+const domainFor = (kind: string) => (kind === 'country' || kind === 'state' ? ({ domain: kind } as const) : {});
 
 const labelCases = synonyms.flatMap(({ path, labels }) => labels.map((label) => ({ path, label })));
 const pairCases = optionClasses.flatMap(({ kind, members }) =>
-  members.flatMap((a) => members.filter((b) => b !== a).map((b) => ({ kind: kind as Kind, a, b }))),
+  members.flatMap((a) => members.filter((b) => b !== a).map((b) => ({ kind, a, b }))),
 );
 
 describe('synonym table', () => {
@@ -120,6 +119,9 @@ describe('matchOption', () => {
     );
     expect(() => mergeOptionClasses(defaultTables, [{ kind: 'gender', members: ['Man', 'Decline'] }])).toThrow(
       /overlap decline with gender/,
+    );
+    expect(() => mergeOptionClasses(defaultTables, [{ kind: 'country', members: ['Nowhere', 'Decline'] }])).toThrow(
+      /overlap decline with country/,
     );
     const tables = mergeOptionClasses(defaultTables, [{ kind: 'country', members: ['Norway', 'NO', 'Nor'] }]);
     expect(matchOption(false, ['Yes', 'Norway'], { tables })).toEqual({ kind: 'none' });

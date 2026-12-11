@@ -12,6 +12,7 @@ const OptionClassesSchema = z.array(
 export type SynonymEntry = z.infer<typeof SynonymsSchema>[number];
 export type OptionClassEntry = z.infer<typeof OptionClassesSchema>[number];
 export type OptionKind = OptionClassEntry['kind'];
+export type OptionDomain = Extract<OptionKind, 'country' | 'state'>;
 export type SynonymIndex = ReadonlyMap<string, ReadonlySet<string>>;
 export interface OptionClass {
   readonly kind: OptionKind;
@@ -34,12 +35,21 @@ export function buildSynonymIndex(entries: unknown, base: SynonymIndex = new Map
   return index;
 }
 
-/** Kinds that are active together when no domain is given, so their members must not overlap. */
-const GENERAL_KINDS: readonly OptionKind[] = ['decline', 'boolean', 'gender'];
-const isGeneral = (kind: OptionKind): boolean => GENERAL_KINDS.includes(kind);
+/**
+ * The kinds `matchOption` folds together. Members of kinds active together must not overlap.
+ * With a domain, yes/no and gender are off so that a code is only read as a code.
+ */
+export function activeKinds(domain?: OptionDomain): readonly OptionKind[] {
+  return domain ? ['decline', domain] : ['decline', 'boolean', 'gender'];
+}
+const activeTogether = (a: OptionKind, b: OptionKind): boolean =>
+  [undefined, 'country' as const, 'state' as const].some((domain) => {
+    const kinds = activeKinds(domain);
+    return kinds.includes(a) && kinds.includes(b);
+  });
 
 /** The `matchOption` domain to use for a profile path's value, if it needs one. */
-export function optionDomainFor(path: string): 'country' | 'state' | undefined {
+export function optionDomainFor(path: string): OptionDomain | undefined {
   if (path === 'address.country') return 'country';
   if (path === 'address.state') return 'state';
   return undefined;
@@ -48,8 +58,8 @@ export function optionDomainFor(path: string): 'country' | 'state' | undefined {
 /**
  * A class sharing a member with a same-kind class extends it. One that would join two classes
  * (e.g. "yes" with "no"), or share a member with another kind that is active at the same time
- * (e.g. decline "No" with boolean "No"), is rejected. Country and state overlap with those on
- * purpose: the domain guard keeps them apart.
+ * (e.g. decline "No" with boolean "No"), is rejected. Country and state may overlap boolean and
+ * gender on purpose: the domain guard keeps them apart.
  */
 export function buildOptionClasses(entries: unknown, base: readonly OptionClass[] = []): readonly OptionClass[] {
   const classes = [...base];
@@ -58,7 +68,7 @@ export function buildOptionClasses(entries: unknown, base: readonly OptionClass[
     const overlapping = classes.filter((c) => c.kind === kind && keys.some((k) => c.members.has(k)));
     if (overlapping.length > 1) throw new Error(`option class would join separate ${kind} classes`);
     const clash = classes.find(
-      (c) => c.kind !== kind && isGeneral(c.kind) && isGeneral(kind) && keys.some((k) => c.members.has(k)),
+      (c) => c.kind !== kind && activeTogether(c.kind, kind) && keys.some((k) => c.members.has(k)),
     );
     if (clash) throw new Error(`option class would overlap ${clash.kind} with ${kind}`);
     const existing = overlapping[0];

@@ -1,5 +1,5 @@
 import { normalizeQuestionKey } from '../../profile/normalize.ts';
-import { defaultTables, type MatchTables, type OptionKind } from './tables.ts';
+import { activeKinds, defaultTables, type MatchTables, type OptionDomain } from './tables.ts';
 
 export type OptionMatch =
   | { kind: 'option'; option: string; index: number }
@@ -8,7 +8,7 @@ export type OptionMatch =
 
 export interface MatchOptionSettings {
   /** Enables name/code folding. Off by default: codes such as "NO", "IN" and "OR" are also words. */
-  domain?: 'country' | 'state';
+  domain?: OptionDomain;
   tables?: MatchTables;
 }
 
@@ -32,8 +32,7 @@ export function matchOption(
   const exact = pick((k) => k === key);
   if (exact.kind !== 'none') return exact;
 
-  // With a domain, yes/no and gender folding are off so a code is only read as a code.
-  const kinds: OptionKind[] = domain ? ['decline', domain] : ['decline', 'boolean', 'gender'];
+  const kinds = activeKinds(domain);
   const classes = tables.optionClasses.filter((c) => kinds.includes(c.kind) && c.members.has(key));
   return pick((k) => classes.some((c) => c.members.has(k)));
 }
