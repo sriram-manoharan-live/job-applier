@@ -1,4 +1,4 @@
-import type { Profile } from '../../profile/index.ts';
+import type { LoadedProfile } from '../../profile/index.ts';
 import type { BlockedReason, Outcome, PendingQuestion, RunMode } from '../../types.ts';
 
 export interface CommandContext {
@@ -7,7 +7,7 @@ export interface CommandContext {
   options: Record<string, string | boolean | undefined>;
   mode: RunMode;
   profilePath: string;
-  profile: Profile;
+  profile: LoadedProfile;
 }
 
 export interface CommandOutcome {

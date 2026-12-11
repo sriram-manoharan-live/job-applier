@@ -48,6 +48,9 @@ export function resumePoint(state: ApplicationState, profileFingerprint: string,
   return state.currentStep;
 }
 
+/** What a run has not yet done: the start of a new application, and of a restarted one. */
+const noProgress = () => ({ completedSteps: [], fields: [], pendingQuestions: [], lastResult: null });
+
 /** Call mutations in sequence while holding the application host lock. */
 export class ApplicationStore {
   private readonly home: HomePaths;
@@ -77,10 +80,7 @@ export class ApplicationStore {
       schemaVersion: 1,
       appId: applicationId(input.target),
       ats: input.target.ats,
-      completedSteps: [],
-      fields: [],
-      pendingQuestions: [],
-      lastResult: null,
+      ...noProgress(),
       finished: false,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -118,7 +118,7 @@ export class ApplicationStore {
     if (state.finished) throw new Error('Application is finished');
     assertSameTarget(state, input.target);
     return this.write({
-      ...state, ...input, completedSteps: [], fields: [], pendingQuestions: [], lastResult: null,
+      ...state, ...input, ...noProgress(),
       session: undefined, updatedAt: this.touch(state),
     });
   }

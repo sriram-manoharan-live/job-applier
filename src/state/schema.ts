@@ -24,7 +24,7 @@ const mode = z.enum(['live', 'dry-run']) satisfies z.ZodType<RunMode>;
 const field = z.object({
   key: text,
   step: text,
-  label: z.string().optional(),
+  label: text.optional(),
   status: z.enum(['filled', 'mismatch', 'skipped']),
 }) satisfies z.ZodType<FieldStatus>;
 const question = z.object({

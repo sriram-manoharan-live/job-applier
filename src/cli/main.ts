@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
 import { isDryRun, loadProfile, defaultProfilePath } from '../profile/index.ts';
-import type { Profile } from '../profile/index.ts';
+import type { LoadedProfile } from '../profile/index.ts';
 import { stringLeaves } from '../log/index.ts';
 import { createRedactor } from '../log/redact.ts';
 import { formatVersion } from '../version.ts';
@@ -16,7 +16,7 @@ const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', '
 
 export interface MainDependencies {
   start?: () => Promise<unknown>;
-  load?: (profilePath: string) => Promise<Profile>;
+  load?: (profilePath: string) => Promise<LoadedProfile>;
   registry?: Partial<Record<keyof typeof commandRegistry, CommandHandler>>;
   version?: () => string;
 }

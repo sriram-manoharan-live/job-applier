@@ -91,7 +91,11 @@ export interface AtsDriver {
   matches(url: URL): boolean;
   /** DOM marker. */
   confirm(page: Page): Promise<boolean>;
-  /** Fill step by step, yielding after each. */
+  /**
+   * Fill step by step, yielding after each. Yield a step's `filled` result before clicking anything
+   * that leaves the page: the engine only records yielded steps, so a submit refused by the guard
+   * mid-step ends at review without that step's fields. Prefer yielding `review` over clicking submit.
+   */
   steps(ctx: RunContext): AsyncIterable<StepResult>;
   /** Feeds the guard (R15). */
   dangerousActions: readonly ActionMatcher[];

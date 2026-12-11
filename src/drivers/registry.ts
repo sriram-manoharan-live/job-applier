@@ -1,6 +1,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ifPresent } from '../state/files.ts';
 import type { AtsDriver, AtsName } from '../types.ts';
 
 const driversDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -21,7 +22,7 @@ function isDriver(value: unknown, ats: string): value is AtsDriver {
  */
 export async function loadDriver(ats: string, directory: string = driversDirectory): Promise<AtsDriver | undefined> {
   const file = path.join(directory, ats, 'index.ts');
-  if (!await stat(file).catch(() => undefined)) return undefined;
+  if (!await ifPresent(stat(file))) return undefined;
   const { default: driver } = await import(/* @vite-ignore */ pathToFileURL(file).href) as { default?: unknown };
   if (!isDriver(driver, ats)) throw new Error(`Invalid driver: ${ats}`);
   return driver;

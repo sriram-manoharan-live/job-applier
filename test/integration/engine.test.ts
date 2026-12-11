@@ -126,6 +126,24 @@ describe('apply with a fake driver', () => {
     expect(await state()).toMatchObject({ pendingQuestions: [{ key: 'who', label: expect.stringContaining('[REDACTED]') }] });
   });
 
+  it('does not call a form ready for review when the guard stops on anything but submit', async () => {
+    const driver: AtsDriver = {
+      ...fakeDriver('review'),
+      steps: async function* ({ page, guard }) {
+        yield filled('contact');
+        await page.evaluate(() => {
+          const { document } = globalThis as unknown as { document: { body: { insertAdjacentHTML(at: string, html: string): void } } };
+          document.body.insertAdjacentHTML('beforeend', '<button type="button">Sign up</button>');
+        });
+        await guard(page.getByRole('button', { name: 'Sign up' }), { kind: 'click' });
+      },
+    };
+    const run = await cli(fakeDeps(using(driver)).deps);
+    expect(run.code).toBe(1);
+    expect(run.result).toMatchObject({ status: 'error', step: 'contact' });
+    expect(await state()).toMatchObject({ session: { reviewReachedAt: null } });
+  });
+
   it('treats a guard stop as review and never presses the dangerous control', async () => {
     const run = await cli(fakeDeps(behaving('guard')).deps);
     expect(run.code).toBe(0);
@@ -295,18 +313,46 @@ describe('before the browser opens', () => {
 
   it('releases the lock when the browser cannot launch', async () => {
     const { deps, release } = fakeDeps({ launch: async () => { throw new Error('no chromium'); } });
-    expect((await cli(deps)).code).toBe(1);
+    const run = await cli(deps);
+    expect(run.result).toMatchObject({ appId, status: 'error', step: 'start', exitCode: 1 });
+    expect(run.stderr).toBe('no chromium\n');
     expect(release).toHaveBeenCalledOnce();
   });
 
-  it('reports the original error when cleanup also fails', async () => {
+  it('reports the original error first when cleanup also fails', async () => {
     const run = await cli(fakeDeps({
       launch: async () => { throw new Error('no chromium'); },
       acquireLock: async () => async () => { throw new Error('unlock failed'); },
     }).deps);
-    expect(run.code).toBe(1);
-    expect(run.stderr).toContain('no chromium');
+    expect(run.result).toMatchObject({ status: 'error', step: 'start', exitCode: 1 });
+    expect(run.stderr).toBe('no chromium\nCleanup failed: unlock failed\n');
+  });
+
+  it('keeps an unexpected failure as the error when cleanup also fails', async () => {
+    const run = await cli(fakeDeps({
+      launch: async () => ({
+        context: { pages: () => [], newPage: async () => { throw new Error('no window'); } },
+        close: async () => undefined,
+      }) as unknown as Awaited<ReturnType<EngineDeps['launch']>>,
+      acquireLock: async () => async () => { throw new Error('unlock failed'); },
+    }).deps);
+    expect(run.result).toMatchObject({ status: 'error', step: 'cli', exitCode: 1 });
+    expect(run.stderr).toContain('no window');
     expect(run.stderr).not.toContain('unlock failed');
+  });
+
+  it('reports an unreadable stored application as an error at resolve', async () => {
+    await cli(fakeDeps().deps, ['fill', url()]);
+    await writeFile(appFile('state.json'), '{}', { mode: 0o600 });
+    const run = await cli(fakeDeps().deps, ['review', appId]);
+    expect(run.result).toMatchObject({ status: 'error', step: 'resolve', exitCode: 1 });
+    expect(run.stderr).toBe('Invalid stored application state\n');
+  });
+
+  it('keeps an empty field label out of state and the summary', async () => {
+    const run = await cli(fakeDeps(scripted(filled('contact', ''), done)).deps);
+    expect(run.stderr).toContain('  contact: filled');
+    expect((await state())['fields']).toEqual([{ key: 'contact', step: 'contact', status: 'filled' }]);
   });
 
   it('reports a resolver failure at the resolve step', async () => {
@@ -356,7 +402,9 @@ describe('cleanup and interrupts', () => {
     expect(browser!.context.pages()).toHaveLength(0);
     expect(release).toHaveBeenCalledOnce();
     expect(process.listenerCount('SIGINT')).toBe(listeners);
-    expect(await state()).toMatchObject({ session: { endedAt: expect.any(String) } });
+    expect(await state()).toMatchObject({
+      lastResult: { status: 'error', step: 'contact' }, session: { endedAt: expect.any(String) },
+    });
   });
 
   it('closes a browser that finishes launching after an interrupt', async () => {
@@ -408,6 +456,7 @@ describe('stage commands', () => {
 describe('headed keep-alive', () => {
   it('stays alive after the JSON result until the window closes, with the session recorded', async () => {
     let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
+    const listeners = process.listenerCount('SIGINT');
     const { deps, release } = fakeDeps({
       keepAlive: true,
       launch: async (options) => (browser = await launchBrowser(options)),
@@ -421,6 +470,8 @@ describe('headed keep-alive', () => {
     await vi.waitFor(() => expect(out.write).toHaveBeenCalledOnce(), { timeout: 30_000 });
     expect(finished).toBe(false);
     expect(release).not.toHaveBeenCalled();
+    // The run's interrupt listener stays on through the review, beside the hold's own.
+    expect(process.listenerCount('SIGINT')).toBe(listeners + 2);
     const { session } = await state() as { session: Record<string, unknown> };
     expect(session).toEqual({
       id: expect.stringMatching(/^[0-9a-f-]{36}$/), pid: process.pid,
@@ -429,6 +480,7 @@ describe('headed keep-alive', () => {
     await browser!.context.pages()[0]!.close();
     expect(await running).toBe(0);
     expect(release).toHaveBeenCalledOnce();
+    expect(process.listenerCount('SIGINT')).toBe(listeners);
     expect(await state()).toMatchObject({ session: { endedAt: expect.any(String) } });
   });
 

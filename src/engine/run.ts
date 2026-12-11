@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
-import type { BrowserContext, Frame, Page } from 'playwright';
+import type { Frame, Page, Response } from 'playwright';
 import { detectChallenge } from '../browser/challenge.ts';
 import { createActionGuard, GuardStop } from '../browser/guard.ts';
-import { launchBrowser, type BrowserOptions } from '../browser/launcher.ts';
+import { launchBrowser } from '../browser/launcher.ts';
 import { captureScreenshot } from '../browser/screenshots.ts';
 import type { CommandOutcome } from '../cli/commands/types.ts';
+import { redactText } from '../cli/result.ts';
 import { detect } from '../detect/index.ts';
 import { loadDriver } from '../drivers/registry.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
@@ -37,7 +38,7 @@ export interface EngineDeps {
   detect: typeof detect;
   loadDriver: (ats: AtsName) => Promise<AtsDriver | undefined>;
   acquireLock: (hostname: string, mode: RunMode) => Promise<ReleaseLock>;
-  launch: (options: BrowserOptions) => Promise<{ context: BrowserContext; close: () => Promise<void> }>;
+  launch: typeof launchBrowser;
   home: () => Promise<HomePaths>;
   fingerprint: (profile: LoadedProfile) => Promise<string>;
   waitForClose: typeof waitForClose;
@@ -92,7 +93,12 @@ export async function run(input: string, options: RunOptions, overrides: Partial
   const deps = { ...defaults, ...overrides };
   let target: AtsTarget;
   if (appIdSchema.safeParse(input).success) {
-    const state = await new ApplicationStore(await deps.home()).load(input);
+    let state: ApplicationState | undefined;
+    try {
+      state = await new ApplicationStore(await deps.home()).load(input);
+    } catch (error) {
+      return { kind: 'error', step: 'resolve', message: messageOf(error) };
+    }
     if (!state) return { kind: 'error', step: 'resolve', message: 'No stored application has that ID' };
     target = state.target;
   } else {
@@ -137,7 +143,12 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
       try {
         await endSession(current);
       } finally {
-        await release();
+        try {
+          await release();
+        } finally {
+          // Listening until the lock is released keeps a second interrupt from killing cleanup midway.
+          stopListening();
+        }
       }
     }
   };
@@ -150,7 +161,6 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
   };
   const stopListening = () => { for (const signal of signals) process.removeListener(signal, interrupt); };
   for (const signal of signals) process.on(signal, interrupt);
-  let held = false;
   let outcome: CommandOutcome | undefined;
   try {
     // Detection alone records nothing.
@@ -161,23 +171,29 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
         return outcome = { kind: 'error', appId: current.appId, step: 'start', message: messageOf(error) };
       }
     }
-    browser = await deps.launch({ headless: options.headless, handleSignals: false });
+    try {
+      browser = await deps.launch({ headless: options.headless, handleSignals: false });
+    } catch (error) {
+      return outcome = { kind: 'error', appId: current.appId, step: 'start', message: messageOf(error) };
+    }
     const page = browser.context.pages()[0] ?? await browser.context.newPage();
-    const stopped = (): CommandOutcome => ({ kind: 'error', step: current.step, message: 'Interrupted: the browser was closed.' });
-    outcome = interrupted ? stopped() : await visit(current, page).catch((error: unknown) => failed(current, page, error));
-    // The driver may still have finished its step: an interrupt wins.
-    if (interrupted) outcome = stopped();
+    let reached = interrupted ? undefined : await visit(current, page).catch((error: unknown) => failed(current, page, error));
+    // The driver may still have finished its step: an interrupt wins, and the record says so.
+    if (interrupted || !reached) {
+      reached = { kind: 'error', step: current.step, message: 'Interrupted: the browser was closed.' };
+      await record(current, { lastResult: { status: 'error', step: current.step } }).catch(ignore);
+    }
+    outcome = reached;
     if (current.app) outcome.screenshotDir = current.app.screenshots;
     outcome.appId = current.appId;
     if (outcome.kind === 'review' && options.until === 'review' && (deps.keepAlive ?? !options.headless)) {
-      held = true;
-      stopListening();
+      // The interrupt listener stays on: an interrupt during review closes the browser, which ends the hold.
       outcome.hold = deps.waitForClose(browser.context).finally(close);
     }
     return outcome;
   } finally {
-    if (!held) {
-      stopListening();
+    // A held run closes when its window does.
+    if (!outcome?.hold) {
       // A failure while closing must not replace the result already reached; without one, the
       // original error is the one to report.
       await close().catch((error: unknown) => {
@@ -209,16 +225,17 @@ async function openApplication({ options, deps, target, appId }: Run): Promise<A
   // Earlier runs keep their screenshots, so numbering carries on after them.
   const numbers = (await readdir(screenshots)).map((name) => Number.parseInt(name, 10)).filter(Number.isInteger);
   logger.info({ step: 'start', status: 'started', url: target.applyUrl });
-  const { text: redact } = createRedactor(stringLeaves(options.profile));
+  const sensitive = stringLeaves(options.profile);
+  const redactor = createRedactor(sensitive);
+  const redact = (text: string) => redactText(text, redactor.text, sensitive);
   return { store, state, logger, directory, screenshots, sequence: Math.max(0, ...numbers), redact };
 }
 
 async function visit(current: Run, page: Page): Promise<CommandOutcome> {
   const { deps, target, options } = current;
   current.step = 'open';
-  const response = await page.goto(target.applyUrl);
-  const challenge = await detectChallenge(page, response);
-  if (challenge) return stopBlocked(current, page, challenge, 'The site asked for something only you can do.');
+  const challenged = await stopOnChallenge(current, page, await page.goto(target.applyUrl));
+  if (challenged) return challenged;
   current.step = 'detect';
   const found = await deps.detect(page, { expected: target });
   if (found.kind !== 'detected') return stopUnsupported(current, page, found.detail);
@@ -245,8 +262,8 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
     if (result.kind === 'review') return reachReview(current, page);
     if (result.kind === 'needs-input') return needsInput(current, page, result);
     await saveStep(current, page, result);
-    const challenge = await detectChallenge(page);
-    if (challenge) return stopBlocked(current, page, challenge, 'The site asked for something only you can do.');
+    const challenged = await stopOnChallenge(current, page);
+    if (challenged) return challenged;
   }
   throw new Error('The driver stopped before reaching review');
 }
@@ -270,12 +287,14 @@ async function saveStep(current: Run, page: Page, result: Extract<StepResult, { 
   await screenshot(current, page, step);
   // Only these keys are kept: a driver cannot smuggle a value into state through an extra one.
   const fields: FieldStatus[] = result.fields.map(({ key, label, status }) =>
-    ({ key: redact(key), step, status, ...(label !== undefined && { label: redact(label) }) }));
-  if (!app.state.completedSteps.includes(step)) {
+    ({ key: redact(key), step, status, ...(label ? { label: redact(label) } : {}) }));
+  if (app.state.completedSteps.includes(step)) {
+    // Completing a step twice keeps the first fields, so a repeat replaces them here.
+    await record(current, { fields: [...app.state.fields.filter((field) => field.step !== step), ...fields] });
+  } else {
     await record(current, { currentStep: step });
     app.state = await app.store.completeStep(appId, { step, nextStep: `after:${step}`, fields });
   }
-  await record(current, { fields: [...app.state.fields.filter((field) => field.step !== step), ...fields] });
   for (const field of fields) app.logger.info({ step, fieldKey: field.key, status: field.status });
   app.logger.info({ step, status: 'done' });
 }
@@ -285,28 +304,35 @@ async function needsInput(
 ): Promise<CommandOutcome> {
   const { step } = current;
   // Filling always has an application record.
-  const { redact } = current.app!;
-  const questions = result.questions.map((question) => ({ ...question, label: redact(question.label) }));
+  const app = current.app!;
+  const questions = result.questions.map((question) => ({ ...question, label: app.redact(question.label) }));
   await screenshot(current, page, step);
   await record(current, { pendingQuestions: questions, lastResult: { status: 'needs-input', step } });
-  current.app?.logger.warn({ step, status: 'blocked', msg: 'needs input' });
+  app.logger.warn({ step, status: 'blocked', msg: 'needs input' });
   return { kind: 'needs-input', step, pendingQuestions: questions };
 }
 
-async function stopBlocked(current: Run, page: Page, reason: BlockedReason, detail: string): Promise<CommandOutcome> {
+/** Screenshots, records and logs a run that cannot go on. */
+async function halt(current: Run, page: Page, status: 'blocked' | 'unsupported', msg: string): Promise<void> {
   const { step } = current;
-  await screenshot(current, page, `${step}-blocked`);
-  await record(current, { lastResult: { status: 'blocked', step } });
-  current.app?.logger.warn({ step, status: 'blocked', msg: `${reason}: ${detail}` });
-  return blocked(step, reason, detail);
+  await screenshot(current, page, `${step}-${status}`);
+  await record(current, { lastResult: { status, step } });
+  current.app?.logger.warn({ step, status: status === 'blocked' ? 'blocked' : 'failed', msg });
+}
+
+async function stopBlocked(current: Run, page: Page, reason: BlockedReason, detail: string): Promise<CommandOutcome> {
+  await halt(current, page, 'blocked', `${reason}: ${detail}`);
+  return blocked(current.step, reason, detail);
+}
+
+async function stopOnChallenge(current: Run, page: Page, response?: Response | null): Promise<CommandOutcome | undefined> {
+  const challenge = await detectChallenge(page, response);
+  return challenge && stopBlocked(current, page, challenge, 'The site asked for something only you can do.');
 }
 
 async function stopUnsupported(current: Run, page: Page, detail: string): Promise<CommandOutcome> {
-  const { step } = current;
-  await screenshot(current, page, `${step}-unsupported`);
-  await record(current, { lastResult: { status: 'unsupported', step } });
-  current.app?.logger.warn({ step, status: 'failed', msg: detail });
-  return { kind: 'unsupported', step, message: detail };
+  await halt(current, page, 'unsupported', detail);
+  return { kind: 'unsupported', step: current.step, message: detail };
 }
 
 /** R16: a full-page screenshot and a summary of labels and statuses, never values. */
@@ -329,10 +355,13 @@ async function reachReview(current: Run, page: Page): Promise<CommandOutcome> {
   return { kind: 'review', step, message: ['Ready for review. Fields:', ...summary].join('\n') };
 }
 
-/** A guard stop means the driver reached a control only the candidate may use: that is review. */
+/**
+ * A refused submit means the driver reached the control only the candidate may use: that is review.
+ * Any other guard stop (an unverifiable target, an account control) leaves the form unfinished.
+ */
 async function failed(current: Run, page: Page, error: unknown): Promise<CommandOutcome> {
   const { app, step } = current;
-  if (error instanceof GuardStop) return reachReview(current, page);
+  if (error instanceof GuardStop && error.actionClass === 'submit') return reachReview(current, page);
   const message = messageOf(error);
   app?.logger.error({ step, status: 'failed', msg: message });
   // Recording the failure is best effort: the original error is the one to report.
