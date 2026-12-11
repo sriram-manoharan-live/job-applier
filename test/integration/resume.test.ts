@@ -12,7 +12,7 @@ import { main } from '../../src/cli/main.ts';
 import { loadDriver } from '../../src/drivers/registry.ts';
 import type { EngineDeps } from '../../src/engine/run.ts';
 import { ensureHome } from '../../src/home/layout.ts';
-import { applicationId, ApplicationStore } from '../../src/state/index.ts';
+import { applicationId, ApplicationLockBusy, ApplicationStore } from '../../src/state/index.ts';
 import type { AtsDriver, AtsTarget, RunContext } from '../../src/types.ts';
 import { fakeDriver, noticeOptions } from '../fixtures/fake-driver/driver.ts';
 import { syntheticProfile } from '../unit/profile/fixture.ts';
@@ -131,6 +131,29 @@ describe('needs-input and resume', () => {
     expect(deps.launch).not.toHaveBeenCalled();
   });
 
+  it('does not ask again for answers saved by a resume whose run then stopped', async () => {
+    await cli(setup(), [url()]);
+    const busy = setup();
+    busy.acquireLock.mockRejectedValue(new ApplicationLockBusy());
+    const stopped = await cli(busy, ['resume', appId, '--answers', await answersFile({ 'notice period': 'Two weeks' })]);
+    expect(stopped.result).toMatchObject({ status: 'error', step: 'lock' });
+    expect(await state()).toMatchObject({ pendingQuestions: [question] });
+
+    // Another stop, then the same answers file again: the saved answer is used, not asked for.
+    expect((await cli(busy, ['resume', appId])).result).toMatchObject({ step: 'lock' });
+    const again = await cli(setup(), ['resume', appId, '--answers', await answersFile({ 'notice period': 'One month' })]);
+    expect(again.code).toBe(0);
+    expect(again.result).toMatchObject({ status: 'review' });
+    expect((await profile()).answers).toEqual({ 'notice period': 'Two weeks' });
+  });
+
+  it('reports an invalid answer as an outcome of the application', async () => {
+    await cli(setup(), [url()]);
+    const run = await cli(setup(), ['resume', appId, '--answers', await answersFile({ 'notice period': 'a year' })]);
+    expect(run.result).toMatchObject({ appId, status: 'error', step: 'resume' });
+    expect(run.stderr).toBe('Answer for "notice period" must be one of the listed options\n');
+  });
+
   it('saves nothing when the answers file is invalid', async () => {
     await cli(setup(), [url()]);
     const deps = setup();
@@ -169,6 +192,8 @@ describe('needs-input and resume', () => {
     await writeFile(path.join(home, 'resume.pdf'), '%PDF-1.4 other', { mode: 0o600 });
     const changed = await cli(deps, ['resume', appId], '1\n');
     expect([changed.code, changed.stderr]).toEqual([1, 'Application profile changed\n']);
+    // An outcome of this application, not a CLI usage error.
+    expect(changed.result).toMatchObject({ appId, status: 'error', step: 'resume' });
 
     await new ApplicationStore(await ensureHome(home)).update(appId, { finished: true });
     await writeFile(path.join(home, 'resume.pdf'), '%PDF-1.4 fake', { mode: 0o600 });

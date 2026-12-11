@@ -26,6 +26,9 @@ describe('checkAnswer', () => {
     [q('checkbox'), false, false],
     [q('checkbox', { options: [] }), 'no', false],
     [q('date'), '2024-02-29', '2024-02-29'],
+    [q('text'), 5, '5'],
+    [q('select', { options: ['0', '1'] }), 1, '1'],
+    [q('multiselect', { options: ['1', '2'] }), [2], ['2']],
     [q('text', { required: false }), '  ', undefined],
     [q('multiselect', { required: false }), [], undefined],
   ])('accepts %o', async (question, raw, value) => {
@@ -34,12 +37,12 @@ describe('checkAnswer', () => {
 
   it.each<[PendingQuestion, unknown]>([
     [q('text'), ''],
-    [q('text'), 5],
+    [q('text'), Number.NaN],
     [q('select', { options: ['A'] }), 'B'],
-    [q('select', { options: ['A'] }), 1],
+    [q('select', { options: ['A'] }), true],
     [q('select', { options: ['+', '-'] }), '*'],
     [q('select', { options: ['A.', 'a'] }), 'A!'],
-    [q('multiselect'), [3]],
+    [q('multiselect'), [true]],
     [q('checkbox'), 'maybe'],
     [q('checkbox'), 1],
     [q('date'), '2023-02-29'],

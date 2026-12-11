@@ -21,7 +21,9 @@ function describe(question: PendingQuestion): string {
 function chosen(question: PendingQuestion, line: string): unknown {
   const { options, type } = question;
   const several = type === 'multiselect' || (type === 'checkbox' && !!options?.length);
-  const pick = (entry: string) => /^\d+$/.test(entry) ? options?.[Number(entry) - 1] ?? entry : entry;
+  // An option's own text wins over a position, so options such as "0" or "2" stay selectable by name.
+  const pick = (entry: string) =>
+    !options?.includes(entry) && /^\d+$/.test(entry) ? options?.[Number(entry) - 1] ?? entry : entry;
   // An option may itself contain a comma, so the whole line is tried as one option first.
   if (!several || options?.includes(line.trim())) return options?.length ? pick(line.trim()) : line;
   return line.split(',').map((entry) => entry.trim()).filter(Boolean).map(pick);

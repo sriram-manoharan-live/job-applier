@@ -16,6 +16,11 @@ export class AnswerError extends Error {}
 
 const booleans = new Map([['true', true], ['yes', true], ['y', true], ['false', false], ['no', false], ['n', false]]);
 
+const textual = (raw: unknown): unknown => {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+  return Array.isArray(raw) ? raw.map(textual) : raw;
+};
+
 const isBlank = (raw: unknown) =>
   (typeof raw === 'string' && raw.trim() === '') || (Array.isArray(raw) && raw.length === 0);
 
@@ -53,7 +58,9 @@ async function file(question: PendingQuestion, raw: unknown): Promise<string> {
 }
 
 /** The value to save, or `undefined` when an optional question is left blank. */
-export async function checkAnswer(question: PendingQuestion, raw: unknown): Promise<AnswerValue | undefined> {
+export async function checkAnswer(question: PendingQuestion, input: unknown): Promise<AnswerValue | undefined> {
+  // JSON answers files may give numbers, such as years of experience, without quotes.
+  const raw = textual(input);
   if (isBlank(raw)) return question.required ? fail(question, 'is required') : undefined;
   const { type, options } = question;
   const many = type === 'multiselect' || (type === 'checkbox' && !!options?.length);

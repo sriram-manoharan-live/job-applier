@@ -14,6 +14,11 @@ function io(typed: string) {
 }
 
 describe('promptAnswers', () => {
+  it('selects an option by its own text before its position', async () => {
+    const answers = await promptAnswers([q('years', 'select', { options: ['0', '1', '2'] })], io('1\n'));
+    expect(answers).toEqual([{ key: 'years', value: '1' }]);
+  });
+
   it('reads choices by number or text, free text, yes/no and skips', async () => {
     const terminal = io('2\n1, c\nSalt, pepper\nyes\n\n2024-01-02\n1\n');
     const answers = await promptAnswers([

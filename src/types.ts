@@ -82,7 +82,9 @@ export interface RunContext {
   /**
    * Set when `apply resume` continues a stored application. The browser is new: a driver may skip
    * `completedSteps` only if the ATS itself kept them (a saved draft); otherwise it refills them,
-   * which is safe because repeating a step is idempotent (R23). `step` is where the run stopped.
+   * which is safe because repeating a step is idempotent (R23). Decide by `completedSteps`: `step`
+   * is the step that asked for input, or for a killed run only the checkpoint after the last
+   * completed step (`after:<step>`), not the step that was interrupted.
    */
   resume?: { step: string; completedSteps: readonly string[] };
 }
