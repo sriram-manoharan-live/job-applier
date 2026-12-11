@@ -169,6 +169,15 @@ describe("redaction in context", () => {
     expect(overlapping).toMatchObject({ msg: "[REDACTED]" });
   });
 
+  it("checks for credentials again after URL canonicalization", () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    logger.addSecret("https://example.test/FixturePass9!Example");
+    const url = "https://example.test/extra/%252e%252e/FixturePass9!Example";
+    logger.info({ step: "open", url, msg: url });
+    expect(JSON.parse(sink.lines[0]!)).toMatchObject({ url: REDACTED, msg: REDACTED });
+  });
+
   it("cleans URLs and encodings in step and fieldKey too", () => {
     const sink = memorySink();
     createLogger({ sink }).info({
@@ -333,8 +342,10 @@ describe("sinks", () => {
     expect(spy.mock.calls[2]?.[0]).toBe(
       `step log write failed: cannot write ${REDACTED}\n`,
     );
-    const credential = "FixturePass9!Example";
-    const secretSink = createLogger({ sink: { write() { throw new Error(`sink: ${credential}`); } } });
+    const credential = "Fixture#Pass9!Example";
+    const secretSink = createLogger({
+      sink: { write() { throw new Error(`sink: ${encodeURIComponent(credential)}`); } },
+    });
     secretSink.addSecret(credential);
     secretSink.info({ step: "e" });
     expect(spy.mock.calls[3]?.[0]).toBe(`step log write failed: ${REDACTED}\n`);

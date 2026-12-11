@@ -84,7 +84,7 @@ export function createLogger(options: LoggerOptions): Logger {
     return containsSecret(decoded) ? REDACTED : sanitizeUrlsInText(decoded);
   };
   const free = (s: unknown): string => text(clean(s, sanitizeUrlsInText));
-  const path = (s: string): string => cap(redactor.path(s));
+  const path = (s: string): string => containsSecret(s) ? REDACTED : cap(redactor.path(s));
   let sinkFailed = false;
 
   const emit = (lvl: LogLevel, event: LogEvent): void => {
@@ -119,7 +119,7 @@ export function createLogger(options: LoggerOptions): Logger {
         sinkFailed = true;
         const why = err instanceof Error ? err.message : String(err);
         try {
-          process.stderr.write(`step log write failed: ${text(why)}\n`);
+          process.stderr.write(`step log write failed: ${free(why)}\n`);
         } catch {
           // stderr closed: nothing left to report to.
         }
