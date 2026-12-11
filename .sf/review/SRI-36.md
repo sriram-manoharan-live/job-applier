@@ -1,0 +1,7 @@
+- [medium] src/fill/match/tables.ts:11 — Option normalization collapses distinct values, so `>=5 years` selects `>5 years`, `-5` selects `5`, and `＋1` selects `1` — Preserve meaningful operators and signs through Unicode normalization, and add regression tests for these false matches.
+- [medium] src/fill/match/option.ts:38 — Any overlap with an inactive class is treated as a word collision, so `CA` against `['CA', 'California']` in the state domain returns `ambiguous` despite the unique exact match — Distinguish actual word collisions from codes shared across domains, and test exact-match precedence in both geographic domains.
+- [medium] src/fill/match/question.ts:47 — A missing `phoneType` is assumed to be mobile, and `Non-mobile` also passes the regex, so a mobile-only field can receive a number of unknown or incompatible type — Require an explicit recognized mobile type and fall back to a saved answer or `unknown` otherwise.
+- [medium] src/fill/match/tables.ts:24 — Driver extensions cannot map labels to valid work-authorization fields such as `workAuthorization.authorizedIndia` because validation checks only declared keys and ignores the schema’s catchall — Support the work-authorization catchall and test that a parsed profile can match an extended field containing `false`.
+- [medium] src/fill/match/data/option-classes.json:19 — Equating `Great Britain` with the `United Kingdom` can select `Great Britain` for a UK address in Northern Ireland — Remove the alias from the default class and add a no-match regression.
+
+VERDICT: CHANGES
