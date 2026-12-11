@@ -28,6 +28,11 @@ export interface LiveSession {
   isAlive: (pid: number) => boolean;
   /** One submission at a time. */
   busy: boolean;
+  /**
+   * Set once a driver has asked for the submit token, so the click may have happened. From then on this
+   * window never clicks again, even when the outcome was an error or could not be recorded.
+   */
+  spent: boolean;
 }
 
 type AuditOutcome = 'submitted' | 'blocked' | 'error';
@@ -49,6 +54,7 @@ function singleUse(live: LiveSession): SubmitContext['authorize'] {
   return async (target: Locator, operation = 'click'): Promise<SubmitAuthorization> => {
     if (used) throw new Error('A submission authorization can only be requested once');
     used = true;
+    live.spent = true;
     return live.authority.issue(target, operation);
   };
 }
@@ -67,6 +73,10 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
       current: { id: live.sessionId, pid: process.pid },
     });
     if (why) return await refuse(live, why);
+    // Even when the state could not say so: the click may have happened.
+    if (live.spent) {
+      return await refuse(live, 'A submission was already attempted in this window: check the page, and start a new run if it was not sent.');
+    }
     const { driver } = live;
     if (!driver.submitApplication) return await refuse(live, 'This application system has no automatic submit: click Submit in the open window.');
     // Mail only counts if it arrived after the click.

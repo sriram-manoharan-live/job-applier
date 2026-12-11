@@ -48,7 +48,7 @@ function liveWith(submitApplication: AtsDriver['submitApplication'], extra: Part
   const live: LiveSession = {
     sessionId, appId, target, mode: 'live', profile: {}, driver, context: { appId } as RunContext,
     authority: { issue, consume: vi.fn() } as never, store, home, emailClient: emailFrom('fake-orca'),
-    now: () => new Date('2026-12-09T11:59:00.000Z'), isAlive: () => true, busy: false, ...overrides,
+    now: () => new Date('2026-12-09T11:59:00.000Z'), isAlive: () => true, busy: false, spent: false, ...overrides,
   };
   return { live, issue };
 }
@@ -128,13 +128,34 @@ describe('attemptSubmit', () => {
     expect((await outcomes()).at(-1)).toBe('error');
   });
 
+  it('never clicks twice once the token was handed out, whatever the first attempt ended in', async () => {
+    for (const ending of ['throws', 'failed'] as const) {
+      const submit = vi.fn(async ({ authorize }: SubmitContext): Promise<SubmitResult> => {
+        await authorize(locator);
+        if (ending === 'throws') throw new Error('Timed out waiting for the confirmation page');
+        return { kind: 'failed', detail: 'No confirmation shown.' };
+      });
+      const { live, issue } = liveWith(submit);
+      expect(await attemptSubmit(live, right, noAnswer)).toMatchObject({ kind: 'error' });
+      expect(live.spent).toBe(true);
+      expect(await attemptSubmit(live, right, noAnswer)).toMatchObject({ kind: 'blocked', message: expect.stringContaining('already attempted') });
+      expect(submit).toHaveBeenCalledOnce();
+      expect(issue).toHaveBeenCalledOnce();
+    }
+    expect(await outcomes()).toEqual(['error', 'blocked', 'error', 'blocked']);
+  });
+
   it('reports a failure to record the submission, after the audit entry is written', async () => {
-    const { live } = liveWith(async () => ({ kind: 'submitted' }));
+    const { live } = liveWith(async ({ authorize }) => { await authorize(locator); return { kind: 'submitted' }; });
     vi.spyOn(store, 'update').mockRejectedValueOnce(new Error('disk full'));
     expect(await attemptSubmit(live, right, noAnswer)).toEqual({ kind: 'error', step: 'submit', message: 'disk full' });
     expect(await outcomes()).toEqual(['submitted']);
+    // The state still says unfinished, but this window will not click again.
+    expect(await store.load(appId)).toMatchObject({ finished: false });
+    expect(await attemptSubmit(live, right, noAnswer)).toMatchObject({ kind: 'blocked', message: expect.stringContaining('already attempted') });
+    const other = liveWith(async () => ({ kind: 'submitted' }));
     vi.spyOn(store, 'load').mockRejectedValueOnce('not an error');
-    expect(await attemptSubmit(live, right, noAnswer)).toMatchObject({ message: 'Submitting failed.' });
+    expect(await attemptSubmit(other.live, right, noAnswer)).toMatchObject({ message: 'Submitting failed.' });
   });
 });
 

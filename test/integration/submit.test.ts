@@ -261,6 +261,7 @@ describe('a real profile', () => {
       const held = await holding();
       await vi.waitFor(async () =>
         expect(await readFile(path.join(home, 'applications', appId, 'steps.log'), 'utf8')).toContain('control channel'));
+      expect(held.stderr()).toContain('apply submit cannot reach this window (Another session already controls this application)');
       expect(await held.close()).toBe(0);
     } finally {
       await new Promise<void>((resolve) => squatter.close(() => resolve()));

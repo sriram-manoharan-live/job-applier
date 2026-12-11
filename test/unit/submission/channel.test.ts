@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -69,6 +69,19 @@ describe('the channel', () => {
     await serving(async () => ({ kind: 'review', step: 's' }));
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect((await stat(path.dirname(file))).mode & 0o777).toBe(0o700);
+  });
+
+  it('tightens a run folder that is open to others, and refuses one that is not a real folder', async () => {
+    await mkdir(path.dirname(file), { recursive: true });
+    await chmod(path.dirname(file), 0o777);
+    await serving(async () => ({ kind: 'review', step: 's' }));
+    expect((await stat(path.dirname(file))).mode & 0o777).toBe(0o700);
+    await Promise.all(channels.splice(0).map((channel) => channel.close()));
+    await rm(path.dirname(file), { recursive: true });
+    const elsewhere = await mkdtemp(path.join(tmpdir(), 'ja-el-'));
+    await symlink(elsewhere, path.dirname(file));
+    await expect(openChannel(file, async () => ({ kind: 'review', step: 's' }))).rejects.toThrow('is not a folder of this user');
+    await rm(elsewhere, { recursive: true, force: true });
   });
 
   it('relays the session\'s questions to the client, and its answers back', async () => {

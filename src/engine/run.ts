@@ -236,11 +236,13 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
   const live: LiveSession = {
     sessionId: app.state.session!.id, appId, target, mode: options.mode, profile: options.profile, driver, context: running,
     authority: current.authority, store: app.store, home: await deps.home(), emailClient: deps.emailClient,
-    now: deps.now, isAlive: deps.isAlive, busy: false,
+    now: deps.now, isAlive: deps.isAlive, busy: false, spent: false,
   };
   const channel = await openChannel(socketPath(live.home.root, appId), (request, ask) => attemptSubmit(live, request, ask))
     .catch((error: unknown) => {
       app.logger.warn({ step: 'review', status: 'failed', msg: `control channel: ${messageOf(error)}` });
+      // Otherwise `apply submit` would later say no session is open while this window still is.
+      options.io?.output.write(`apply submit cannot reach this window (${messageOf(error)}). Submit from this terminal or the window itself.\n`);
     });
   const prompting = options.io?.isTTY ? promptSubmit(live, options.io, closed).catch(ignore) : undefined;
   await closed;
