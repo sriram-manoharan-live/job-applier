@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildOptionClasses, buildSynonymIndex, defaultTables, getProfileValue,
+  matchOption, matchQuestion, mergeOptionClasses, mergeSynonyms,
+} from '../../../../src/fill/match/index.ts';
+import optionClasses from '../../../../src/fill/match/data/option-classes.json' with { type: 'json' };
+import synonyms from '../../../../src/fill/match/data/synonyms.json' with { type: 'json' };
+import { parseProfile } from '../../../../src/profile/load.ts';
+import { normalizeQuestionKey } from '../../../../src/profile/normalize.ts';
+import { syntheticProfile } from '../../profile/fixture.ts';
+
+const profileWith = (overrides: Record<string, unknown> = {}) =>
+  parseProfile(syntheticProfile(overrides), '/tmp/profile.json');
+
+const full = profileWith({
+  preferredName: 'Tay',
+  pronouns: 'they/them',
+  phoneType: 'Mobile',
+  address: { line1: 'Unit 7', line2: 'Floor 2', city: 'Springfield', state: 'NY', postalCode: '00000', country: 'US' },
+  links: { linkedin: 'example.com/in', github: 'example.com/gh', website: 'example.org' },
+  location: 'Springfield',
+  gpa: '3.5',
+});
+
+type Kind = (typeof optionClasses)[number]['kind'];
+const domainFor = (kind: Kind) => (kind === 'country' || kind === 'state' ? { domain: kind as 'country' | 'state' } : {});
+
+const labelCases = synonyms.flatMap(({ path, labels }) => labels.map((label) => ({ path, label })));
+const pairCases = optionClasses.flatMap(({ kind, members }) =>
+  members.flatMap((a) => members.filter((b) => b !== a).map((b) => ({ kind: kind as Kind, a, b }))),
+);
+
+describe('synonym table', () => {
+  it.each(labelCases)('$label -> $path', ({ path, label }) => {
+    for (const variant of [label, `${label} *`, `  ${label.toUpperCase()}: `]) {
+      expect(matchQuestion(variant, full)).toEqual({ kind: 'path', path });
+    }
+  });
+
+  it('covers every entry, with no label claimed by two paths', () => {
+    expect(new Set(labelCases.map((c) => c.path)).size).toBe(synonyms.length);
+    for (const paths of defaultTables.synonyms.values()) expect(paths.size).toBe(1);
+  });
+});
+
+describe('option classes', () => {
+  it.each(pairCases)('$kind: $a matches $b', ({ kind, a, b }) => {
+    expect(matchOption(a, ['Something else', b], domainFor(kind))).toEqual({ kind: 'option', option: b, index: 1 });
+  });
+
+  it('covers every class, and no member sits in two classes of one kind', () => {
+    expect(defaultTables.optionClasses).toHaveLength(optionClasses.length);
+    for (const { kind, members } of optionClasses) expect(members.length, kind).toBeGreaterThan(1);
+    const keys = optionClasses.flatMap((c) => c.members.map((m) => `${c.kind}:${normalizeQuestionKey(m)}`));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe('matchOption', () => {
+  it('folds a decline value to the decline option', () => {
+    const options = ['Male', 'Female', "I don't wish to answer"];
+    expect(matchOption('Decline to self-identify', options)).toEqual({ kind: 'option', option: options[2], index: 2 });
+  });
+
+  it('folds booleans', () => {
+    expect(matchOption(true, ['Yes', 'No'])).toMatchObject({ index: 0 });
+    expect(matchOption(false, ['Yes', 'No'])).toMatchObject({ index: 1 });
+    expect(matchOption('Y', ['No', 'Yes'])).toMatchObject({ index: 1 });
+  });
+
+  it('prefers an exact option over a class member', () => {
+    expect(matchOption('Male', ['Man', 'Male'])).toMatchObject({ index: 1 });
+  });
+
+  it('is ambiguous when two options are equally good', () => {
+    const declines = ['Prefer not to say', "I don't wish to answer"];
+    expect(matchOption('Decline to self-identify', declines)).toEqual({ kind: 'ambiguous', candidates: declines });
+    expect(matchOption('Male', ['Male', 'male *'])).toEqual({ kind: 'ambiguous', candidates: ['Male', 'male *'] });
+  });
+
+  it.each([
+    ['Purple', ['Male', 'Female']],
+    ['', ['', 'Yes']],
+    ['Yes', []],
+    ['Norway', ['Yes', 'No']],
+    ['Indiana', ['In', 'Out']],
+  ])('returns none for %j', (value, options) => {
+    expect(matchOption(value, options)).toEqual({ kind: 'none' });
+  });
+
+  it('reads codes only as codes inside a domain', () => {
+    expect(matchOption('NO', ['False', 'Norway'], { domain: 'country' })).toMatchObject({ option: 'Norway' });
+    expect(matchOption('CA', ['Canada', 'California'], { domain: 'state' })).toMatchObject({ option: 'California' });
+    expect(matchOption('Male', ['Man'], { domain: 'state' })).toEqual({ kind: 'none' });
+  });
+
+  it('uses merged option classes without changing the defaults', () => {
+    const tables = mergeOptionClasses(defaultTables, [
+      { kind: 'gender', members: ['Male', 'Cis man'] },
+      { kind: 'country', members: ['Iceland', 'IS'] },
+    ]);
+    expect(matchOption('Man', ['Cis man'], { tables })).toMatchObject({ index: 0 });
+    expect(matchOption('IS', ['Iceland'], { tables, domain: 'country' })).toMatchObject({ index: 0 });
+    expect(matchOption('Man', ['Cis man'])).toEqual({ kind: 'none' });
+  });
+
+  it('rejects a class that joins two classes, and invalid data', () => {
+    expect(() => mergeOptionClasses(defaultTables, [{ kind: 'boolean', members: ['Yes', 'No'] }])).toThrow(/join/);
+    expect(() => buildOptionClasses([{ kind: 'nope', members: ['a'] }])).toThrow();
+    expect(() => buildSynonymIndex([{ path: 'gpa', labels: ['?'] }])).toThrow();
+  });
+});
+
+describe('matchQuestion answers fallback', () => {
+  const label = 'How did you hear about us?';
+
+  it('uses the answer stored under the normalized key', () => {
+    const key = normalizeQuestionKey(label);
+    const profile = profileWith({ answers: { [key]: 'A friend', howDidYouHearAboutUs: 'old' } });
+    expect(matchQuestion(label, profile)).toEqual({ kind: 'answer', answerKey: key });
+  });
+
+  it.each(['howDidYouHearAboutUs', 'How did you hear about us?'])('finds the stored key %j', (stored) => {
+    const profile = profileWith({ answers: { [stored]: 'A friend' } });
+    expect(matchQuestion(label, profile)).toEqual({ kind: 'answer', answerKey: stored });
+  });
+
+  it('splits acronyms in camelCase keys', () => {
+    const profile = profileWith({ answers: { isUSCitizen: false } });
+    expect(matchQuestion('Is US citizen', profile)).toEqual({ kind: 'answer', answerKey: 'isUSCitizen' });
+  });
+
+  it('is ambiguous when two stored keys normalize alike', () => {
+    const profile = profileWith({ answers: { howDidYouHearAboutUs: 'a', 'How did you hear about us': 'b' } });
+    expect(matchQuestion(label, profile)).toEqual({
+      kind: 'ambiguous', candidates: ['howDidYouHearAboutUs', 'How did you hear about us'],
+    });
+  });
+
+  it.each(['Favourite colour', '', ' * ', 'constructor'])('returns unknown for %j', (unknown) => {
+    expect(matchQuestion(unknown, full)).toEqual({ kind: 'unknown' });
+  });
+
+  it('treats blank and empty answers as missing', () => {
+    const profile = profileWith({ answers: { 'favourite colour': ' ', 'favourite food': [] } });
+    expect(matchQuestion('Favourite colour', profile)).toEqual({ kind: 'unknown' });
+    expect(matchQuestion('Favourite food', profile)).toEqual({ kind: 'unknown' });
+  });
+
+  it('falls back to answers when a synonym path has no value', () => {
+    expect(matchQuestion('GitHub', profileWith())).toEqual({ kind: 'unknown' });
+    expect(matchQuestion('GitHub', profileWith({ links: { github: '' } }))).toEqual({ kind: 'unknown' });
+    const answered = profileWith({ answers: { github: 'example.com/gh' } });
+    expect(matchQuestion('GitHub', answered)).toEqual({ kind: 'answer', answerKey: 'github' });
+  });
+
+  it('is ambiguous when a label is claimed by two paths', () => {
+    const tables = mergeSynonyms(defaultTables, [{ path: 'address.city', labels: ['Location'] }]);
+    expect(matchQuestion('Location', full, tables)).toEqual({
+      kind: 'ambiguous', candidates: ['location', 'address.city'],
+    });
+    expect(matchQuestion('Location', full)).toEqual({ kind: 'path', path: 'location' });
+  });
+});
+
+describe('getProfileValue', () => {
+  it('reads own properties only', () => {
+    expect(getProfileValue(full, 'workAuthorization.requiresSponsorship')).toBe(false);
+    expect(getProfileValue(full, 'person.constructor')).toBeUndefined();
+    expect(getProfileValue(full, 'gpa.length.x')).toBeUndefined();
+  });
+});
