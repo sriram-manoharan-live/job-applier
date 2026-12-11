@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Rejecting controls (fixture)</title>
+  <style>[role="listbox"][hidden] { display: none; }</style>
+</head>
+<body>
+  <h1>Controls that refuse values</h1>
+  <label for="text">Reference</label> <input id="text">
+
+  <label for="select">Country</label>
+  <select id="select"><option value="">Select…</option><option value="ca">Canada</option></select>
+
+  <label for="combo">Skill</label>
+  <input id="combo" role="combobox" aria-controls="combo-list" autocomplete="off">
+  <ul id="combo-list" role="listbox" hidden><li role="option">Rust</li></ul>
+  <input type="hidden" id="combo-value">
+
+  <label for="multi">Languages</label>
+  <ul id="multi-chips"></ul>
+  <input id="multi" role="combobox" aria-controls="multi-list" autocomplete="off">
+  <ul id="multi-list" role="listbox"><li role="option">French</li></ul>
+
+  <label for="place">Location</label>
+  <input id="place" role="combobox" aria-controls="place-list" autocomplete="off">
+  <ul id="place-list" role="listbox"><li role="option">Springfield, Exampleland</li></ul>
+  <input type="hidden" id="lat"><input type="hidden" id="long">
+  <input type="hidden" id="old-lat" value="1.5"><input type="hidden" id="old-long" value="2.5">
+
+  <label for="stubborn">Stubborn location</label>
+  <input id="stubborn" role="combobox" aria-controls="stubborn-list" autocomplete="off">
+  <ul id="stubborn-list" role="listbox"><li role="option">Springfield, Exampleland</li></ul>
+
+  <fieldset><legend>Relocate?</legend><label><input type="radio" name="relocate" id="radio"> Yes</label></fieldset>
+  <label><input type="checkbox" id="checkbox"> Agree</label>
+
+  <label for="month">Month</label> <input id="month">
+  <label for="year">Year</label> <input id="year">
+
+  <input type="file" id="file" hidden>
+  <span id="file-name"></span>
+  <input type="file" id="unconfirmed" hidden>
+  <span id="unconfirmed-name"></span>
+
+  <!-- Two options that read the same: the fill layer must not pick one. -->
+  <label for="twins">Office</label>
+  <input id="twins" role="combobox" aria-controls="twins-list" autocomplete="off">
+  <ul id="twins-list" role="listbox"><li role="option">Remote</li><li role="option">Remote</li></ul>
+  <label for="twin-select">Level</label>
+  <select id="twin-select"><option>Senior</option><option>Senior</option><option disabled>Junior</option><option label="">Lead</option></select>
+  <fieldset id="twin-radios"><legend>Shift</legend>
+    <label><input type="radio" name="shift"> Day</label><label><input type="radio" name="shift"> Day</label>
+  </fieldset>
+  <input type="radio" name="bare" id="bare-aria" aria-label="Alpha"><input type="radio" name="bare" value="beta"><input type="radio" name="bare">
+
+  <!-- A debounced search: a second match arrives after the first one has been shown. -->
+  <label for="late">City</label>
+  <input id="late" role="combobox" aria-controls="late-list" autocomplete="off">
+  <ul id="late-list" role="listbox"></ul>
+
+  <!-- Named by aria-label, and the search input unmounts on commit. -->
+  <label for="named">Region</label>
+  <input id="named" role="combobox" aria-controls="named-list" autocomplete="off">
+  <ul id="named-list" role="listbox">Regions<li role="group"></li><li role="option"></li><li role="option" aria-label="United States">US</li></ul>
+  <span id="named-value"></span>
+
+  <!-- Swaps the labels as the pointer arrives. -->
+  <input type="radio" name="swap" id="swap-a" aria-label="Early"><input type="radio" name="swap" id="swap-b" aria-label="Late">
+
+  <input type="file" id="resumed" hidden>
+  <span id="resumed-name">old-resume.pdf</span>
+
+  <script src="shims/rejecting.js"></script>
+</body>
+</html>
