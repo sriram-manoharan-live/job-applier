@@ -14,6 +14,19 @@ export interface AtsTarget {
   applyUrl: string;
 }
 
+export interface ExpectedQuestion {
+  label: string;
+  required: boolean;
+  source: 'questions' | 'location_questions' | 'compliance' | 'demographic_questions';
+}
+
+export interface JobHints {
+  open: boolean | 'unknown';
+  expectedQuestions: ExpectedQuestion[];
+  includeResumeParsing?: boolean;
+  questionnaireId?: string;
+}
+
 export type BlockedReason =
   | 'login-required'
   | 'account-required'

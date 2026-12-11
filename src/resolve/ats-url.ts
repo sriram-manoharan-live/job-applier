@@ -21,6 +21,20 @@ export function jobviteTarget(tenant: string, jobId: string): AtsTarget {
   return { ats: "jobvite", tenant, jobId, applyUrl: `https://jobs.jobvite.com/${tenant}/job/${jobId}/apply` };
 }
 
+export function parseWorkdayPosting(hostname: string, path: string) {
+  const host = /^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$/.exec(hostname);
+  if (!host) return;
+  const posting = /^\/(?:[a-z]{2,3}-[a-z]{2}\/)?([\w.-]+)\/job\/(.+)$/i.exec(path);
+  if (!posting) return;
+  const apply = /\/apply(?:\/(?:autofillWithResume|applyManually))?$/.exec(posting[2]!);
+  const jobPath = posting[2]!.slice(0, apply?.index ?? posting[2]!.length);
+  const jobSegments = jobPath.split("/");
+  const slug = jobSegments.at(-1)!;
+  const jobId = slug.slice(slug.lastIndexOf("_") + 1);
+  if (!segment.test(jobId) || jobSegments.includes("apply") || jobSegments.includes("")) return;
+  return { tenant: host[1]!, site: posting[1]!, jobPath, jobId, hasApplySuffix: apply !== null };
+}
+
 /** Pure URL matching for the resolver and ATS detector. */
 export function parseAtsUrl(input: string | URL): AtsTarget | undefined {
   const url = publicUrl(input);
@@ -43,15 +57,12 @@ export function parseAtsUrl(input: string | URL): AtsTarget | undefined {
       return { ats: "ashby", boardToken, jobId, applyUrl: `https://jobs.ashbyhq.com/${boardToken}/${jobId}/application` };
     }
   }
-  const host = /^([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com$/.exec(hostname);
-  if (!host) return;
-  const posting = /^\/(?:[a-z]{2,3}-[a-z]{2}\/)?[\w.-]+\/job\/(.+)$/i.exec(path);
+  const posting = parseWorkdayPosting(hostname, path);
   if (!posting) return;
-  const apply = /\/apply(?:\/(?:autofillWithResume|applyManually))?$/.exec(posting[1]!);
-  const jobPath = posting[1]!.slice(0, apply?.index ?? posting[1]!.length);
-  const jobSegments = jobPath.split("/");
-  const slug = jobSegments.at(-1)!;
-  const jobId = slug.slice(slug.lastIndexOf("_") + 1);
-  if (!segment.test(jobId) || jobSegments.includes("apply") || jobSegments.includes("")) return;
-  return { ats: "workday", tenant: host[1]!, jobId, applyUrl: `https://${hostname}${path}${apply ? "" : "/apply"}` };
+  return {
+    ats: "workday",
+    tenant: posting.tenant,
+    jobId: posting.jobId,
+    applyUrl: `https://${hostname}${path}${posting.hasApplySuffix ? "" : "/apply"}`,
+  };
 }

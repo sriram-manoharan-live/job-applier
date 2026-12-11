@@ -1,0 +1,4 @@
+- [medium] src/metadata/index.ts:26 — Disabling 429 retries correctly returns `unknown`, but it also resets the backoff attempt for every metadata call. Consecutive 429s without `Retry-After` therefore impose the same delay each time, missing R19’s exponential backoff requirement — Track consecutive 429s per host across requests while returning `unknown` for each failed lookup, and assert increasing delays with fake timers.
+- [medium] test/unit/metadata/hints.test.ts:94 — The successful Workday fixture comes from a replacement posting. Job 6 only exercises the 404 fallback, leaving the specified fixture acceptance criterion unmet — Use a sanitized successful capture for job 6 or update the acceptance criterion to approve the same-site replacement.
+
+VERDICT: CHANGES
