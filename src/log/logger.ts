@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
 import type { FieldStatus } from "../types.ts";
-import { createRedactor } from "./redact.ts";
+import { createRedactor, REDACTED } from "./redact.ts";
 import { safeDecode, sanitizeUrl, sanitizeUrlsInText } from "./url.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -26,8 +26,10 @@ export interface Logger {
   info(event: LogEvent): void;
   warn(event: LogEvent): void;
   error(event: LogEvent): void;
-  /** Scrub values learned after the logger was created (profile, password, verification code). */
+  /** Scrub profile values learned after the logger was created. */
   addSensitive(values: string | Iterable<string>): void;
+  /** Scrub an opaque credential even when embedded in another string. */
+  addSecret(value: string): void;
 }
 
 export interface LoggerOptions {
@@ -59,14 +61,40 @@ export function createLogger(options: LoggerOptions): Logger {
   if (!Object.hasOwn(RANK, level))
     throw new Error(`Unknown log level: ${String(level)}`);
   const redactor = createRedactor(sensitiveValues);
+  const secrets = new Set<string>();
+  const encodedSecrets = new Set<string>();
+  const addSecret = (value: string): void => {
+    if (value.length === 0) return;
+    const normalized = value.normalize("NFC");
+    secrets.add(normalized);
+    encodedSecrets.add(encodeURIComponent(normalized.toWellFormed()));
+  };
+  const containsSecret = (value: string): boolean => {
+    const normalized = value.normalize("NFC");
+    for (const secret of secrets) {
+      if (normalized.includes(secret)) return true;
+    }
+    const encoded = normalized.replace(/%[\da-f]{2}/gi, (escape) => escape.toUpperCase());
+    for (const secret of encodedSecrets) {
+      if (encoded.includes(secret)) return true;
+    }
+    return false;
+  };
+  const checkSerialized = (value: string): string =>
+    containsSecret(JSON.stringify(value).slice(1, -1)) ? REDACTED : value;
   // String() so a wrong-typed field from untyped callers is logged, not thrown.
   // Raw input is bounded before the regexes run, so one huge message cannot stall the event loop.
-  const text = (s: unknown): string =>
-    cap(redactor.text(String(s).slice(0, MAX_TEXT_LENGTH * 4)));
-  // Free text: URLs are cleaned before and after decoding, then redacted.
-  const free = (s: unknown): string =>
-    text(sanitizeUrlsInText(safeDecode(sanitizeUrlsInText(String(s)))));
-  const path = (s: string): string => cap(redactor.path(s));
+  const text = (s: string): string =>
+    containsSecret(s) ? REDACTED : checkSerialized(cap(redactor.text(s.slice(0, MAX_TEXT_LENGTH * 4))));
+  // Drop credential-bearing fields before sanitization can reinterpret delimiters.
+  const clean = (s: unknown, sanitize: (raw: string) => string): string => {
+    const raw = String(s);
+    if (containsSecret(raw)) return REDACTED;
+    const decoded = safeDecode(sanitize(raw));
+    return containsSecret(decoded) ? REDACTED : sanitizeUrlsInText(decoded);
+  };
+  const free = (s: unknown): string => text(clean(s, sanitizeUrlsInText));
+  const path = (s: string): string => containsSecret(s) ? REDACTED : checkSerialized(cap(redactor.path(s)));
   let sinkFailed = false;
 
   const emit = (lvl: LogLevel, event: LogEvent): void => {
@@ -88,11 +116,7 @@ export function createLogger(options: LoggerOptions): Logger {
     // Decode before sanitizing too: an encoded nested URL (a redirect target) would otherwise come
     // back with its query once decoded.
     if (event.url !== undefined) {
-      record.url = path(
-        stripQuery(
-          sanitizeUrlsInText(safeDecode(sanitizeUrl(String(event.url)))),
-        ),
-      );
+      record.url = path(stripQuery(clean(event.url, sanitizeUrl)));
     }
     if (event.msg !== undefined) {
       record.msg = free(event.msg);
@@ -105,7 +129,7 @@ export function createLogger(options: LoggerOptions): Logger {
         sinkFailed = true;
         const why = err instanceof Error ? err.message : String(err);
         try {
-          process.stderr.write(`step log write failed: ${text(why)}\n`);
+          process.stderr.write(`step log write failed: ${free(why)}\n`);
         } catch {
           // stderr closed: nothing left to report to.
         }
@@ -120,6 +144,7 @@ export function createLogger(options: LoggerOptions): Logger {
     warn: at("warn"),
     error: at("error"),
     addSensitive: (values) => redactor.add(values),
+    addSecret,
   };
 }
 

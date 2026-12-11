@@ -141,6 +141,54 @@ describe("redaction in context", () => {
     });
   });
 
+  it("drops credential-bearing fields before URL query and fragment cleanup", () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    for (const delimiter of ["?", "#"]) {
+      const secret = `${delimiter}FixturePass7!Abcdef`;
+      logger.addSecret(secret);
+      const url = `https://x.example/login${secret}&session=fixture-token`;
+      logger.info({ step: "login", url, msg: `Redirected to ${url}` });
+    }
+    for (const line of sink.lines) {
+      expect(JSON.parse(line)).toMatchObject({ url: "[REDACTED]", msg: "[REDACTED]" });
+    }
+  });
+
+  it("drops fields containing canonically equivalent or overlapping credentials", () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    logger.addSecret("Fixturé9!Example");
+    const decomposed = "Fixture\u03019!Example";
+    logger.info({ step: "login", msg: decomposed, url: `https://x.example/${encodeURIComponent(decomposed)}` });
+    logger.addSecret("StartPass8!CommonTail");
+    logger.addSecret("CommonTailSecret9!Suffix");
+    logger.info({ step: "login", msg: "StartPass8!CommonTailSecret9!Suffix" });
+    const [unicode, overlapping] = sink.lines.map((line) => JSON.parse(line));
+    expect(unicode).toMatchObject({ url: "[REDACTED]", msg: "[REDACTED]" });
+    expect(overlapping).toMatchObject({ msg: "[REDACTED]" });
+  });
+
+  it("checks for credentials again after URL canonicalization", () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    logger.addSecret("https://example.test/FixturePass9!Example");
+    const url = "https://example.test/extra/%252e%252e/FixturePass9!Example";
+    logger.info({ step: "open", url, msg: url });
+    expect(JSON.parse(sink.lines[0]!)).toMatchObject({ url: REDACTED, msg: REDACTED });
+  });
+
+  it("redacts encoded credentials adjacent to invalid bytes and credentials formed by JSON escaping", () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    logger.addSecret("FixturePassword9#");
+    logger.addSecret("Fixture\\nPassword9!");
+    logger.info({ step: "open", msg: "FixturePassword9%23%FF" });
+    logger.info({ step: "open", msg: "Fixture\nPassword9!" });
+    expect(sink.lines.map((line) => JSON.parse(line).msg)).toEqual([REDACTED, REDACTED]);
+    expect(sink.lines.join("")).not.toContain("Fixture");
+  });
+
   it("cleans URLs and encodings in step and fieldKey too", () => {
     const sink = memorySink();
     createLogger({ sink }).info({
@@ -305,6 +353,13 @@ describe("sinks", () => {
     expect(spy.mock.calls[2]?.[0]).toBe(
       `step log write failed: cannot write ${REDACTED}\n`,
     );
+    const credential = "Fixture#Pass9!Example";
+    const secretSink = createLogger({
+      sink: { write() { throw new Error(`sink: ${encodeURIComponent(credential)}`); } },
+    });
+    secretSink.addSecret(credential);
+    secretSink.info({ step: "e" });
+    expect(spy.mock.calls[3]?.[0]).toBe(`step log write failed: ${REDACTED}\n`);
   });
 
   it("consoleSink writes to the given stream", () => {
