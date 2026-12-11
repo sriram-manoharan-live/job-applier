@@ -76,7 +76,10 @@ export async function scan(root: Root, profile: Profile): Promise<Entry[]> {
   const entries: Entry[] = [];
   for (let index = 0, count = await nodes.count(); index < count; index++) {
     const node = nodes.nth(index);
-    const label = squash(await node.locator(selectors.title).first().innerText());
+    const title = node.locator(selectors.title);
+    // A section heading or note can share the entry class; only a titled entry is a question.
+    if (await title.count() === 0) continue;
+    const label = squash(await title.first().innerText());
     const kind = await kindOf(node);
     entries.push({
       index, label, key: normalizeQuestionKey(label), kind,
@@ -99,4 +102,21 @@ export function pendingQuestions(entries: readonly Entry[]): PendingQuestion[] {
     key: entry.key, label: entry.label, type: questionTypes[entry.kind], required: true,
     ...(entry.options.length > 0 && { options: entry.options }),
   }));
+}
+
+/** The little of the DOM the fingerprint reads (the project has no DOM lib). */
+interface Shown { type?: string; checked?: boolean; value?: string; textContent: string | null; getAttribute(name: string): string | null }
+interface Question { querySelectorAll(selector: string): ArrayLike<Shown> }
+
+/** A question's state as one string: what the page holds, whatever wrote it. */
+export function fingerprintOf(node: Locator): Promise<string> {
+  return node.evaluate((element, locationValue) => {
+    const all = (selector: string) => Array.from((element as unknown as Question).querySelectorAll(selector));
+    return JSON.stringify([
+      all('input:not([type="file"]), textarea, select')
+        .map((input) => input.type === 'checkbox' || input.type === 'radio' ? input.checked : input.value),
+      all('[aria-pressed]').map((button) => button.getAttribute('aria-pressed')),
+      all(locationValue).map((shown) => shown.textContent),
+    ]);
+  }, selectors.locationValue);
 }

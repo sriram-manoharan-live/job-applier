@@ -1,9 +1,10 @@
 import { confirmAts, urlMatches } from '../../detect/index.ts';
+import type { Locator } from 'playwright';
 import type { FillContext } from '../../fill/primitives/index.ts';
 import type { Profile } from '../../profile/index.ts';
 import type { AtsDriver, FieldStatus, RunContext, StepResult } from '../../types.ts';
 import { fillEntry } from './fields.ts';
-import { pendingQuestions, scan, type Entry, type Root } from './form.ts';
+import { fingerprintOf, pendingQuestions, scan, type Entry, type Root } from './form.ts';
 import { selectors } from './selectors.ts';
 
 export interface AshbyOptions {
@@ -11,20 +12,67 @@ export interface AshbyOptions {
   renderTimeoutMs?: number;
   /** How long "autofill from resume" may take to finish. */
   parseTimeoutMs?: number;
+  /** How long the parser's busy marker may take to appear after the upload. */
+  parseStartTimeoutMs?: number;
   /** Limit for each browser action and for read-back to settle. */
   fillTimeoutMs?: number;
+  /** Quiet time before the form is read back for writes that landed after a field was filled. */
+  settleMs?: number;
+  /** How many times a field the page rewrote is filled again before it is reported a mismatch. */
+  refills?: number;
+}
+
+/** Waits for a state, and says whether it came instead of throwing when it did not. */
+async function reaches(locator: Locator, state: 'attached' | 'detached', timeout: number): Promise<boolean> {
+  return locator.waitFor({ state, timeout }).then(() => true, () => false);
 }
 
 export function createAshbyDriver(
-  { renderTimeoutMs = 20_000, parseTimeoutMs = 30_000, fillTimeoutMs }: AshbyOptions = {},
+  {
+    renderTimeoutMs = 20_000, parseTimeoutMs = 30_000, parseStartTimeoutMs = 5_000, fillTimeoutMs,
+    settleMs = 500, refills = 3,
+  }: AshbyOptions = {},
 ): AtsDriver {
-  /** One pass over the questions in `entries` order, filling each from the profile. */
-  async function pass(ctx: RunContext, root: Root, entries: readonly Entry[]): Promise<FieldStatus[]> {
+  /**
+   * One pass over the questions in `entries` order, filling each from the profile. Each
+   * question's state is taken right after its own fill, so a write that lands later shows.
+   */
+  async function pass(ctx: RunContext, root: Root, entries: readonly Entry[]) {
     const fillContext: FillContext = { guard: ctx.guard, step: 'application', timeoutMs: fillTimeoutMs };
-    const nodes = root.locator(selectors.entry);
     const statuses: FieldStatus[] = [];
-    for (const entry of entries) statuses.push(await fillEntry(fillContext, nodes.nth(entry.index), entry));
-    return statuses;
+    const prints: string[] = [];
+    for (const entry of entries) {
+      const node = root.locator(selectors.entry).nth(entry.index);
+      statuses.push(await fillEntry(fillContext, node, entry));
+      prints.push(await fingerprintOf(node));
+    }
+    return { statuses, prints };
+  }
+
+  /**
+   * Fills every question, then reads the form back after a quiet spell and fills again only what
+   * the page changed since: a parse that lands late, or one field's handler rewriting another.
+   * What the page still changes after `refills` rounds is reported a mismatch, never `filled`.
+   */
+  async function reconcile(ctx: RunContext, root: Root, entries: readonly Entry[]): Promise<FieldStatus[]> {
+    const { statuses, prints: expected } = await pass(ctx, root, entries);
+    for (let round = 0; ; round++) {
+      await root.waitForTimeout(settleMs);
+      const now = await Promise.all(entries.map((entry) => fingerprintOf(root.locator(selectors.entry).nth(entry.index))));
+      const changed = entries.flatMap((_, index) => now[index] === expected[index] ? [] : [index]);
+      if (changed.length === 0) return statuses;
+      if (round === refills) {
+        for (const index of changed) {
+          statuses[index] = { ...statuses[index]!, status: 'mismatch', reason: 'the page keeps changing it' };
+        }
+        return statuses;
+      }
+      const again = await pass(ctx, root, changed.map((index) => entries[index]!));
+      changed.forEach((index, at) => {
+        statuses[index] = again.statuses[at]!;
+        expected[index] = again.prints[at]!;
+      });
+    }
   }
 
   async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
@@ -41,17 +89,24 @@ export function createAshbyDriver(
     }
 
     // The resume first: its parser then overwrites fields, and only a fill after it can win (R13).
-    const files = entries.filter((entry) => entry.kind === 'file');
-    const uploaded = await pass(ctx, root, files);
-    // The parser's busy marker is already up once the upload is accepted; wait for it to go.
-    await root.locator(selectors.autofillBusy).waitFor({ state: 'detached', timeout: parseTimeoutMs });
+    const { statuses: uploaded } = await pass(ctx, root, entries.filter((entry) => entry.kind === 'file'));
+    if (uploaded.some((field) => field.status === 'filled')) {
+      // The marker may go up only once the upload request returns: wait for it to appear before
+      // waiting for it to go. A parse that never starts or never ends is not fatal; whatever it
+      // writes later is put back by the read-back below.
+      const busy = root.locator(selectors.autofillBusy);
+      if (await reaches(busy, 'attached', parseStartTimeoutMs)) await reaches(busy, 'detached', parseTimeoutMs);
+    }
     yield { kind: 'filled', step: 'resume', fields: uploaded };
 
-    // Twice: a parse that lands late, or a field a later field's handler rewrites, is put back by
-    // the second pass, and only its read-back is reported.
-    const rest = entries.filter((entry) => entry.kind !== 'file');
-    await pass(ctx, root, rest);
-    const final = await pass(ctx, root, rest);
+    // The parse may re-render the form or add questions: read it again before filling.
+    const parsed = await scan(root, ctx.profile as Profile);
+    const late = pendingQuestions(parsed);
+    if (late.length > 0) {
+      yield { kind: 'needs-input', step: 'application', questions: late };
+      return;
+    }
+    const final = await reconcile(ctx, root, parsed.filter((entry) => entry.kind !== 'file'));
     for (const step of ['application', 'voluntary'] as const) {
       yield {
         kind: 'filled', step,

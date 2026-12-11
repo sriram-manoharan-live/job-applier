@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Page } from 'playwright';
+import type { Frame, Page } from 'playwright';
 import { createActionGuard } from '../../src/browser/guard.ts';
 import { createAshbyDriver } from '../../src/drivers/ashby/index.ts';
 import { fillEntry } from '../../src/drivers/ashby/fields.ts';
@@ -30,9 +30,9 @@ const context = (page: Page, extra: Record<string, unknown> = {}) => ({
   mode: 'dry-run' as const, appId: 'app', profile: profile(extra),
 });
 
-async function run(driver: ReturnType<typeof createAshbyDriver>, page: Page, extra: Record<string, unknown> = {}, frame = false) {
+async function run(driver: ReturnType<typeof createAshbyDriver>, page: Page, extra: Record<string, unknown> = {}, frame?: Frame) {
   const results: StepResult[] = [];
-  for await (const result of driver.steps({ ...context(page, extra), ...(frame && { frame: page.mainFrame() }) })) results.push(result);
+  for await (const result of driver.steps({ ...context(page, extra), ...(frame && { frame }) })) results.push(result);
   return results;
 }
 
@@ -41,6 +41,7 @@ describe('reading the rendered form', () => {
     const page = await pageWith([
       entry('Full name', '<input>', true),
       entry('Misc', '', true),
+      '<div class="ashby-application-form-field-entry">A note between questions, with no title.</div>',
       entry('Team size', '<label><input type="radio" name="t"> Small</label><label><input type="radio" name="t"> Large</label>', true),
       entry('Resume', '<input type="file">'),
       entry('Phone', '<input>'),
@@ -76,8 +77,8 @@ describe('reading the rendered form', () => {
 
   it('takes the resume from the profile before a saved answer, and knows Ashby label variants', async () => {
     const page = await pageWith(entry('Resume', '<input type="file">') + entry('Website / Portfolio', '<input>'));
-    const entries = await scan(page, profile({ resume: '/tmp/a.pdf', answers: { resume: '/tmp/b.pdf' }, links: { website: 'https://example.com' } }));
-    expect(entries.map((found) => found.value)).toEqual(['/tmp/a.pdf', 'https://example.com']);
+    const entries = await scan(page, profile({ resume: '/tmp/a.pdf', answers: { resume: '/tmp/b.pdf' }, links: { website: 'https://zebulon.example' } }));
+    expect(entries.map((found) => found.value)).toEqual(['/tmp/a.pdf', 'https://zebulon.example']);
   });
 });
 
@@ -140,21 +141,59 @@ describe('the driver on a page that misbehaves', () => {
     await expect(run(createAshbyDriver({ renderTimeoutMs: 300 }), page)).rejects.toThrow(/Timeout 300ms/);
   });
 
-  it('fails clearly when the resume parse never finishes', async () => {
+  const resumeFile = new URL('../fixtures/ashby/application.html', import.meta.url).pathname; // any real file will do
+  const answered = { resume: resumeFile, answers: { 'why do you want to work here': 'Because.' } };
+  /** A resume question whose upload shows the file name, and runs `then` (page script) afterwards. */
+  const upload = (then = '') => entry('Resume', '<input type="file" onchange="this.nextElementSibling.textContent = this.files[0].name; '
+    + then + '"><span class="ashby-application-form-file-name"></span>');
+
+  it('carries on to review when the resume parse never finishes', async () => {
     const page = await newPage();
     await page.goto(`${server().origin}/ashby/application.html?parse=hang`);
-    const file = new URL('../fixtures/ashby/application.html', import.meta.url).pathname; // any real file will do
-    const answered = { resume: file, answers: { 'why do you want to work here': 'Because.' } };
-    await expect(run(createAshbyDriver({ parseTimeoutMs: 500 }), page, answered))
-      .rejects.toThrow(/Timeout 500ms/);
+    const results = await run(createAshbyDriver({ parseTimeoutMs: 500 }), page, answered);
+    expect(results.map((result) => result.kind === 'blocked' ? 'blocked' : result.step)).toEqual(['resume', 'application', 'voluntary', 'review']);
+    expect(await page.evaluate('window.__fixture.parseApplied')).toBe(false);
+  });
+
+  it('carries on when no parse marker ever appears after the upload', async () => {
+    const page = await pageWith(upload() + entry('Phone', '<input>'));
+    const results = await run(createAshbyDriver({ parseStartTimeoutMs: 200, settleMs: 50 }), page, { resume: resumeFile });
+    expect(results[0]).toMatchObject({ fields: [{ key: 'resume', status: 'filled' }] });
+    expect(results[1]).toMatchObject({ fields: [{ key: 'phone', status: 'filled' }] });
+    expect(results.at(-1)).toEqual({ kind: 'review', step: 'review' });
+  });
+
+  it('asks for a required question the parse adds to the form', async () => {
+    const added = entry('Visa sponsorship details', '<input>', true).replaceAll('"', '&quot;');
+    const page = await pageWith(upload(`this.closest('.ashby-application-form-container').insertAdjacentHTML('beforeend', '${added}')`));
+    const results = await run(createAshbyDriver({ parseStartTimeoutMs: 200 }), page, { resume: resumeFile });
+    expect(results.map((result) => result.kind)).toEqual(['filled', 'needs-input']);
+    expect(results[1]).toMatchObject({ questions: [{ key: 'visa sponsorship details', required: true }] });
+  });
+
+  it('fills again what the page rewrites, and reports a mismatch when it never stops', async () => {
+    const page = await pageWith(
+      entry('Phone', '<input oninput="if (!this.dataset.done) { this.dataset.done = 1; setTimeout(() => { this.value = \'0\'; }, 1000); }">')
+      + entry('Fax', '<input oninput="setTimeout(() => { this.value = \'0\'; }, 1000)">'),
+    );
+    const results = await run(createAshbyDriver({ settleMs: 1500, refills: 1 }), page, { answers: { fax: '+1 555-0100' } });
+    expect(results[1]).toMatchObject({ fields: [
+      { key: 'phone', status: 'filled' },
+      { key: 'fax', status: 'mismatch', reason: 'the page keeps changing it' },
+    ] });
+    expect(await page.locator('input').first().inputValue()).toBe('+1 555-0142');
   });
 
   it('works inside a frame, and with a form that has no resume question', async () => {
-    const page = await pageWith(entry('Phone', '<input>'));
-    const results = await run(createAshbyDriver({ fillTimeoutMs: 2_000 }), page, {}, true);
+    const page = await newPage();
+    const inner = `<div class="ashby-application-form-container">${entry('Phone', '<input>')}</div>`.replaceAll('"', '&quot;');
+    await page.setContent(`<iframe srcdoc="${inner}"></iframe>`);
+    const frame = await (await page.locator('iframe').elementHandle())!.contentFrame();
+    const results = await run(createAshbyDriver({ fillTimeoutMs: 2_000 }), page, {}, frame!);
     expect(results.map((result) => result.kind === 'blocked' ? 'blocked' : result.step)).toEqual(['resume', 'application', 'voluntary', 'review']);
     expect(results[0]).toEqual({ kind: 'filled', step: 'resume', fields: [] });
     expect(results[1]).toMatchObject({ fields: [{ key: 'phone', status: 'filled' }] });
+    expect(await frame!.locator('input').inputValue()).toBe('+1 555-0142');
   });
 
   it('skips an optional resume question the profile cannot answer', async () => {

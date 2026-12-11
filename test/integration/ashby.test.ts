@@ -29,7 +29,7 @@ const profileData = (extra: Record<string, unknown> = {}) => syntheticProfile({
   contact: { email: 'zeb@quill.example', phone: '+1 555-0142' },
   pronouns: 'They/them',
   location: 'Springfield, Exampleland',
-  links: { linkedin: 'https://example.com/in/zebulon' },
+  links: { linkedin: 'https://quill.example/in/zebulon' },
   resume: '__RESUME__',
   answers: {
     'why do you want to work here': 'It fits what I build.',
@@ -59,7 +59,7 @@ const expectedModel = {
   phone: '+1 555-0142',
   _systemfield_resume: 'resume.pdf',
   _systemfield_location: 'Springfield, Exampleland',
-  linkedin: 'https://example.com/in/zebulon',
+  linkedin: 'https://quill.example/in/zebulon',
   authorized: 'Yes',
   sponsorship: 'No',
   pronouns: 'They/them',
@@ -175,7 +175,12 @@ describe('Ashby driver against the resume parser', () => {
     page.evaluate('({ model: window.__fixture.model, parseApplied: window.__fixture.parseApplied, submitted: window.__fixture.submitted })') as
       Promise<{ model: unknown; parseApplied: boolean; submitted: boolean }>;
 
-  it.each([['no extra overwrite', ''], ['a late overwrite after the parse', '?parse=late']])(
+  it.each([
+    ['no extra overwrite', ''],
+    ['a late overwrite set off by filling another field', '?parse=late'],
+    ['a late overwrite on a timer, mid-fill', '?parse=timer'],
+    ['a busy marker that appears only after the upload returns', '?parse=delayed'],
+  ])(
     'leaves the profile values in place after the parse overwrites fields: %s',
     async (_name, query) => {
       const { page, results } = await drive(query);
@@ -188,7 +193,7 @@ describe('Ashby driver against the resume parser', () => {
       expect(await page.locator('#_systemfield_name').inputValue()).toBe('Zebulon Quillfeather');
       expect(await page.locator('#_systemfield_email').inputValue()).toBe('zeb@quill.example');
       expect(await page.locator('#phone').inputValue()).toBe('+1 555-0142');
-      expect(await page.locator('#linkedin').inputValue()).toBe('https://example.com/in/zebulon');
+      expect(await page.locator('#linkedin').inputValue()).toBe('https://quill.example/in/zebulon');
       expect(await page.locator('.ashby-application-form-location-value').innerText()).toBe('Springfield, Exampleland');
       expect(results.map((result) => result.kind === 'blocked' ? 'blocked' : result.step)).toEqual(['resume', 'application', 'voluntary', 'review']);
       const fields = results.flatMap((result) => result.kind === 'filled' ? result.fields : []);

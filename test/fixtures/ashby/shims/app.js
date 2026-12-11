@@ -79,16 +79,22 @@
       set(field.path, chosen ? chosen.name : '');
       if (!chosen) return;
       const status = el('div', { 'data-testid': 'resume-autofill-status', 'aria-busy': 'true' }, 'Parsing your resume…');
-      document.querySelector('.ashby-application-form-container').prepend(status);
-      if (params.get('parse') === 'hang') return;
+      // `delayed`: the marker goes up only once the upload "returns", not with the file change.
+      const delay = params.get('parse') === 'delayed' ? 300 : 0;
       setTimeout(() => {
-        for (const [path, value] of Object.entries(parsed)) overwrite(path, value);
-        locationValue.textContent = parsedLocation;
-        set('_systemfield_location', parsedLocation);
-        fixture.parseApplied = true;
-        parseDone = true;
-        status.remove();
-      }, 600);
+        document.querySelector('.ashby-application-form-container').prepend(status);
+        if (params.get('parse') === 'hang') return;
+        setTimeout(() => {
+          for (const [path, value] of Object.entries(parsed)) overwrite(path, value);
+          locationValue.textContent = parsedLocation;
+          set('_systemfield_location', parsedLocation);
+          fixture.parseApplied = true;
+          parseDone = true;
+          status.remove();
+          // `timer`: one more write on a clock, landing while the driver is filling.
+          if (params.get('parse') === 'timer') setTimeout(() => overwrite('_systemfield_email', 'timer@example.invalid'), 300);
+        }, 600);
+      }, delay);
     });
     return [title(field, 'div'), el('div', {}, button, input, name)];
   };

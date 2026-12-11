@@ -105,3 +105,25 @@ Constraint: per-driver files only — `src/drivers/ashby/` and `test/fixtures/as
   `detect.test.ts`). If the URL/DOM mismatch check trips, stub `detect` to the page frame in the test only.
 - **Coverage**: browser-dependent branches (timeouts) need deliberately broken fixture variants; kept small.
 - **Parallel Greenhouse ticket** touches only its own driver dirs; no shared-file conflicts expected.
+
+## Advisor review (Opus): changes applied
+
+- **Busy-marker race.** The driver now waits for the marker to *appear* (`parseStartTimeoutMs`, default 5 s)
+  before waiting for it to go. A marker that never appears, or a parse that never ends, no longer fails the run.
+  The read-back loop puts back anything written later. Fixture variant: `?parse=delayed`.
+- **Fill twice → verify-then-refill.** Each question is fingerprinted right after its own fill. After a quiet
+  spell (`settleMs`), the form is read back and only changed questions are filled again, up to `refills` rounds.
+  A question still changing after that is reported `mismatch` and never `filled`. Fixture variant: `?parse=timer`
+  (a clock-driven write mid-fill). Edge test: a field that keeps rewriting itself.
+- **Rescan after the parse.** Indices are refreshed, and a required question the parse adds yields `needs-input`.
+- **Entries without a title** (notes or section blocks) are skipped by `scan`.
+- **The frame test** now uses a real `<iframe srcdoc>`.
+
+## For SRI-57 (live-site refresh): check against the real Ashby page
+
+- The busy-marker selector `[data-testid="resume-autofill-status"]` was invented for the fixture.
+- `[role="combobox"]` is classed as location. Ashby's custom dropdowns, if they are comboboxes, would be misread.
+- Autofill may come from a separate "Autofill from resume" drop area, not the Resume question. If so, the
+  driver must upload there too.
+- Follow-up questions that appear after an answer (e.g. "If yes, explain…") are not rescanned after the fill.
+  The run then reaches review with them visibly empty, for the person to see.
