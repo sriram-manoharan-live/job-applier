@@ -1,0 +1,23 @@
+import { applyCommand } from './apply.ts';
+import { captureCommand } from './capture.ts';
+import { detectCommand } from './detect.ts';
+import { fillCommand } from './fill.ts';
+import { pruneCommand } from './prune.ts';
+import { resolveCommand } from './resolve.ts';
+import { resumeCommand } from './resume.ts';
+import { reviewCommand } from './review.ts';
+import { statusCommand } from './status.ts';
+import { submitCommand } from './submit.ts';
+
+export const commandRegistry = {
+  apply: applyCommand,
+  resolve: resolveCommand,
+  detect: detectCommand,
+  fill: fillCommand,
+  review: reviewCommand,
+  submit: submitCommand,
+  status: statusCommand,
+  resume: resumeCommand,
+  capture: captureCommand,
+  prune: pruneCommand,
+};
