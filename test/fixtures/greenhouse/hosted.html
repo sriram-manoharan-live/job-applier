@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Hosted Greenhouse application (sanitized fixture)</title>
+  <style>
+    [hidden] { display: none; }
+    [aria-invalid="true"] { outline: 1px solid red; }
+  </style>
+</head>
+<body>
+  <!--
+    Sanitized hosted application form modelled on the public Ordergroove test job
+    (boards-api.greenhouse.io/v1/boards/ordergroove/jobs/8752556002?questions=true).
+    Question labels and required flags follow that API response; the markup is a small
+    reconstruction, and the shim reproduces only the behaviour the driver depends on.
+    Add "?extra=1" to the URL for a required custom question no profile can answer.
+  -->
+  <h1>Apply: Example Role</h1>
+  <form id="application-form" class="application--form" novalidate>
+    <div id="main_fields">
+      <div class="field"><label for="first_name">First Name *</label><input id="first_name" type="text"></div>
+      <div class="field"><label for="last_name">Last Name *</label><input id="last_name" type="text"></div>
+      <div class="field"><label for="preferred_name">Preferred First Name</label><input id="preferred_name" type="text"></div>
+      <div class="field"><label for="email">Email *</label><input id="email" type="text"></div>
+      <div class="field"><label for="phone">Phone *</label><input id="phone" type="text"></div>
+
+      <div class="field" id="location-field">
+        <label for="candidate-location">Location *</label>
+        <div class="select-shell" data-places>
+          <input id="candidate-location" role="combobox" aria-expanded="false" aria-controls="candidate-location-listbox" autocomplete="off">
+          <ul id="candidate-location-listbox" role="listbox" hidden></ul>
+        </div>
+        <input type="hidden" id="job_application_latitude" name="job_application[latitude]">
+        <input type="hidden" id="job_application_longitude" name="job_application[longitude]">
+      </div>
+
+      <div class="field" id="resume-field">
+        <span>Resume/CV *</span>
+        <button type="button" data-attach="resume">Attach</button>
+        <input type="file" id="resume" hidden>
+        <span class="filename" id="resume-name"></span>
+      </div>
+      <div class="field" id="cover-field">
+        <span>Cover Letter</span>
+        <button type="button" data-attach="cover_letter">Attach</button>
+        <input type="file" id="cover_letter" hidden>
+      </div>
+
+      <div class="field"><label for="linkedin">LinkedIn Profile</label><input id="linkedin" type="text"></div>
+      <div class="field"><label for="website">Website</label><input id="website" type="text"></div>
+    </div>
+
+    <div id="custom_fields">
+      <div class="field">
+        <label for="authorized">Are you legally authorized to work in the United States? *</label>
+        <div class="select-shell" data-options='["Yes","No"]'>
+          <input id="authorized" role="combobox" aria-expanded="false" aria-controls="authorized-listbox" autocomplete="off">
+          <ul id="authorized-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value" id="authorized-value"></div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="sponsorship">Do you require visa sponsorship? *</label>
+        <select id="sponsorship">
+          <option value="">Select...</option>
+          <option value="1">Yes</option>
+          <option value="0">No</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="motivation">Why do you want to work here?</label>
+        <textarea id="motivation"></textarea>
+      </div>
+      <div class="field">
+        <span>Which of these tools have you used?</span>
+        <label><input type="checkbox" name="tools" value="a"> Alpha</label>
+        <label><input type="checkbox" name="tools" value="b"> Beta</label>
+      </div>
+    </div>
+
+    <div id="demographic_questions">
+      <div class="field">
+        <label for="gender">Gender</label>
+        <div class="select-shell" data-options='["Female","Male","Decline to self-identify"]'>
+          <input id="gender" role="combobox" aria-expanded="false" aria-controls="gender-listbox" autocomplete="off">
+          <ul id="gender-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value" id="gender-value"></div>
+        </div>
+      </div>
+    </div>
+
+    <p>
+      <button type="button" id="send-code">Send verification code</button>
+      <button type="submit" id="submit">Submit application</button>
+    </p>
+  </form>
+
+  <script src="shims/greenhouse.js"></script>
+</body>
+</html>
