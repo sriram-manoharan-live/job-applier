@@ -57,14 +57,17 @@ async function file(question: PendingQuestion, raw: unknown): Promise<string> {
   return readable ? value : fail(question, 'must be the absolute path of a readable file');
 }
 
+/** Whether the question takes a list of answers rather than one. */
+export const takesMany = ({ type, options }: PendingQuestion): boolean =>
+  type === 'multiselect' || (type === 'checkbox' && !!options?.length);
+
 /** The value to save, or `undefined` when an optional question is left blank. */
 export async function checkAnswer(question: PendingQuestion, input: unknown): Promise<AnswerValue | undefined> {
   // JSON answers files may give numbers, such as years of experience, without quotes.
   const raw = textual(input);
   if (isBlank(raw)) return question.required ? fail(question, 'is required') : undefined;
   const { type, options } = question;
-  const many = type === 'multiselect' || (type === 'checkbox' && !!options?.length);
-  if (many) {
+  if (takesMany(question)) {
     const items = Array.isArray(raw) ? raw as unknown[] : [raw];
     return [...new Set(items.map((item) => options?.length ? option(question, item) : text(question, item)))];
   }

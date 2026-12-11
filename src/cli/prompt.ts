@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline';
-import { AnswerError, checkAnswer, type Answer } from '../engine/answers.ts';
+import { AnswerError, checkAnswer, takesMany, type Answer } from '../engine/answers.ts';
 import type { PendingQuestion } from '../types.ts';
 import type { CommandIo } from './commands/types.ts';
 
@@ -9,9 +9,8 @@ function describe(question: PendingQuestion): string {
   const optional = question.required ? '' : ' (optional, Enter to skip)';
   const { options, type } = question;
   if (options?.length) {
-    const several = type === 'multiselect' || type === 'checkbox';
     const list = options.map((value, index) => `  ${index + 1}. ${value}\n`).join('');
-    return `${question.label}${optional}\n${list}${several ? 'Numbers, separated by commas' : 'Number'}: `;
+    return `${question.label}${optional}\n${list}${takesMany(question) ? 'Numbers, separated by commas' : 'Number'}: `;
   }
   const hint = { checkbox: ' [yes/no]', date: ' [YYYY-MM-DD]', file: ' [absolute file path]' } as Record<string, string>;
   return `${question.label}${optional}${hint[type] ?? ''}: `;
@@ -19,13 +18,12 @@ function describe(question: PendingQuestion): string {
 
 /** Turns option numbers into their text; anything else is judged as typed. */
 function chosen(question: PendingQuestion, line: string): unknown {
-  const { options, type } = question;
-  const several = type === 'multiselect' || (type === 'checkbox' && !!options?.length);
+  const { options } = question;
   // An option's own text wins over a position, so options such as "0" or "2" stay selectable by name.
   const pick = (entry: string) =>
     !options?.includes(entry) && /^\d+$/.test(entry) ? options?.[Number(entry) - 1] ?? entry : entry;
   // An option may itself contain a comma, so the whole line is tried as one option first.
-  if (!several || options?.includes(line.trim())) return options?.length ? pick(line.trim()) : line;
+  if (!takesMany(question) || options?.includes(line.trim())) return options?.length ? pick(line.trim()) : line;
   return line.split(',').map((entry) => entry.trim()).filter(Boolean).map(pick);
 }
 

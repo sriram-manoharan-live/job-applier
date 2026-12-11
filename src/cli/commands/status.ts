@@ -13,7 +13,7 @@ function summary({ appId, state }: { appId: string; state?: ApplicationState }):
 function list(applications: ApplicationSummary[]): CommandOutcome {
   const lines = applications.map((item) => item.invalid
     ? `${item.appId}  unreadable state`
-    : `${item.appId}  ${item.ats} ${item.jobId}  step ${item.currentStep}  ${describeResult(item.lastResult!)}`);
+    : `${item.appId}  ${item.ats} ${item.jobId}  step ${item.currentStep}  ${describeResult(item.lastResult)}`);
   return { kind: 'review', step: 'status', applications, message: lines.join('\n') || 'No applications yet.' };
 }
 
