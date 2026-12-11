@@ -45,7 +45,7 @@
   }
 
   // Plain controls report through events, as framework-managed inputs do.
-  for (const element of document.querySelectorAll('input[type=text], textarea, select')) {
+  for (const element of document.querySelectorAll('input[type=text], input[type=email], input[type=tel], textarea, select')) {
     for (const type of ['input', 'change']) {
       element.addEventListener(type, () => { model[element.id] = element.value; });
     }

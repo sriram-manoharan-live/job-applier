@@ -16,7 +16,7 @@ import { loadDriver } from '../../src/drivers/registry.ts';
 import type { EngineDeps } from '../../src/engine/run.ts';
 import { greenhouseHints } from '../../src/metadata/greenhouse.ts';
 import { applicationId } from '../../src/state/index.ts';
-import type { AtsTarget, JobHints, RunContext } from '../../src/types.ts';
+import type { AtsTarget, JobHints, RunContext, StepResult } from '../../src/types.ts';
 import { useFixtureBrowser } from '../support/browser.ts';
 import { syntheticProfile } from '../unit/profile/fixture.ts';
 import ordergroove from '../fixtures/metadata/greenhouse-ordergroove.json' with { type: 'json' };
@@ -47,7 +47,8 @@ beforeEach(async () => {
     contact: { email: 'zeb@quill.example', phone: '+1 212 555-0199' },
     links: { linkedin: 'https://linkedin.example/in/zeb' },
     location: 'Shelbyville, Exampleland',
-    resume: path.join(home, 'resume.pdf'),
+    // Relative to the profile, as people write it.
+    resume: 'resume.pdf',
     answers: { 'why do you want to work here': 'Synthetic enthusiasm.' },
   })), { mode: 0o600 });
 });
@@ -82,6 +83,14 @@ async function cli(engine: Partial<EngineDeps>, args: string[]) {
 }
 
 const storedProfile = async () => JSON.parse(await readFile(profilePath(), 'utf8')) as { answers: Record<string, unknown>; [key: string]: unknown };
+/** The profile as the loader hands it to a driver: the resume resolved next to the profile. */
+const loadedProfile = async () => ({ ...await storedProfile(), resumePath: path.join(home, 'resume.pdf') });
+/** A direct driver run: every result, or the error it ended with. */
+async function runSteps(context: Partial<RunContext>) {
+  const results: StepResult[] = [];
+  for await (const result of driver.steps(context as RunContext)) results.push(result);
+  return results;
+}
 
 const fieldsOf = async (applyUrl = base()) => (await state(applyUrl))['fields'] as { key: string; step: string; status: string; reason?: string }[];
 
@@ -109,7 +118,7 @@ describe('Greenhouse hosted form through the engine', () => {
   it('shows the page the filled values, the coordinates and an untouched Submit', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
     const guard = dryRunGuard();
-    const context = { page, guard, target: target(base()), mode: 'dry-run', appId: 'a', profile: await storedProfile() } as RunContext;
+    const context = { page, guard, target: target(base()), mode: 'dry-run', appId: 'a', profile: await loadedProfile() } as RunContext;
     const results = [];
     for await (const result of driver.steps(context)) results.push(result);
     expect(results.map((result) => result.kind)).toEqual(['filled', 'filled', 'filled', 'review']);
@@ -121,11 +130,14 @@ describe('Greenhouse hosted form through the engine', () => {
     ]);
     const model = await page.evaluate<Record<string, string>>('window.__fixture.model');
     expect(model).toMatchObject({
-      first_name: 'Zebulon', 'candidate-location': 'Shelbyville, Exampleland', resume: 'resume.pdf',
+      first_name: 'Zebulon', email: 'zeb@quill.example', phone: '+1 212 555-0199',
+      'candidate-location': 'Shelbyville, Exampleland', resume: 'resume.pdf',
       authorized: 'Yes', sponsorship: '0',
     });
     // The voluntary self-identification block belongs to the EEO ticket.
     expect(model).not.toHaveProperty('gender');
+    // The number went into the phone input, not the country-code picker beside it.
+    expect(model).not.toHaveProperty('phone-country');
     expect(await page.locator('#job_application_latitude').inputValue()).toBe('11.75');
     expect(await page.locator('#job_application_longitude').inputValue()).toBe('21.5');
     expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
@@ -186,15 +198,15 @@ describe('Greenhouse hosted form through the engine', () => {
     }));
   }, 180_000); // Two full engine runs: slow when the whole suite shares the machine.
 
-  it('asks for a missing resume and location as questions of their own type', async () => {
+  it('uses the default resume and asks for a missing location', async () => {
     const stored = await storedProfile();
     delete stored['resume'];
     delete stored['location'];
     await writeFile(profilePath(), JSON.stringify(stored), { mode: 0o600 });
+    // Without `resume` the loader uses resume.pdf next to the profile, so only the location is asked.
     const run = await cli(deps(base()), [base()]);
     expect(run.code).toBe(10);
     expect(run.result['pendingQuestions']).toEqual([
-      { key: 'resume cv', label: 'Resume/CV', type: 'file', required: true },
       { key: 'location', label: 'Location', type: 'text', required: true },
     ]);
   });
@@ -212,7 +224,8 @@ describe('Greenhouse driver', () => {
     for (const [answer, shown] of [[true, 'Yes'], [false, 'No']] as const) {
       const { page } = await openFixture('/greenhouse/hosted.html');
       const guard = dryRunGuard();
-      const profile = await storedProfile();
+      // A profile not from the loader: its resume path is used as given.
+      const profile = { ...await storedProfile(), resume: path.join(home, 'resume.pdf') };
       profile.answers['why do you want to work here'] = answer;
       for await (const result of driver.steps({ page, guard, profile } as unknown as RunContext)) void result;
       expect(await page.locator('#motivation').inputValue()).toBe(shown);
@@ -220,11 +233,82 @@ describe('Greenhouse driver', () => {
   });
 });
 
+describe('Greenhouse driver on uncommon pages', () => {
+  it('reports a resume upload the server rejects', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    await page.route('**/upload', (route) => route.fulfill({ status: 500 }));
+    const results = await runSteps({ page, guard: dryRunGuard(), profile: await loadedProfile() });
+    const contact = results.find((result) => result.kind === 'filled' && result.step === 'contact');
+    expect(contact?.kind === 'filled' && contact.fields.find((field) => field.key === 'resume cv'))
+      .toMatchObject({ status: 'mismatch', reason: 'upload not confirmed' });
+  });
+
+  it('asks for the resume when the profile names none or the file is gone', async () => {
+    const none = await storedProfile();
+    delete none['resume'];
+    const gone = { ...await storedProfile(), resumePath: path.join(home, 'missing.pdf') };
+    for (const profile of [none, gone]) {
+      const { page } = await openFixture('/greenhouse/hosted.html');
+      const results = await runSteps({ page, guard: dryRunGuard(), profile });
+      expect(results.at(-1)).toEqual({
+        kind: 'needs-input', step: 'questions',
+        questions: [{ key: 'resume cv', label: 'Resume/CV', type: 'file', required: true }],
+      });
+    }
+  });
+
+  it('names a field without a label by its first line of text', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    await page.locator('#custom_fields').evaluate((fields) => fields.insertAdjacentHTML('beforeend',
+      '<div class="field"><div>Portfolio notes</div><textarea id="notes"></textarea></div>'));
+    const results = await runSteps({ page, guard: dryRunGuard(), profile: await loadedProfile() });
+    const questions = results.find((result) => result.kind === 'filled' && result.step === 'questions');
+    expect(questions?.kind === 'filled' && questions.fields).toContainEqual(
+      expect.objectContaining({ key: 'portfolio notes', status: 'skipped', reason: 'no answer' }));
+  });
+
+  it('asks without choices when a picker cannot be opened, but stops on a refused action', async () => {
+    const opening = (error: Error) => {
+      const guard = dryRunGuard();
+      return vi.fn<RunContext['guard']>(async (locator, action) => {
+        if (action.kind === 'click' && await locator.getAttribute('id') === 'referral') throw error;
+        return guard(locator, action);
+      });
+    };
+    const { page } = await openFixture('/greenhouse/extra.html');
+    const results = await runSteps({ page, guard: opening(new Error('covered')), profile: await loadedProfile() });
+    expect(results.at(-1)).toMatchObject({
+      kind: 'needs-input',
+      questions: [{ key: 'how did you hear about us', type: 'select', required: true }, { key: 'preferred work arrangement' }],
+    });
+    const last = results.at(-1);
+    expect(last?.kind === 'needs-input' && last.questions[0]).not.toHaveProperty('options');
+
+    // A picker that opens with nothing in it.
+    const empty = (await openFixture('/greenhouse/extra.html')).page;
+    const guard = dryRunGuard();
+    const emptied = vi.fn<RunContext['guard']>(async (locator, action) => {
+      // Read before acting: a clicked option may leave the page.
+      const referral = action.kind === 'click' && await locator.getAttribute('id') === 'referral';
+      await guard(locator, action);
+      if (referral) {
+        await locator.evaluate((input) => input.nextElementSibling?.replaceChildren());
+      }
+    });
+    const asked = (await runSteps({ page: empty, guard: emptied, profile: await loadedProfile() })).at(-1);
+    expect(asked?.kind === 'needs-input' && asked.questions[0]).not.toHaveProperty('options');
+
+    const again = (await openFixture('/greenhouse/extra.html')).page;
+    await expect(runSteps({ page: again, guard: opening(new GuardStop('submit', 'refused')), profile: await loadedProfile() }))
+      .rejects.toBeInstanceOf(GuardStop);
+  });
+});
+
 describe('Greenhouse driver inside an embedded frame', () => {
   it('fills through the frame it is given', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
     const guard = dryRunGuard();
-    const profile = await storedProfile();
+    const profile = await loadedProfile();
     const context = { page, frame: page.mainFrame(), guard, profile, hints: hints() } as unknown as RunContext;
     const kinds = [];
     for await (const result of driver.steps(context)) kinds.push(result.kind);
