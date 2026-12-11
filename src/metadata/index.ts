@@ -22,8 +22,12 @@ export async function getJobHints(target: AtsTarget, client: HttpClient = defaul
     const { response } = await client.get(endpoint, {
       headers: { accept: 'application/json' },
       publicOnly: true,
+      // A 429 means unknown. The client still holds the host back for later requests.
+      retry429: false,
       signal: AbortSignal.timeout(5_000),
-      followRedirect: (next) => next.origin === endpoint.origin,
+      // Workday payloads don't name their career site, so only the requested path can be trusted.
+      followRedirect: (next) =>
+        next.origin === endpoint.origin && (target.ats !== 'workday' || next.pathname === endpoint.pathname),
     });
     if (!response.ok) return unknown;
     return provider.hints(await response.json(), target) ?? unknown;

@@ -19,6 +19,11 @@ const workday: AtsTarget = {
 const greenhouseUrl = 'https://boards-api.greenhouse.io/v1/boards/ordergroove/jobs/8752556002?questions=true';
 const ashbyUrl = 'https://api.ashbyhq.com/posting-api/job-board/lyzr';
 const workdayUrl = 'https://workday.wd5.myworkdayjobs.com/wday/cxs/workday/Workday/job/USA-NY-Remote/Principal-Software-Development-Engineer_JR-0112177';
+const liveWorkday: AtsTarget = {
+  ats: 'workday', tenant: 'workday', jobId: 'JR-0110727',
+  applyUrl: 'https://workday.wd5.myworkdayjobs.com/Workday/job/Ireland-Dublin/Software-Development-Engineer_JR-0110727/apply',
+};
+const liveWorkdayUrl = 'https://workday.wd5.myworkdayjobs.com/wday/cxs/workday/Workday/job/Ireland-Dublin/Software-Development-Engineer_JR-0110727';
 const unavailable = { open: 'unknown', expectedQuestions: [] };
 const open = { open: true, expectedQuestions: [] };
 
@@ -27,7 +32,9 @@ function fixture(name: string) {
 }
 
 function mockClient(response: Response) {
-  const get = vi.fn<HttpClient['get']>().mockResolvedValue({ response, finalUrl: '', hops: [] });
+  const get = vi.fn<HttpClient['get']>().mockImplementation(async (url) => ({
+    response, finalUrl: String(url), hops: [String(url)],
+  }));
   return { get, request: vi.fn<HttpClient['request']>() };
 }
 
@@ -47,7 +54,7 @@ it('extracts saved Greenhouse question labels and requests questions from the jo
   expect(hints.expectedQuestions).toContainEqual({ label: 'Location', required: true, source: 'location_questions' });
   const [url, options] = client.get.mock.calls[0]!;
   expect(String(url)).toBe(greenhouseUrl);
-  expect(options).toMatchObject({ headers: { accept: 'application/json' }, publicOnly: true });
+  expect(options).toMatchObject({ headers: { accept: 'application/json' }, publicOnly: true, retry429: false });
   expect(options?.followRedirect?.(new URL(greenhouseUrl))).toBe(true);
   expect(options?.followRedirect?.(new URL('https://example.org'))).toBe(false);
 });
@@ -84,12 +91,37 @@ it.each([
   expect(await getJobHints(ashby, client)).toEqual(unavailable);
 });
 
-it('derives the Workday CXS path and reads optional hints', async () => {
-  const client = mockClient(Response.json(fixture('workday-representative')));
-  expect(await getJobHints(workday, client)).toEqual({
-    ...open, includeResumeParsing: true, questionnaireId: 'test-questionnaire',
+it('derives the Workday CXS path and reads the saved response', async () => {
+  const client = mockClient(Response.json(fixture('workday-live')));
+  expect(await getJobHints(liveWorkday, client)).toEqual({
+    ...open, includeResumeParsing: true, questionnaireId: 'ec1d4a8375ea10003bbcdcbfb5da0000',
   });
+  expect(String(client.get.mock.calls[0]![0])).toBe(liveWorkdayUrl);
+});
+
+it('strips the locale and application suffix from the Workday path', async () => {
+  const client = mockClient(new Response(null, { status: 404 }));
+  await getJobHints(workday, client);
   expect(String(client.get.mock.calls[0]![0])).toBe(workdayUrl);
+});
+
+it.each([
+  ['another career site', liveWorkdayUrl.replace('/workday/Workday/', '/workday/Other/')],
+  ['another posting', liveWorkdayUrl.replace('Software-Development-Engineer', 'Other-Job')],
+])('does not follow a Workday redirect to %s', async (_name, location) => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }))
+    .mockResolvedValue(Response.json({ jobPostingInfo: { jobReqId: liveWorkday.jobId, canApply: false } }));
+  expect(await getJobHints(liveWorkday, createHttpClient({ fetch }))).toEqual(unavailable);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('returns unknown on a 429 without retrying', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 429 }))
+    .mockResolvedValue(Response.json(fixture('greenhouse-ordergroove')));
+  expect(await getJobHints(greenhouse, createHttpClient({ fetch }))).toEqual(unavailable);
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it('reports explicit Workday closure with optional hints absent', async () => {
@@ -139,9 +171,8 @@ it.each([
 it.each([
   () => Promise.reject(new Error('connection reset')),
   () => Promise.resolve(new Response(null, { status: 403, headers: { 'cf-mitigated': 'challenge' } })),
-  () => Promise.resolve(new Response(null, { status: 429 })),
-])('returns unknown for transport errors, challenges, and terminal 429s', async (fetch) => {
-  const client = createHttpClient({ fetch, backoff: { retries: 0 } });
+  ])('returns unknown for transport errors and challenges', async (fetch) => {
+  const client = createHttpClient({ fetch });
   expect(await getJobHints(greenhouse, client)).toEqual(unavailable);
 });
 
