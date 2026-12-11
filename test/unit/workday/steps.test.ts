@@ -107,6 +107,11 @@ describe('markStale', () => {
 describe('withErrors', () => {
   const field = (key: string, status: 'filled' | 'skipped' = 'filled') => ({ key, step: 's', status, label: key });
 
+  it('keeps every message the page showed for one field', () => {
+    expect(withErrors([field('a')], [{ key: 'a', message: 'Too short' }, { key: 'a', message: 'Not a number' }], 's'))
+      .toEqual([{ key: 'a', step: 's', status: 'mismatch', reason: 'validation error', label: 'Too short; Not a number' }]);
+  });
+
   it('marks the fields the page complained about and adds the ones it could not place', () => {
     expect(withErrors([field('a'), field('b')], [
       { key: 'b', message: 'B is required' }, { key: 'validation', message: 'Something else' },

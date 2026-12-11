@@ -345,6 +345,27 @@ describe('the navigator on its own', () => {
     expect(await advance(page, fakeStep(async () => ({ fields: [] })), ctx())).toEqual({ kind: 'advanced' });
   });
 
+  it('does not credit an earlier step with the fields of the step just left', async () => {
+    const page = await newPage();
+    await page.setContent(`<div id="slot"><section data-automation-id="applyFlowMyInfoPage">a</section></div>
+      <button data-automation-id="bottom-navigation-next-button" onclick="
+        const slot = document.getElementById('slot');
+        slot.innerHTML = slot.dataset.n
+          ? '<section data-automation-id=applyFlowMyInfoPage>a<div data-automation-id=errorMessage>Back again</div></section>'
+          : '<section data-automation-id=applyFlowMyExperiencePage>b</section>';
+        slot.dataset.n = 1">Save and Continue</button>`);
+    const field = (key: string) => ({ key, step: 'x', status: 'filled' as const });
+    const first = fakeStep(async () => ({ fields: [field('a')] }));
+    const second: WorkdayStep = { ...first, name: 'my-experience', order: 2, marker: byId('applyFlowMyExperiencePage'),
+      fill: async () => ({ fields: [field('b')] }) };
+    const results: StepResult[] = [];
+    for await (const result of walk(runContext(page), [first, second], 3_000)) results.push(result);
+    expect(results.at(-2)).toEqual({ kind: 'filled', step: 'my-information', fields: [
+      { key: 'validation', step: 'my-information', status: 'mismatch', reason: 'validation error', label: 'Back again' },
+    ] });
+    expect(results.at(-1)).toEqual({ kind: 'review', step: 'my-information' });
+  });
+
   it('stops blocked when a step says the run cannot go on by itself', async () => {
     const page = await open('?step=my-information');
     const blocked = fakeStep(async () => ({ blocked: { reason: 'captcha', detail: 'a CAPTCHA is on the page' } }));

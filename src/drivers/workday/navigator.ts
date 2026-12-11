@@ -99,7 +99,8 @@ export async function advance(root: Root, step: WorkdayStep, ctx: FillContext): 
 
 /** The fields as the page's validation left them: each error marks its field a mismatch. */
 export function withErrors(fields: readonly FieldStatus[], errors: readonly ValidationError[], step: string): FieldStatus[] {
-  const reported = new Map(errors.map((error) => [error.key, error.message]));
+  const reported = new Map<string, string>();
+  for (const { key, message } of errors) reported.set(key, [reported.get(key), message].filter(Boolean).join('; '));
   const marked = fields.map((field): FieldStatus => reported.has(field.key)
     ? { ...field, status: 'mismatch', reason: 'validation error', label: reported.get(field.key) } : field);
   const known = new Set(fields.map((field) => field.key));
@@ -127,7 +128,7 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
     if (previous && step.order <= previous.order) {
       const errors = await readErrors(root, step, false);
       if (errors.length === 0) throw new Error(`Workday returned to step ${step.name} after ${previous.name} advanced`);
-      yield { kind: 'filled', step: step.name, fields: withErrors(previousFields, errors, step.name) };
+      yield { kind: 'filled', step: step.name, fields: withErrors(step === previous ? previousFields : [], errors, step.name) };
       yield { kind: 'review', step: step.name };
       return;
     }
