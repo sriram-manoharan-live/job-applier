@@ -77,6 +77,8 @@ export interface RunContext {
   appId: string;
   /** Narrowed to the profile schema type by the profile module. */
   profile: unknown;
+  /** Optional metadata about the posting (R8): the questions a driver can plan for. */
+  hints?: JobHints;
 }
 
 export type StepResult =

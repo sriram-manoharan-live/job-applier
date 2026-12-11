@@ -20,7 +20,7 @@ import {
   acquireApplicationLock, applicationId, ApplicationLockBusy, ApplicationStore,
   type ApplicationState, type ReleaseLock,
 } from '../state/index.ts';
-import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, RunMode, StepResult } from '../types.ts';
+import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHints, RunMode, StepResult } from '../types.ts';
 import { signals, waitForClose } from './hold.ts';
 
 export type Stage = 'resolve' | 'detect' | 'fill' | 'review';
@@ -43,8 +43,6 @@ export interface EngineDeps {
   home: () => Promise<HomePaths>;
   fingerprint: (profile: LoadedProfile) => Promise<string>;
   waitForClose: typeof waitForClose;
-  /** Keep the browser open after review. Defaults to headed runs. */
-  keepAlive?: boolean;
 }
 
 const defaults: EngineDeps = {
@@ -76,6 +74,7 @@ interface Run {
   deps: EngineDeps;
   target: AtsTarget;
   appId: string;
+  hints: JobHints;
   app?: Application;
   /** Where the run is, for the result and the log. */
   step: string;
@@ -131,7 +130,7 @@ export async function run(input: string, options: RunOptions, overrides: Partial
     if (!(error instanceof ApplicationLockBusy)) throw error;
     return { kind: 'error', appId, step: 'lock', message: 'Another run is already using this host or a live run is active.' };
   }
-  return drive({ options, deps, target, appId, step: 'start' }, release);
+  return drive({ options, deps, target, appId, hints, step: 'start' }, release);
 }
 
 async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome> {
@@ -187,7 +186,7 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
     outcome = reached;
     if (current.app) outcome.screenshotDir = current.app.screenshots;
     outcome.appId = current.appId;
-    if (outcome.kind === 'review' && options.until === 'review' && (deps.keepAlive ?? !options.headless)) {
+    if (outcome.kind === 'review' && options.until === 'review' && !options.headless) {
       // The interrupt listener stays on: an interrupt during review closes the browser, which ends the hold.
       outcome.hold = deps.waitForClose(browser.context, page).finally(close);
     }
@@ -232,9 +231,24 @@ async function openApplication({ options, deps, target, appId }: Run): Promise<A
   return { store, state, logger, directory, screenshots, sequence: Math.max(0, ...numbers), redact };
 }
 
-/** A redirect can land on another posting, which must not be filled under this application's ID. */
-function isOtherPosting(url: string, target: AtsTarget): boolean {
-  const own = parseAtsUrl(url);
+/** The posting a URL names: a job page, or an embed that carries the job in its query. */
+function namedPosting(address: string): Pick<AtsTarget, 'ats'> & Partial<AtsTarget> | undefined {
+  const direct = parseAtsUrl(address);
+  const url = URL.parse(address);
+  if (direct || !url) return direct;
+  const query = url.searchParams;
+  if (url.pathname === '/embed/job_app' && /(?:^|\.)greenhouse\.io$/.test(url.hostname)) {
+    return { ats: 'greenhouse', boardToken: query.get('for') ?? undefined, jobId: query.get('token') ?? undefined };
+  }
+  const greenhouse = query.get('gh_jid');
+  if (greenhouse) return { ats: 'greenhouse', jobId: greenhouse };
+  const jobvite = /^job\/([\w-]+)\/apply$/.exec(query.get('p') ?? '');
+  if (jobvite) return { ats: 'jobvite', jobId: jobvite[1] };
+}
+
+/** A redirect or an embed can show another posting, which must not be filled under this application's ID. */
+function isOtherPosting(address: string, target: AtsTarget): boolean {
+  const own = namedPosting(address);
   return !!own && (own.ats !== target.ats || (['jobId', 'boardToken', 'tenant'] as const).some((key) =>
     own[key] && target[key] && own[key].toLowerCase() !== target[key].toLowerCase()));
 }
@@ -269,7 +283,7 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
   const { logger } = current.app!;
   const guard = createActionGuard({ mode: options.mode, logger, dangerousActions: driver.dangerousActions });
   current.step = 'fill';
-  const context = { page, frame, guard, target, mode: options.mode, appId, profile: options.profile };
+  const context = { page, frame, guard, target, mode: options.mode, appId, profile: options.profile, hints: current.hints };
   for await (const result of driver.steps(context)) {
     if (result.kind === 'blocked') return stopBlocked(current, page, result.reason, result.detail);
     current.step = result.step;
@@ -321,7 +335,11 @@ async function needsInput(
   const app = current.app!;
   const questions = result.questions.map((question) => ({ ...question, label: app.redact(question.label) }));
   await screenshot(current, page, step);
-  await record(current, { pendingQuestions: questions, lastResult: { status: 'needs-input', step } });
+  await record(current, {
+    // The resume point is the step that needs the answers; a completed step cannot be current again.
+    ...(!app.state.completedSteps.includes(step) && { currentStep: step }),
+    pendingQuestions: questions, lastResult: { status: 'needs-input', step },
+  });
   app.logger.warn({ step, status: 'blocked', msg: 'needs input' });
   return { kind: 'needs-input', step, pendingQuestions: questions };
 }

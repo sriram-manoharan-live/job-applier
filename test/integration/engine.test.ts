@@ -123,7 +123,9 @@ describe('apply with a fake driver', () => {
     expect(run.code).toBe(10);
     const stored = await readFile(appFile('state.json'), 'utf8');
     for (const secret of secrets) expect(stored + run.stdout).not.toContain(secret);
-    expect(await state()).toMatchObject({ pendingQuestions: [{ key: 'who', label: expect.stringContaining('[REDACTED]') }] });
+    expect(await state()).toMatchObject({
+      currentStep: 'questions', pendingQuestions: [{ key: 'who', label: expect.stringContaining('[REDACTED]') }],
+    });
   });
 
   it('does not call a form ready for review when the guard stops on anything but submit', async () => {
@@ -215,6 +217,38 @@ describe('apply with a fake driver', () => {
     expect(run.code).toBe(30);
     expect(run.stderr).toContain('different job posting');
     expect(deps.loadDriver).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://boards.greenhouse.io/embed/job_app?for=acme&token=2',
+    'https://job-boards.greenhouse.io/embed/job_app?for=other&token=1',
+    'https://careers.example.com/apply?gh_jid=2',
+    'https://careers.example.com/apply?p=job/abc/apply',
+  ])('exits 30 for an embed of another posting: %s', async (shown) => {
+    const { deps } = fakeDeps({
+      detect: async () => ({
+        kind: 'detected', ats: 'greenhouse', via: 'frame', frameUrl: shown, frame: { url: () => shown } as never,
+      }),
+    });
+    expect((await cli(deps)).code).toBe(30);
+    expect(deps.loadDriver).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://boards.greenhouse.io/embed/job_app?for=Acme&token=1',
+    '', // A frame that names nothing is left to the detector's markers.
+  ])('accepts an embed of the same posting and hands the job hints to the driver: %s', async (shown) => {
+    const seen: unknown[] = [];
+    const hints = { open: 'unknown' as const, expectedQuestions: [{ label: 'Why?', required: true, source: 'questions' as const }] };
+    const run = await cli(fakeDeps({
+      ...using({ ...fakeDriver('review'), steps: async function* (context) { seen.push(context.hints); yield done; } }),
+      getJobHints: async () => hints,
+      detect: async () => ({
+        kind: 'detected', ats: 'greenhouse', via: 'frame', frameUrl: shown, frame: { url: () => shown } as never,
+      }),
+    }).deps);
+    expect(run.code).toBe(0);
+    expect(seen).toEqual([hints]);
   });
 
   it.each([
@@ -498,13 +532,13 @@ describe('headed keep-alive', () => {
     let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
     const listeners = process.listenerCount('SIGINT');
     const { deps, release } = fakeDeps({
-      keepAlive: true,
-      launch: async (options) => (browser = await launchBrowser(options)),
+      // A headed run, without needing a display.
+      launch: async (options) => (browser = await launchBrowser({ ...options, headless: true })),
     });
     const out = { write: vi.fn<(text: string) => void>() };
     let finished = false;
     const running = main(
-      [url(), '--json', '--headless', '--profile', path.join(home, 'profile.json')],
+      [url(), '--json', '--profile', path.join(home, 'profile.json')],
       out, { write: vi.fn() }, { registry: { ...commandRegistry, apply: createRunCommand('review', deps) } },
     ).then((code) => { finished = true; return code; });
     await vi.waitFor(() => expect(out.write).toHaveBeenCalledOnce(), { timeout: 30_000 });
