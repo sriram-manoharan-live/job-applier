@@ -53,7 +53,19 @@ export async function settles(ctx: FillContext, check: () => Promise<boolean>): 
   }
 }
 
-export const matchReason = (match: Exclude<OptionMatch, { kind: 'option' }>): string =>
+/**
+ * What a commit signal shows: a form control's value, else the element's text. An element not
+ * rendered yet (react-select's value label before the first pick) reads as empty.
+ */
+export async function readText(ctx: FillContext, locator: Locator): Promise<string> {
+  if (await locator.count() === 0) return '';
+  const control = locator.and(locator.page().locator('input, textarea, select'));
+  return await control.count() > 0
+    ? await locator.inputValue(timeoutOf(ctx))
+    : await locator.innerText(timeoutOf(ctx));
+}
+
+export const matchReason =(match: Exclude<OptionMatch, { kind: 'option' }>): string =>
   match.kind === 'ambiguous'
     ? `ambiguous option (${match.candidates.length} candidates)`
     : 'no matching option';

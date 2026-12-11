@@ -27,7 +27,8 @@ export function fillSplitDate(ctx: FillContext, { key, month, year, value }: Spl
     await year.fill(date.year, timeoutOf(ctx));
     await year.blur(timeoutOf(ctx));
     return verified(ctx, key, await settles(ctx, async () =>
-      await month.inputValue(timeoutOf(ctx)) === date.month &&
+      // Widgets may drop the leading zero ("4" for "04").
+      Number(await month.inputValue(timeoutOf(ctx))) === Number(date.month) &&
       await year.inputValue(timeoutOf(ctx)) === date.year));
   });
 }

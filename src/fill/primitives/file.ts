@@ -18,11 +18,14 @@ export function fillFile(ctx: FillContext, { key, input, file, confirmation }: F
   return attempt(ctx, key, async () => {
     const name = typeof file === 'string' ? path.basename(file) : file.name;
     await input.setInputFiles(file, timeoutOf(ctx));
+    // Uploaders (react-dropzone, Greenhouse) reset the input once they take the file, so the
+    // page's own confirmation is the only signal when there is one.
+    if (confirmation) {
+      return verified(ctx, key, await settles(ctx, async () =>
+        (await confirmation.innerText(timeoutOf(ctx))).includes(name)), 'upload not confirmed');
+    }
     // A file input's value is "C:\\fakepath\\<name>", empty if the page cleared it.
     const attached = (await input.inputValue(timeoutOf(ctx))).split('\\').at(-1);
-    if (attached !== name) return verified(ctx, key, false);
-    if (!confirmation) return verified(ctx, key, true);
-    return verified(ctx, key, await settles(ctx, async () =>
-      (await confirmation.innerText(timeoutOf(ctx))).includes(name)), 'upload not confirmed');
+    return verified(ctx, key, attached === name);
   });
 }

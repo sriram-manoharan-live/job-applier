@@ -20,7 +20,8 @@ const filled = (key: string) => ({ key, step: 'form', status: 'filled' });
 const pdf = { name: 'resume.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%%EOF\n') };
 
 const skill = (page: Page, value: string) => ({
-  key: 'skill', input: page.locator('#skill'), listbox: page.locator('#skill-listbox'), value,
+  key: 'skill', input: page.locator('#skill'), listbox: page.locator('#skill-listbox'),
+  selected: page.locator('#skill-value'), value,
 });
 const source = (page: Page, value: string) => ({
   key: 'source', trigger: page.locator('#source'), input: page.locator('#source-search'),
@@ -61,6 +62,9 @@ describe('field primitives on the generic form', () => {
       startDate: '04/2031',
     });
     expect(await clicks(page)).toEqual([]);
+    // Already chosen: the prompt is not reopened, so Workday cannot toggle the pick off.
+    expect(await fillCombobox(ctx, source(page, 'employee referral'))).toEqual(filled('source'));
+    expect(await page.locator('#source').getAttribute('aria-expanded')).toBe('false');
   });
 
   it('keeps multiselect values already chosen and unchecks a checkbox', async () => {
@@ -105,6 +109,10 @@ describe('field primitives on the generic form', () => {
       .toEqual(skipped('languages', '1 of 2 values: no matching option'));
     expect(await fillMultiselect(ctx, languages(page, []))).toEqual(skipped('languages', 'no values'));
     expect(await fillLocation(ctx, location(page, 'Atlantis'))).toEqual(skipped('location', 'no options'));
+    expect(await fillLocation(ctx, {
+      key: 'location', input: page.locator('#location'), listbox: page.locator('#location-listbox'),
+      value: 'Shelbyville, Exampleland',
+    })).toEqual(skipped('location', 'no commit signal'));
     expect(await fillSelect(ctx, { key: 'country', select: page.locator('#country'), value: 'France' }))
       .toEqual(skipped('country', 'no matching option'));
     expect(await fillRadio(ctx, { key: 'relocate', radios: page.locator('input[name="relocate"]'), value: 'maybe' }))
@@ -134,7 +142,8 @@ describe('field primitives on the generic form', () => {
       view.document.addEventListener('click', (event) => view.picked(event.target.textContent));
     });
     expect(await fillCombobox(ctx, {
-      key: 'office', input: page.locator('#twins'), listbox: page.locator('#twins-list'), value: 'Remote',
+      key: 'office', input: page.locator('#twins'), listbox: page.locator('#twins-list'),
+      selected: page.locator('#twins'), value: 'Remote',
     })).toEqual(ambiguous('office'));
     expect(await fillSelect(ctx, { key: 'level', select: page.locator('#twin-select'), value: 'Senior' }))
       .toEqual(ambiguous('level'));
@@ -156,7 +165,9 @@ describe('field primitives on the generic form', () => {
     const results = [
       await fillText(ctx, { key: 'text', input: at('text'), value: 'Example' }),
       await fillSelect(ctx, { key: 'select', select: at('select'), value: 'Canada' }),
-      await fillCombobox(ctx, { key: 'combo', input: at('combo'), listbox: at('combo-list'), value: 'Rust' }),
+      await fillCombobox(ctx, {
+        key: 'combo', input: at('combo'), listbox: at('combo-list'), selected: at('combo-value'), value: 'Rust',
+      }),
       await fillMultiselect(ctx, {
         key: 'multi', input: at('multi'), listbox: at('multi-list'), chips: page.locator('#multi-chips li'),
         values: ['French'],
@@ -166,7 +177,8 @@ describe('field primitives on the generic form', () => {
         value: 'Springfield, Exampleland',
       }),
       await fillLocation(ctx, {
-        key: 'stubborn', input: at('stubborn'), listbox: at('stubborn-list'), value: 'Springfield, Exampleland',
+        key: 'stubborn', input: at('stubborn'), listbox: at('stubborn-list'), selected: at('stubborn-pick'),
+        value: 'Springfield, Exampleland',
       }),
       await fillRadio(ctx, { key: 'radio', radios: at('radio'), value: 'Yes' }),
       await fillCheckbox(ctx, { key: 'checkbox', checkbox: at('checkbox'), value: true }),
@@ -181,11 +193,15 @@ describe('field primitives on the generic form', () => {
     expect(JSON.stringify(results)).not.toMatch(/Example|Springfield|2031|resume/);
   });
 
-  it('accepts a path with no confirmation element', async () => {
+  it('accepts a path with no confirmation element, and a confirmed upload that resets the input', async () => {
     const page = await open('rejecting');
     expect(await fillFile(context(), {
       key: 'file', input: page.locator('#unconfirmed'), file: 'test/fixtures/generic/rejecting.html',
     })).toEqual(filled('file'));
+    // An uploader that resets the input after taking the file is confirmed by its own display.
+    expect(await fillFile(context(), {
+      key: 'reset', input: page.locator('#file'), file: pdf, confirmation: page.locator('#file-name'),
+    })).toEqual(filled('reset'));
   });
 
   it('reports a missing control as mismatch but lets a dangerous refusal stop the run', async () => {

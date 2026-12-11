@@ -19,5 +19,9 @@
   on('checkbox', 'click', (event) => event.preventDefault());
   on('radio', 'click', (event) => event.preventDefault());
   on('month', 'blur', () => { $('month').value = ''; });
-  on('file', 'change', () => { $('file').value = ''; });
+  // Like react-dropzone: takes the file, shows its name, then resets the input.
+  on('file', 'change', () => {
+    $('file-name').textContent = $('file').files[0].name;
+    $('file').value = '';
+  });
 })();
