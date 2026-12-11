@@ -41,7 +41,9 @@ describe('challenge and injected responses in Chromium', () => {
 
   it.each([
     ['<iframe title="reCAPTCHA"></iframe>', 'captcha'],
+    ['<h1>Verify that you are human</h1><iframe title="reCAPTCHA"></iframe>', 'captcha'],
     ['<form><input type="password"><button type="submit">Log in</button></form>', 'login-required'],
+    ['<form><input type="password" autocomplete="current-password"><button>Continue</button></form>', 'login-required'],
     ['<main data-interstitial>Please wait</main>', 'challenge'],
     ['<h1>Verify that you are human</h1>', 'challenge'],
   ] as const)('detects a local interstitial with reason %s', async (body, reason) => {
@@ -50,6 +52,16 @@ describe('challenge and injected responses in Chromium', () => {
     expect(await detectChallenge(page, response)).toBe(reason);
     expect(await detectChallenge(page)).toBe(reason);
     expect(server().requests.filter(({ path }) => path === '/interstitial')).toHaveLength(1);
+  });
+
+  it.each([
+    '<input type="password" autocomplete="new-password"><button>Create Account</button>',
+    '<input type="password" autocomplete="current-password">' +
+      '<input type="password" autocomplete="new-password"><button>Change Password</button>',
+  ])('does not classify account management as a login wall', async (fields) => {
+    const page = await newPage();
+    await page.setContent(`<form>${fields}</form>`);
+    expect(await detectChallenge(page)).toBeUndefined();
   });
 
   it('ignores subresource and iframe HTTP 429 responses', async () => {

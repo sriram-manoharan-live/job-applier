@@ -10,6 +10,14 @@ export type ConsumeSubmitAuthorization = (
   element: TargetElement,
   operation: string,
 ) => Promise<boolean>;
+const trustedConsumers = new WeakSet<ConsumeSubmitAuthorization>();
+
+export async function verifySubmitAuthorization(
+  consume: ConsumeSubmitAuthorization | undefined,
+  ...args: Parameters<ConsumeSubmitAuthorization>
+): Promise<boolean> {
+  return consume !== undefined && trustedConsumers.has(consume) && await consume(...args);
+}
 
 /**
  * The submission gate owns this authority. It passes only consume to the guard
@@ -35,6 +43,7 @@ export function createSubmitAuthority() {
       await Promise.allSettled([scope.element.dispose()]);
     }
   };
+  trustedConsumers.add(consume);
   return {
     consume,
     async issue(target: Locator, operation: string): Promise<SubmitAuthorization> {

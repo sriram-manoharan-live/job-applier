@@ -46,8 +46,9 @@ it.each([false, true])('closes after trace startup failure (close also fails: %s
   expect(context.close).toHaveBeenCalledOnce();
 });
 
-it('closes after a trace stop failure', async () => {
+it.each([false, true])('preserves a trace stop failure (close also fails: %s)', async (closeFails) => {
   context.tracing.stop.mockRejectedValue(new Error('trace stop failed'));
+  if (closeFails) context.close.mockRejectedValue(new Error('close failed'));
   const browser = await launchBrowser({ trace: true });
   await expect(browser.close()).rejects.toThrow('trace stop failed');
   expect(context.close).toHaveBeenCalledOnce();

@@ -6,6 +6,25 @@ import { useFixtureBrowser } from '../support/browser.ts';
 
 const { openFixture, newPage } = useFixtureBrowser();
 
+it('keeps the guard mode and dispatched key fixed across asynchronous inspection', async () => {
+  const { page } = await openFixture('/generic/form.html');
+  const options = { mode: 'dry-run' as 'dry-run' | 'live', logger: { warn: vi.fn() } };
+  const guard = createActionGuard(options);
+  options.mode = 'live';
+  await expect(guard(page.locator('#createAccount'), { kind: 'click' })).rejects.toBeInstanceOf(GuardStop);
+
+  const target = page.locator('#fullName');
+  const action = { kind: 'press', key: 'Tab' } satisfies BrowserAction;
+  const snapshot = target.ariaSnapshotJSON.bind(target);
+  vi.spyOn(target, 'ariaSnapshotJSON').mockImplementationOnce((settings) => {
+    action.key = 'Enter';
+    return snapshot(settings);
+  });
+  await guard(target, action);
+  expect(await page.locator(':focus').getAttribute('id')).toBe('summary');
+  expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
+});
+
 it('stops and logs dry-run dangerous actions before the browser dispatches', async () => {
   const { page } = await openFixture('/generic/form.html');
   const sink = memorySink();
@@ -29,6 +48,44 @@ it('stops and logs dry-run dangerous actions before the browser dispatches', asy
     'submit: Dangerous action refused in dry-run',
     'submit: Dangerous action refused in dry-run',
   ]);
+});
+
+it('classifies the activation control when the target is an icon', async () => {
+  const page = await newPage();
+  await page.setContent(`
+    <form><button type="submit"><span id="native-icon" role="img" aria-label="Arrow">→</span></button></form>
+    <form><button type="submit"><span id="nested-role" role="button">Continue</span></button></form>
+    <span id="final-label">Finish</span>
+    <button type="button" aria-labelledby="final-label">
+      <span id="custom-icon" role="img" aria-label="Arrow">→</span>
+    </button>
+    <form><div id="wrapper"><input type="submit" value="Continue"></div></form>
+  `);
+  const guard = createActionGuard({
+    mode: 'dry-run', logger: { warn: vi.fn() },
+    dangerousActions: [{ role: 'button', name: 'Finish', class: 'submit' }],
+  });
+  for (const selector of ['#native-icon', '#nested-role', '#custom-icon']) {
+    await expect(guard(page.locator(selector), { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
+  }
+  await expect(guard(page.locator('#wrapper'), { kind: 'click' })).rejects.toThrow('Select the actionable control directly');
+});
+
+it('rechecks a safe button that becomes a submit button while it becomes actionable', async () => {
+  const page = await newPage();
+  await page.setContent('<form><button type="button" disabled>Next</button></form>');
+  const target = page.getByRole('button');
+  const snapshot = target.ariaSnapshotJSON.bind(target);
+  vi.spyOn(target, 'ariaSnapshotJSON').mockImplementationOnce(async (options) => {
+    const result = await snapshot(options);
+    await target.evaluate((node) => {
+      node.setAttribute('type', 'submit');
+      node.removeAttribute('disabled');
+    });
+    return result;
+  });
+  const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() } });
+  await expect(guard(target, { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
 });
 
 it('uses accessible names, driver matchers and native submission semantics', async () => {
@@ -79,6 +136,10 @@ it('accepts live submit authorization once and scopes it to the target and opera
   await expect(guard(submit, { kind: 'dblclick' }, await authority.issue(submit, 'dblclick')))
     .rejects.toThrow('Submit requires a single action');
   const token = await authority.issue(submit, 'click');
+  const untrusted = vi.fn(async () => true);
+  await expect(createActionGuard({ mode: 'live', logger, consumeAuthorization: untrusted })(submit, click, token))
+    .rejects.toBeInstanceOf(GuardStop);
+  expect(untrusted).not.toHaveBeenCalled();
   await expect(createActionGuard({ mode: 'live', logger })(submit, click, token))
     .rejects.toBeInstanceOf(GuardStop);
   const results = await Promise.allSettled([guard(submit, click, token), guard(submit, click, token)]);

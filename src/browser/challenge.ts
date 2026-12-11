@@ -10,20 +10,23 @@ export async function detectChallenge(
       return 'challenge';
     }
   }
-  if (await page.locator('#challenge-form, #challenge-running, [data-interstitial]').count()) {
-    return 'challenge';
-  }
-  if (await page.getByRole('heading', {
-    name: /^(?:verify (?:that )?you are human|checking your browser|just a moment\.{0,3}|access denied)[.!]?$/i,
-  }).count()) {
+  if (await page.locator('#challenge-form, #challenge-running').count()) {
     return 'challenge';
   }
   if (await page.locator('iframe[title*="recaptcha" i], iframe[src*="/recaptcha/"], .g-recaptcha').count()) {
     return 'captcha';
   }
-  if (await page.locator(
-    '[data-login-wall], form:has(input[type="password"]):has(button:not([type]), [type="submit"])',
-  ).count()) {
+  if (await page.locator('[data-interstitial]').count() || await page.getByRole('heading', {
+    name: /^(?:verify (?:that )?you are human|checking your browser|just a moment\.{0,3}|access denied)[.!]?$/i,
+  }).count()) {
+    return 'challenge';
+  }
+  const loginMarkers = '[data-login-wall], form:not(:has([autocomplete="new-password"])) ' +
+    'input[type="password"][autocomplete="current-password"]';
+  if (await page.locator(loginMarkers).count() ||
+      await page.locator('form:has(input[type="password"])').getByRole('button', {
+        name: /^(?:log[\s-]*in|sign[\s-]*in)$/i,
+      }).count()) {
     return 'login-required';
   }
   return undefined;

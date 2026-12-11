@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, readdir, rm, stat, symlink } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { launchBrowser } from '../../src/browser/launcher.ts';
 import { captureScreenshot } from '../../src/browser/screenshots.ts';
 import { useFixtureBrowser } from '../support/browser.ts';
@@ -73,4 +73,25 @@ it('writes private numbered PNGs, including full-page screenshots', async () => 
   await rm(directory, { recursive: true });
   await symlink(home, directory);
   await expect(captureScreenshot(page, home, 3, 'step')).rejects.toThrow('private directory');
+});
+
+it('refuses unsafe application directories and checks the path again after capture', async () => {
+  const page = await newPage();
+  const app = path.join(home, 'application');
+  const other = path.join(home, 'other');
+  await mkdir(other, { mode: 0o700 });
+  await symlink(other, app);
+  await expect(captureScreenshot(page, app, 1, 'review')).rejects.toThrow('private directory');
+  await rm(app);
+  await mkdir(app, { mode: 0o700 });
+  await chmod(app, 0o777);
+  await expect(captureScreenshot(page, app, 1, 'review')).rejects.toThrow('private directory');
+  await chmod(app, 0o700);
+  vi.spyOn(page, 'screenshot').mockImplementationOnce(async () => {
+    await rename(app, path.join(home, 'original'));
+    await symlink(other, app);
+    return Buffer.from('fixture');
+  });
+  await expect(captureScreenshot(page, app, 1, 'review')).rejects.toThrow('private directory');
+  expect(await readdir(other)).toEqual([]);
 });

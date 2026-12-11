@@ -22,6 +22,7 @@ function fixture(options: {
     textContent: options.decorated ? null : 'Next',
     getAttribute: (name: string) => options.decorated && name === 'aria-labelledby' ? 'label blank missing' : null,
     closest: (selector: string) => selector === 'form' ? form : null,
+    querySelector: () => null,
     ownerDocument: {
       getElementById: (id: string) => id === 'missing' ? null : { textContent: id === 'label' ? ' Finish ' : null },
       defaultView: { HTMLFormElement: { prototype: { submit, requestSubmit } } },
@@ -61,7 +62,7 @@ it('uses labelled text with exact driver names and ignores selectors that do not
     mode: 'dry-run', logger: { warn: vi.fn() },
     dangerousActions: [
       { selector: '.missing', class: 'submit' },
-      { role: 'button', class: 'submit' },
+      { role: 'link', class: 'submit' },
       { name: 'Finish', class: 'sign-up' },
     ],
   });
