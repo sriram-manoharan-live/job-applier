@@ -28,6 +28,24 @@ Hard rules (non-negotiable):
 Engineering: TypeScript on Node 23, Playwright for the browser, deterministic scripts (the `apply` CLI: resolve, detect, fill, review, submit), per-application resumable state, screenshots per step. Tests run against saved, sanitized HTML fixtures of each ATS served locally (no live sites in unit tests), 100% line/branch/function coverage. Live QA = dry runs against the six test links above, recording screenshots locally and a non-PII step log.
 
 
+## Authoring fixtures
+
+Driver fixtures are built from rendered pages, because Workday and Ashby forms do not exist in the server's HTML.
+
+1. **Capture.** `apply capture <url> --profile ~/.job-applier/dummy/profile.json` opens the page and saves a snapshot
+   each time you press Enter (`q` then Enter finishes). Move through the form by hand between captures. `--once`
+   captures once and exits. Only a dummy profile is accepted. Snapshots go to
+   `~/.job-applier/captures/<host>/<NN>-<step>.html`, with frames beside them as `.frame-<k>.html`.
+2. **Trim.** Copy the snapshot into `test/fixtures/<ats>/` and cut it down to the elements the driver touches.
+3. **Add a shim.** Reproduce the behaviour that matters (listboxes, step navigation, validation) in small vanilla JS
+   under `test/fixtures/<ats>/shims/`. Never ship vendor JS bundles.
+4. **Scan.** `capture` reports PII hits as file, line and pattern. After `git add`, run `npm run pii-scan`.
+5. **Commit** only when the scan is clean.
+
+Capturing clears input values, textareas, checked and selected options, and removes scripts, inline handlers and URL
+query strings and fragments. It cannot recognise every place a page repeats what was typed (option lists filtered by a
+search, custom widgets, visible text), so read the trimmed fixture before committing it.
+
 ## Development setup
 
 Requires Node >= 23.6 (native TypeScript type stripping; no build step).

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="csrf-token" content="meta-secret">
+  <title>Capture sanitizer (fixture)</title>
+  <style>body { background: url("bg.png?sig=style-secret"); }</style>
+  <script src="shims/model.js?v=script-secret"></script>
+</head>
+<body onload="window.loaded = 'inline-secret'">
+  <!-- comment-secret -->
+  <a id="query" href="/generic/form.html?utm=link-secret#frag-secret">Query</a>
+  <a id="anchor" href="#section">Anchor</a>
+  <a id="js" href="javascript:alert('js-secret')">Script link</a>
+  <img id="image" alt="" src="missing.png?sig=img-secret" srcset="a.png?sig=set-secret 1x, b.png?sig=set-secret 2x">
+  <div id="data" data-url="https://data.invalid/x?token=data-secret">Data</div>
+  <form action="/apply?session=action-secret" onsubmit="return false">
+    <input type="hidden" name="csrf" value="hidden-secret">
+    <input id="text" type="text" value="typed-secret">
+    <input type="checkbox" value="agree" checked>
+    <input type="submit" value="Send">
+    <textarea>area-secret</textarea>
+    <div contenteditable="true">editable-secret</div>
+    <select><option value="a">A</option><option value="b" selected>B</option></select>
+    <div role="option" aria-selected="true">Choice</div>
+    <div class="select__single-value">chip-secret</div>
+    <button type="button" aria-pressed="true" onclick="window.clicked = 'click-secret'">Toggle</button>
+  </form>
+  <template><input type="text" value="template-secret"><script>"template-script-secret"</script></template>
+  <iframe title="Embedded" src="{{ALT_ORIGIN}}/generic/iframe-embed.html?token=frame-secret"></iframe>
+  <script>window.state = 'inline-script-secret';</script>
+</body>
+</html>

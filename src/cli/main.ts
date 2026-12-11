@@ -10,7 +10,7 @@ import type { CommandContext, CommandHandler, CommandOutcome } from './commands/
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application\n  capture <url>          Capture a job page\n  prune --older-than <d> Remove old captures\n\nOptions: --profile <path> --json --live --headless --version --help\n`;
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  prune --older-than <d> Remove old captures\n\nOptions: --profile <path> --json --live --headless --once --version --help\n`;
 const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
 const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture']);
 
@@ -30,6 +30,7 @@ function parse(argv: string[]) {
       json: { type: 'boolean' },
       live: { type: 'boolean' },
       headless: { type: 'boolean' },
+      once: { type: 'boolean' },
       profile: { type: 'string' },
       'older-than': { type: 'string' },
     },
@@ -48,7 +49,10 @@ function selectCommand(positionals: string[]): { name: keyof typeof commandRegis
   return { name: 'apply', args: positionals };
 }
 
-function validateCommand(name: keyof typeof commandRegistry, args: string[], olderThan: string | undefined): void {
+function validateCommand(
+  name: keyof typeof commandRegistry, args: string[], olderThan: string | undefined, once: boolean,
+): void {
+  if (once && name !== 'capture') throw new Error('--once is only valid with capture');
   if (REQUIRED_ONE.has(name) && args.length !== 1) throw new Error(`${name} requires exactly one URL or appId`);
   if (name === 'apply') {
     if (args.length !== 1) throw new Error('apply requires exactly one http(s) URL');
@@ -96,7 +100,7 @@ export async function main(
     if (parsed.values.version) { out.write(`${(deps.version ?? formatVersion)()}\n`); return 0; }
 
     const selected = selectCommand(parsed.positionals);
-    validateCommand(selected.name, selected.args, parsed.values['older-than']);
+    validateCommand(selected.name, selected.args, parsed.values['older-than'], parsed.values.once === true);
     const profilePath = parsed.values.profile ?? defaultProfilePath();
     sensitiveValues = [profilePath];
     redactor = createRedactor(sensitiveValues);

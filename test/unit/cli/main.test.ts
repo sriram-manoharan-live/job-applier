@@ -23,7 +23,7 @@ describe('CLI command registry', () => {
   it('registers every command, with stubs for those not built yet', async () => {
     const names = Object.keys(commandRegistry) as (keyof typeof commandRegistry)[];
     expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
-    for (const name of ['submit', 'status', 'resume', 'capture', 'prune'] as const) {
+    for (const name of ['submit', 'status', 'resume', 'prune'] as const) {
       const outcome = await commandRegistry[name]({ command: name, args: [], options: {}, mode: 'dry-run', profilePath: '/p', profile });
       expect(outcome).toMatchObject({ kind: 'error', step: name, message: `not implemented: ${name}` });
     }
@@ -183,7 +183,7 @@ describe('main', () => {
     const invalid = [
       ['apply'], ['resolve'], ['apply', 'resolve'], ['apply', 'x', 'y'], ['apply', 'ftp://jobs.example/1'], ['apply', 'not-a-url'], ['not-a-url'],
       ['status', 'a', 'b'], ['resume'], ['capture'], ['capture', 'a', 'b'], ['capture', 'not-a-url'], ['prune'], ['prune', '--older-than', 'x'], ['prune', 'old', '--older-than', '3'],
-      ['https://jobs.example/1', '--older-than', '3'], ['apply', 'unknown', 'x'],
+      ['https://jobs.example/1', '--older-than', '3'], ['apply', 'unknown', 'x'], ['https://jobs.example/1', '--once'],
     ];
     for (const args of invalid) {
       const run = setup();
