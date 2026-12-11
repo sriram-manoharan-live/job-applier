@@ -1,7 +1,8 @@
 import type { Marker } from './types.ts';
 
-// Specific `jv-` roots; an arbitrary `jv-` class is not enough.
+// Employer pages wrap their embed in `.jv-careersite`, so only the form itself is an application.
 export const jobvite: Marker = {
   name: 'Jobvite',
-  selectors: ['.jv-careersite', 'form.jv-form'],
+  selectors: ['form.jv-form'],
+  embed: ['.jv-careersite'],
 };

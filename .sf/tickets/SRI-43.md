@@ -85,3 +85,6 @@ Declined:
 ## Code review
 - Applied: `timeoutMs: 0` no longer means an unbounded Playwright load wait (clamped to 1 ms); the deadline is checked after each scan and the poll sleep is capped at the time left; the frame-gone check matches only Playwright's frame-detached / context-destroyed messages; verdict details say "The link points to a X job" (true whether the rule came from the page URL or the resolver's target); Jobvite no longer matches a bare `.jv-page-content` (negative added to `plain.html`).
 - Declined: making `frame` non-serializable or splitting it out of `DetectResult`. Nothing prints the result yet; SRI-45's JSON printer must omit `frame` (documented on the type).
+
+## Adversarial review (Codex)
+All five medium findings applied: a child frame's own ATS URL must agree with its markers; a page that is itself the job is filled in place, and two application frames stop with an explanation; Jobvite's `.jv-careersite` is only an embed slot; a scan that spans a navigation is discarded; a frame query that never settles is bounded.

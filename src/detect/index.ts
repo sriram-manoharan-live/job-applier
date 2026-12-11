@@ -27,25 +27,43 @@ export interface DetectOptions {
 }
 
 interface Scan {
-  /** The frame holding each ATS's application; a child frame beats the page. */
-  apps: Map<AtsName, Frame>;
+  /** The frames holding each ATS's application. */
+  apps: Map<AtsName, Frame[]>;
   /** ATSes seen only as an embed slot. */
   slots: AtsName[];
+  /** A child frame whose own URL names one ATS while it shows another's application. */
+  conflict?: { urlAts: AtsName; domAts: AtsName };
 }
 
 const atsNames = Object.keys(markers) as AtsName[];
 const label = (list: AtsName[], separator = ' and ') => list.map((ats) => markers[ats].name).join(separator);
 
-async function scan(page: Page): Promise<Scan> {
+/** Playwright's `count()` has no timeout, so a stalled frame counts as showing nothing. */
+async function within<T>(query: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const stalled = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); });
+  try {
+    return await Promise.race([query, stalled]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function scan(page: Page, budgetMs: number): Promise<Scan> {
   const main = page.mainFrame();
   const found = await Promise.all(page.frames().flatMap((frame) =>
-    atsNames.map(async (ats) => ({ frame, ats, strength: await frameMarker(frame, markers[ats]) }))));
-  const apps = new Map<AtsName, Frame>();
+    atsNames.map(async (ats) => ({ frame, ats, strength: await within(frameMarker(frame, markers[ats]), budgetMs) }))));
+  const apps = new Map<AtsName, Frame[]>();
+  let conflict: Scan['conflict'];
   for (const { frame, ats, strength } of found) {
-    if (strength === 'app' && (!apps.has(ats) || apps.get(ats) === main)) apps.set(ats, frame);
+    if (strength !== 'app') continue;
+    // The page's own URL is judged as the URL rule; a child frame's URL is judged here.
+    const urlAts = frame === main ? undefined : parseAtsUrl(frame.url())?.ats;
+    if (urlAts && urlAts !== ats) conflict = { urlAts, domAts: ats };
+    else apps.set(ats, [...(apps.get(ats) ?? []), frame]);
   }
-  const slots = atsNames.filter((ats) => !apps.has(ats) && found.some((hit) => hit.ats === ats && hit.strength));
-  return { apps, slots };
+  const slots = atsNames.filter((ats) => !apps.has(ats) && found.some((hit) => hit.ats === ats && hit.strength === 'embed'));
+  return { apps, slots, conflict };
 }
 
 function detected(page: Page, ats: AtsName, frame: Frame): DetectResult {
@@ -58,11 +76,32 @@ function detected(page: Page, ats: AtsName, frame: Frame): DetectResult {
  * The verdict on one scan, once it is final: when waiting longer could not make it better. Only an
  * application counts as detected; an embed slot whose form never loads is not something to fill.
  */
-function judge(page: Page, rule: AtsTarget | undefined, { apps, slots }: Scan, deadline: boolean): DetectResult | undefined {
+function judge(
+  page: Page, url: string, expected: AtsTarget | undefined, { apps, slots, conflict }: Scan, deadline: boolean,
+): DetectResult | undefined {
+  // The URL rule: the page's own URL, else the resolver's target.
+  const own = parseAtsUrl(url);
+  const rule = own ?? expected;
   const shown = [...apps.keys()];
   const ats = rule?.ats ?? (shown.length === 1 ? shown[0] : undefined);
-  const frame = ats && apps.get(ats);
-  if (ats && frame) return detected(page, ats, frame);
+  const frames = (ats && apps.get(ats)) ?? [];
+  if (ats && frames.length) {
+    const main = page.mainFrame();
+    const onJobPage = own?.ats === ats;
+    // A page that is itself the job is filled in place; other frames may hold other jobs.
+    if (onJobPage && frames.includes(main)) return detected(page, ats, main);
+    // Such a page may still be rendering, so only the deadline settles for a frame on it.
+    if (onJobPage && !deadline) return;
+    // Elsewhere an embed beats the page.
+    const children = frames.filter((frame) => frame !== main);
+    if (children.length <= 1) return detected(page, ats, children[0] ?? main);
+    if (!deadline) return;
+    return {
+      kind: 'mismatch', urlAts: rule?.ats, domAts: [ats],
+      detail: `More than one frame shows a ${label([ats])} application; ` +
+        'stopping instead of guessing. Open the application URL directly.',
+    };
+  }
   // The expected root may still render after another ATS's, so only the deadline settles these.
   if (rule && deadline && shown.length) {
     return {
@@ -76,6 +115,13 @@ function judge(page: Page, rule: AtsTarget | undefined, { apps, slots }: Scan, d
       kind: 'mismatch', domAts: shown,
       detail: `The page shows markers of more than one ATS (${label(shown, ', ')}); ` +
         'stopping instead of guessing. Open the application URL directly.',
+    };
+  }
+  if (deadline && conflict) {
+    return {
+      kind: 'mismatch', urlAts: conflict.urlAts, domAts: [conflict.domAts],
+      detail: `An embedded frame points to a ${label([conflict.urlAts])} job but shows ${label([conflict.domAts])} markers; ` +
+        'stopping instead of guessing. Check the link.',
     };
   }
   if (deadline) {
@@ -95,6 +141,9 @@ async function loaded(page: Page, timeout: number): Promise<void> {
   }
 }
 
+/** The least time one scan gets, so a scan at the deadline can still answer. */
+const minScanMs = 1_000;
+
 /**
  * Confirms the ATS from DOM markers in every frame (R7), polling because the ATS apps render after
  * load. Never navigates or clicks.
@@ -104,12 +153,18 @@ export async function detect(page: Page, options: DetectOptions = {}): Promise<D
   const end = clock.now() + timeoutMs;
   await loaded(page, timeoutMs);
   for (;;) {
-    const found = await scan(page);
+    const url = page.url();
+    const found = await scan(page, Math.max(minScanMs, end - clock.now()));
     // Checked after the scan, so a scan that ends past the deadline gives the final verdict.
     const deadline = clock.now() >= end;
-    // The URL rule: the page's own URL, else the resolver's target.
-    const result = judge(page, parseAtsUrl(page.url()) ?? expected, found, deadline);
-    if (result) return result;
-    await clock.sleep(Math.min(pollMs, end - clock.now()));
+    // A navigation mid-scan would pair one document's markers with another's URL.
+    const stale = page.url() !== url || [...found.apps.values()].flat().some((frame) => frame.isDetached());
+    if (!stale) {
+      const result = judge(page, url, expected, found, deadline);
+      if (result) return result;
+    } else if (deadline) {
+      return { kind: 'unsupported', detail: 'The page kept navigating, so no application system could be confirmed.' };
+    }
+    await clock.sleep(Math.max(0, Math.min(pollMs, end - clock.now())));
   }
 }

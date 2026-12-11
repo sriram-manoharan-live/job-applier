@@ -161,6 +161,60 @@ describe('detect verdicts', () => {
     expect(clock.now()).toBe(endsAt);
   });
 
+  it('fills the page that is itself the job, not another job in a frame', async () => {
+    const main = fakeFrame({ dom: () => [app('greenhouse')] });
+    const other = fakeFrame({ url: 'https://boards.example.test/embed', dom: () => [app('greenhouse')] });
+
+    expect(await run(fakePage(greenhouseUrl, main, other))).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'page', frame: main });
+  });
+
+  it('takes a lone frame on an ATS page only once the page has had time to render', async () => {
+    const clock = fakeClock();
+    const frame = fakeFrame({ url: 'https://boards.example.test/embed', dom: () => [app('greenhouse')] });
+
+    expect(await detect(fakePage(greenhouseUrl, fakeFrame({}), frame), { timeoutMs: 1000, clock }))
+      .toMatchObject({ kind: 'detected', via: 'frame', frame });
+    expect(clock.now()).toBe(1000);
+  });
+
+  it.each([careersUrl, greenhouseUrl])('refuses to choose between two application frames on %s', async (url) => {
+    const frame = () => fakeFrame({ dom: () => [app('greenhouse')] });
+
+    expect(await run(fakePage(url, fakeFrame({}), frame(), frame()))).toMatchObject({
+      kind: 'mismatch', domAts: ['greenhouse'], detail: expect.stringContaining('More than one frame'),
+    });
+  });
+
+  it('discards a scan the page navigated during', async () => {
+    let url = careersUrl;
+    let scans = 0;
+    const main = fakeFrame({ dom: () => { if (++scans === 1) url = greenhouseUrl; return [app('ashby')]; } });
+    const page = { ...fakePage(careersUrl, main), url: () => url } as unknown as Page;
+
+    expect(await run(page)).toMatchObject({ kind: 'mismatch', urlAts: 'greenhouse' });
+  });
+
+  it('is unsupported when every scan up to the deadline is stale', async () => {
+    const gone = fakeFrame({ dom: () => [app('ashby')], detached: true });
+
+    expect(await run(fakePage(careersUrl, fakeFrame({}), gone))).toEqual({
+      kind: 'unsupported', detail: expect.stringContaining('kept navigating'),
+    });
+  });
+
+  it('does not wait forever on a frame whose query never settles', async () => {
+    const stuck = { ...fakeFrame({}), locator: () => ({ count: () => new Promise(() => {}) }) } as unknown as Frame;
+    const main = fakeFrame({ dom: () => [app('greenhouse')] });
+
+    expect(await detect(fakePage(greenhouseUrl, main, stuck), { timeoutMs: 10 })).toMatchObject({ kind: 'detected' });
+  });
+
+  it('fills an application on a page whose URL names no ATS', async () => {
+    const main = fakeFrame({ dom: () => [app('ashby')] });
+
+    expect(await run(fakePage(careersUrl, main))).toEqual({ kind: 'detected', ats: 'ashby', via: 'page', frame: main });
+  });
+
   it('defaults to the system clock', async () => {
     const page = fakePage(greenhouseUrl, fakeFrame({ dom: () => [app('greenhouse')] }));
 

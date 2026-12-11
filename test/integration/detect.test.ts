@@ -63,6 +63,27 @@ describe('detect', () => {
     });
   });
 
+  it('does not detect a Jobvite wrapper whose form never loads', async () => {
+    const { page } = await browser.openFixture('/detect/jobvite-wrapper.html');
+
+    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+      kind: 'unsupported', detail: expect.stringContaining('embedded Jobvite slot'),
+    });
+    expect(await confirmAts(page, 'jobvite')).toBe(false);
+  });
+
+  it('stops when a cross-origin Greenhouse frame serves Ashby markers', async () => {
+    const { page } = await browser.openFixture('/detect/plain.html');
+    const frameUrl = urls.greenhouse;
+    const body = await readFile(new URL('../fixtures/detect/ashby.html', import.meta.url), 'utf8');
+    await page.context().route(frameUrl, (route) => route.fulfill({ contentType: 'text/html', body }));
+    await page.setContent(`<iframe src="${frameUrl}"></iframe>`);
+
+    expect(await detect(page, { timeoutMs: 1500 })).toEqual({
+      kind: 'mismatch', urlAts: 'greenhouse', domAts: ['ashby'], detail: expect.stringContaining('embedded frame'),
+    });
+  });
+
   it('reports a page without markers as unsupported', async () => {
     const { page } = await browser.openFixture('/detect/plain.html');
 
