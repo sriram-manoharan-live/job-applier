@@ -1,0 +1,74 @@
+<section data-automation-id="applyFlowMyInfoPage">
+  <h2>My Information</h2>
+
+  <div data-automation-id="formField-source" data-widget="prompt" data-name="source" data-required
+       data-options="Job board|Company website|Employee referral|Other">
+    <label id="source-label">How Did You Hear About Us? <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="source" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="source-label">Search</button>
+    <div data-automation-id="selectedItem"></div>
+  </div>
+
+  <div data-automation-id="formField-candidateIsPreviousWorker" data-widget="radio" data-name="candidateIsPreviousWorker" data-required>
+    <label id="worker-label">Have you previously worked for this company? <span aria-hidden="true">*</span></label>
+    <div data-automation-id="candidateIsPreviousWorker" role="radiogroup" aria-labelledby="worker-label">
+      <label><input type="radio" name="candidateIsPreviousWorker" value="yes"> Yes</label>
+      <label><input type="radio" name="candidateIsPreviousWorker" value="no"> No</label>
+    </div>
+  </div>
+
+  <div data-automation-id="formField-country" data-widget="dropdown" data-name="country" data-required
+       data-options="Canada|United States of America">
+    <label id="country-label">Country <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="country" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="country-label">Select One</button>
+  </div>
+
+  <div data-automation-id="formField-legalNameSection_firstName" data-widget="text" data-name="legalNameSection_firstName" data-required>
+    <label for="first-name">Legal First Name <span aria-hidden="true">*</span></label>
+    <input id="first-name" type="text" data-automation-id="legalNameSection_firstName">
+  </div>
+  <div data-automation-id="formField-legalNameSection_lastName" data-widget="text" data-name="legalNameSection_lastName" data-required>
+    <label for="last-name">Legal Last Name <span aria-hidden="true">*</span></label>
+    <input id="last-name" type="text" data-automation-id="legalNameSection_lastName">
+  </div>
+
+  <div data-automation-id="formField-addressSection_addressLine1" data-widget="text" data-name="addressSection_addressLine1" data-required>
+    <label for="line1">Address Line 1 <span aria-hidden="true">*</span></label>
+    <input id="line1" type="text" data-automation-id="addressSection_addressLine1">
+  </div>
+  <div data-automation-id="formField-addressSection_addressLine2" data-widget="text" data-name="addressSection_addressLine2">
+    <label for="line2">Address Line 2</label>
+    <input id="line2" type="text" data-automation-id="addressSection_addressLine2">
+  </div>
+  <div data-automation-id="formField-addressSection_city" data-widget="text" data-name="addressSection_city" data-required>
+    <label for="city">City <span aria-hidden="true">*</span></label>
+    <input id="city" type="text" data-automation-id="addressSection_city">
+  </div>
+  <div data-automation-id="formField-addressSection_countryRegion" data-widget="dropdown" data-name="addressSection_countryRegion" data-required
+       data-options="California|New York|Texas">
+    <label id="state-label">State <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="addressSection_countryRegion" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="state-label">Select One</button>
+  </div>
+  <div data-automation-id="formField-addressSection_postalCode" data-widget="text" data-name="addressSection_postalCode" data-required>
+    <label for="postal">Postal Code <span aria-hidden="true">*</span></label>
+    <input id="postal" type="text" data-automation-id="addressSection_postalCode">
+  </div>
+
+  <div data-automation-id="formField-email" data-widget="text" data-name="email">
+    <label for="email">Email Address</label>
+    <input id="email" type="text" data-automation-id="email">
+  </div>
+
+  <div data-automation-id="formField-phone-device-type" data-widget="dropdown" data-name="phone-device-type" data-required
+       data-options="Home|Mobile|Work">
+    <label id="device-label">Phone Device Type <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="phone-device-type" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="device-label">Select One</button>
+  </div>
+  <div data-automation-id="formField-phone-number" data-widget="text" data-name="phone-number" data-required>
+    <label for="phone">Phone Number <span aria-hidden="true">*</span></label>
+    <input id="phone" type="text" data-automation-id="phone-number">
+  </div>
+  <div data-automation-id="formField-phone-extension" data-widget="text" data-name="phone-extension">
+    <label for="extension">Phone Extension</label>
+    <input id="extension" type="text" data-automation-id="phone-extension">
+  </div>
+</section>
