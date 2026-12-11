@@ -237,6 +237,7 @@ describe('apply with a fake driver', () => {
   it.each([
     'https://boards.greenhouse.io/embed/job_app?for=Acme&token=1',
     '', // A frame that names nothing is left to the detector's markers.
+    'https://boards.greenhouse.io/embed/job_app',
   ])('accepts an embed of the same posting and hands the job hints to the driver: %s', async (shown) => {
     const seen: unknown[] = [];
     const hints = { open: 'unknown' as const, expectedQuestions: [{ label: 'Why?', required: true, source: 'questions' as const }] };
