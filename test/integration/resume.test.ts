@@ -180,6 +180,26 @@ describe('needs-input and resume', () => {
     expect(run.stderr).toBe('Answer for "notice period" must be one of the listed options\n');
   });
 
+  it('stores one question per normalized key, required if any field is, hiding contact details in options', async () => {
+    const base = fakeDriver('needs-input');
+    const options = ['Two weeks', 'Mail zeb@quill.example', 'Call +1 212 555-0199'];
+    const noisy: AtsDriver = {
+      ...base,
+      async *steps() {
+        yield {
+          kind: 'needs-input', step: 'questions',
+          questions: [
+            { key: 'Notice Period!', label: 'Notice period', type: 'select', options, required: false },
+            { key: 'notice period', label: 'Notice', type: 'text', required: true },
+          ],
+        };
+      },
+    };
+    const run = await cli(setup(noisy), [url()]);
+    expect(run.result['pendingQuestions']).toEqual([{ ...question, options: ['Two weeks', 'Mail [REDACTED]', 'Call [REDACTED]'], required: true }]);
+    expect((await state())['pendingQuestions']).toEqual([{ ...question, options, required: true }]);
+  });
+
   it('saves nothing when the answers file is invalid', async () => {
     await cli(setup(), [url()]);
     const deps = setup();

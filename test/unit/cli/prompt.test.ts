@@ -14,6 +14,13 @@ function io(typed: string) {
 }
 
 describe('promptAnswers', () => {
+  it('shows page text without its control characters', async () => {
+    const terminal = io('1\n\u001b\n');
+    await promptAnswers([q('a\u001b[2J', 'select', { options: ['x\ry'] }), q('b\u0007', 'text', { required: false })], terminal);
+    expect(terminal.shown()).toContain('a [2J\n  1. x y\n');
+    for (const control of ['\u001b', '\u0007', '\r']) expect(terminal.shown()).not.toContain(control);
+  });
+
   it('reads a number as the position shown, even when the options are numbers', async () => {
     const answers = await promptAnswers([q('years', 'select', { options: ['0', '1', '2'] })], io('2\n'));
     expect(answers).toEqual([{ key: 'years', value: '1' }]);

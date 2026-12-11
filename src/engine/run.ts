@@ -12,7 +12,7 @@ import { loadDriver } from '../drivers/registry.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
 import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
 import { getJobHints } from '../metadata/index.ts';
-import { applicationProfileFingerprint, type LoadedProfile } from '../profile/index.ts';
+import { applicationProfileFingerprint, normalizeQuestionKey, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
 import { appIdSchema } from '../state/schema.ts';
@@ -20,7 +20,7 @@ import {
   acquireApplicationLock, applicationId, ApplicationLockBusy, ApplicationStore, resumePoint,
   type ApplicationState, type ReleaseLock,
 } from '../state/index.ts';
-import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHints, RunContext, RunMode, StepResult } from '../types.ts';
+import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHints, RunContext, RunMode, StepResult, PendingQuestion } from '../types.ts';
 import { signals, waitForClose } from './hold.ts';
 
 export type Stage = 'resolve' | 'detect' | 'fill' | 'review';
@@ -340,13 +340,27 @@ async function saveStep(current: Run, page: Page, result: Extract<StepResult, { 
   app.logger.info({ step, status: 'done' });
 }
 
+/** One question per answer key, in the form the profile saves it under. */
+function pending(asked: PendingQuestion[], redact: (text: string) => string): PendingQuestion[] {
+  const byKey = new Map<string, PendingQuestion>();
+  for (const question of asked) {
+    const key = normalizeQuestionKey(question.key);
+    const first = byKey.get(key);
+    // The profile holds one answer per key; it is required if any of the fields sharing it is.
+    byKey.set(key, first
+      ? { ...first, required: first.required || question.required }
+      : { ...question, key, label: redact(question.label) });
+  }
+  return [...byKey.values()];
+}
+
 async function needsInput(
   current: Run, page: Page, result: Extract<StepResult, { kind: 'needs-input' }>,
 ): Promise<CommandOutcome> {
   const { step } = current;
   // Filling always has an application record.
   const app = current.app!;
-  const questions = result.questions.map((question) => ({ ...question, label: app.redact(question.label) }));
+  const questions = pending(result.questions, app.redact);
   await screenshot(current, page, step);
   await record(current, {
     // The resume point is the step that needs the answers; a completed step cannot be current again.

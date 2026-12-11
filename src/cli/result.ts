@@ -1,5 +1,6 @@
 import type { BlockedReason, ExitCode, Outcome, PendingQuestion, RunMode } from '../types.ts';
 import type { ApplicationDetail, ApplicationSummary } from './commands/types.ts';
+import { createRedactor } from '../log/index.ts';
 
 export interface CliResult {
   appId: string | null;
@@ -24,6 +25,7 @@ export const OUTCOME_EXIT_CODE = {
 
 /** Scrub every result string using the exact values registered with the run logger. */
 const CONTRACT_FIELDS = new Set(['status', 'mode', 'type', 'reason']);
+const patterns = createRedactor();
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export function redactText(text: string, redact: (text: string) => string, sensitiveValues: string[]): string {
@@ -51,8 +53,9 @@ export function redactResult<T>(
   const visit = (item: unknown, field?: string): unknown => {
     // These fields carry protocol enums. Their values come from fixed CLI contracts, not free text.
     if (field && CONTRACT_FIELDS.has(field)) return item;
-    // A question's options are the page's own text, needed verbatim to answer it.
-    if (field === 'options') return item;
+    // A question's options are the page's own text, needed verbatim to answer it, so saved values are not
+    // matched against them; anything shaped like an email address or phone number is still hidden.
+    if (field === 'options' && Array.isArray(item)) return item.map((child) => patterns.text(child as string));
     if (typeof item === 'string') return exactValues.has(item.normalize('NFC').trim().toLowerCase())
       ? '[REDACTED]'
       : redactText(item, redact, sensitiveValues);

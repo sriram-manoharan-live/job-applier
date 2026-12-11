@@ -5,15 +5,18 @@ import type { CommandIo } from './commands/types.ts';
 
 const ATTEMPTS = 3;
 
+/** Page text must not be able to move the cursor or recolour the terminal. */
+const plain = (text: string) => text.replace(/\p{Cc}/gu, ' ');
+
 function describe(question: PendingQuestion): string {
   const optional = question.required ? '' : ' (optional, Enter to skip)';
   const { options, type } = question;
   if (options?.length) {
-    const list = options.map((value, index) => `  ${index + 1}. ${value}\n`).join('');
-    return `${question.label}${optional}\n${list}${takesMany(question) ? 'Numbers, separated by commas' : 'Number'}: `;
+    const list = options.map((value, index) => `  ${index + 1}. ${plain(value)}\n`).join('');
+    return `${plain(question.label)}${optional}\n${list}${takesMany(question) ? 'Numbers, separated by commas' : 'Number'}: `;
   }
   const hint = { checkbox: ' [yes/no]', date: ' [YYYY-MM-DD]', file: ' [absolute file path]' } as Record<string, string>;
-  return `${question.label}${optional}${hint[type] ?? ''}: `;
+  return `${plain(question.label)}${optional}${hint[type] ?? ''}: `;
 }
 
 /** Turns option numbers into their text; anything else is judged as typed. */
