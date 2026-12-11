@@ -35,7 +35,6 @@ export function fillCombobox(
     }
     const picked = await pickOption(ctx, input, listbox, value, settings);
     if ('skip' in picked) {
-      await input.clear(timeoutOf(ctx));
       if (trigger) await ctx.guard(input, { kind: 'press', key: 'Escape' });
       else await input.blur(timeoutOf(ctx));
       return skipped(ctx, key, picked.skip);

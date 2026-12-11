@@ -65,7 +65,7 @@ export async function readText(ctx: FillContext, locator: Locator): Promise<stri
     : await locator.innerText(timeoutOf(ctx));
 }
 
-export const matchReason =(match: Exclude<OptionMatch, { kind: 'option' }>): string =>
+export const matchReason = (match: Exclude<OptionMatch, { kind: 'option' }>): string =>
   match.kind === 'ambiguous'
     ? `ambiguous option (${match.candidates.length} candidates)`
     : 'no matching option';
@@ -84,12 +84,12 @@ async function readOptions(ctx: FillContext, listbox: Locator): Promise<string[]
   return labels;
 }
 
-export type Picked = { label: string } | { skip: string };
+type Picked = { label: string } | { skip: string };
 
 /**
  * Types `value` into a search input and clicks the option that `matchOption` picks. With
  * `browseAll`, an unmatched search is retried with an empty query, so that wordings the page's
- * own filter hides ("USA" for "United States") can still match.
+ * own filter hides ("USA" for "United States") can still match. A skip leaves no typed text behind.
  */
 export async function pickOption(
   ctx: FillContext,
@@ -114,5 +114,6 @@ export async function pickOption(
     reason = matchReason(match);
     if (match.kind === 'ambiguous') break;
   }
+  await input.clear(timeoutOf(ctx));
   return { skip: reason };
 }

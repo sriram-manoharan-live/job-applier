@@ -14,8 +14,7 @@ export interface MultiselectField extends MatchOptionSettings {
 
 async function chipLabels(ctx: FillContext, chips: Locator): Promise<string[]> {
   const labels: string[] = [];
-  for (let index = 0, count = await chips.count(); index < count; index += 1) {
-    const chip = chips.nth(index);
+  for (const chip of await chips.all()) {
     let text = await chip.textContent(timeoutOf(ctx)) as string;
     for (const control of await chip.locator('button, [role="button"]').allTextContents()) {
       text = text.replace(control, '');

@@ -26,9 +26,7 @@ export function fillRadio(ctx: FillContext, { key, radios, value, ...settings }:
   return attempt(ctx, key, async () => {
     await radios.first().waitFor({ state: 'attached', ...timeoutOf(ctx) });
     const labels: string[] = [];
-    for (let index = 0, count = await radios.count(); index < count; index += 1) {
-      labels.push(await radioLabel(ctx, radios.nth(index)));
-    }
+    for (const radio of await radios.all()) labels.push(await radioLabel(ctx, radio));
     const match = matchOption(value, labels, settings);
     if (match.kind !== 'option') return skipped(ctx, key, matchReason(match));
     const chosen = radios.nth(match.index);

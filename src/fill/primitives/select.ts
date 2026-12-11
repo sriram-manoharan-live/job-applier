@@ -17,8 +17,7 @@ export function fillSelect(ctx: FillContext, { key, select, value, ...settings }
     await select.waitFor({ state: 'attached', ...timeoutOf(ctx) });
     const options = select.locator('option');
     const labels: string[] = [];
-    for (let index = 0, count = await options.count(); index < count; index += 1) {
-      const option = options.nth(index);
+    for (const option of await options.all()) {
       // A disabled option keeps its index but is blanked, so it can never match.
       labels.push(await option.isDisabled(timeoutOf(ctx)) ? '' : await optionLabel(ctx, option));
     }
