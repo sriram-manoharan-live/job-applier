@@ -41,11 +41,14 @@ function fakeFrame({ url = careersUrl, dom = () => [], error, detached = false, 
 }
 
 function fakePage(url: string, ...frames: Frame[]): Page {
-  return withLoad(url, async () => {}, ...frames);
+  return {
+    url: () => url, frames: () => frames, mainFrame: () => frames[0], waitForLoadState: async () => {},
+  } as unknown as Page;
 }
 
-function withLoad(url: string, waitForLoadState: () => Promise<void>, ...frames: Frame[]): Page {
-  return { url: () => url, frames: () => frames, mainFrame: () => frames[0], waitForLoadState } as unknown as Page;
+/** A page whose load wait fails. */
+function failingLoad(error: Error, ...frames: Frame[]): Page {
+  return { ...fakePage(greenhouseUrl, ...frames), waitForLoadState: () => Promise.reject(error) } as unknown as Page;
 }
 
 function named(name: string, message: string): Error {
@@ -61,10 +64,6 @@ describe('URL rule', () => {
     expect(atsFromUrl(careersUrl)).toBeUndefined();
     expect(urlMatches('greenhouse', new URL(greenhouseUrl))).toBe(true);
     expect(urlMatches('ashby', new URL(greenhouseUrl))).toBe(false);
-  });
-
-  it('has one marker per ATS, keyed by its own name', () => {
-    for (const [name, marker] of Object.entries(markers)) expect(marker.ats).toBe(name);
   });
 });
 
@@ -124,14 +123,14 @@ describe('detect verdicts', () => {
   });
 
   it('still scans once when the page is slow to load', async () => {
-    const page = withLoad(greenhouseUrl, () => Promise.reject(named('TimeoutError', 'Timeout 1000ms exceeded')),
+    const page = failingLoad(named('TimeoutError', 'Timeout 1000ms exceeded'),
       fakeFrame({ dom: () => [app('greenhouse')] }));
 
     expect(await run(page)).toMatchObject({ kind: 'detected', ats: 'greenhouse' });
   });
 
   it('rethrows a load failure that is not a timeout', async () => {
-    const page = withLoad(greenhouseUrl, () => Promise.reject(new Error('Target closed')), fakeFrame({}));
+    const page = failingLoad(new Error('Target closed'), fakeFrame({}));
 
     await expect(run(page)).rejects.toThrow('Target closed');
   });

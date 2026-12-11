@@ -1,8 +1,8 @@
 import type { Frame, Page } from 'playwright';
 import { systemClock, type Clock } from '../net/clock.ts';
+import { parseAtsUrl } from '../resolve/ats-url.ts';
 import type { AtsName, AtsTarget } from '../types.ts';
-import { frameMarker, markers, type MarkerStrength } from './markers/index.ts';
-import { atsFromUrl } from './url.ts';
+import { frameMarker, markers } from './markers/index.ts';
 
 export { confirmAts, markers } from './markers/index.ts';
 export { atsFromUrl, urlMatches } from './url.ts';
@@ -26,85 +26,63 @@ export interface DetectOptions {
   clock?: Clock;
 }
 
-interface Hit {
-  frame: Frame;
-  strength: MarkerStrength;
+interface Scan {
+  /** The frame holding each ATS's application; a child frame beats the page. */
+  apps: Map<AtsName, Frame>;
+  /** ATSes seen only as an embed slot. */
+  slots: AtsName[];
 }
 
-const names: Record<AtsName, string> = {
-  workday: 'Workday', greenhouse: 'Greenhouse', ashby: 'Ashby', jobvite: 'Jobvite',
-};
+const atsNames = Object.keys(markers) as AtsName[];
+const label = (list: AtsName[], separator = ' and ') => list.map((ats) => markers[ats].name).join(separator);
 
-/** The best hit per ATS: an application beats an embed slot, then a child frame beats the page. */
-async function scan(page: Page): Promise<Map<AtsName, Hit>> {
+async function scan(page: Page): Promise<Scan> {
   const main = page.mainFrame();
-  const hits = new Map<AtsName, Hit>();
-  for (const frame of page.frames()) {
-    for (const marker of Object.values(markers)) {
-      const strength = await frameMarker(frame, marker);
-      if (!strength) continue;
-      const held = hits.get(marker.ats);
-      const better = !held || (strength === 'app' && (held.strength === 'embed' || held.frame === main));
-      if (better) hits.set(marker.ats, { frame, strength });
-    }
+  const found = await Promise.all(page.frames().flatMap((frame) =>
+    atsNames.map(async (ats) => ({ frame, ats, strength: await frameMarker(frame, markers[ats]) }))));
+  const apps = new Map<AtsName, Frame>();
+  for (const { frame, ats, strength } of found) {
+    if (strength === 'app' && (!apps.has(ats) || apps.get(ats) === main)) apps.set(ats, frame);
   }
-  return hits;
+  const slots = atsNames.filter((ats) => !apps.has(ats) && found.some((hit) => hit.ats === ats && hit.strength));
+  return { apps, slots };
 }
 
-function detected(page: Page, ats: AtsName, { frame }: Hit): DetectResult {
+function detected(page: Page, ats: AtsName, frame: Frame): DetectResult {
   return frame === page.mainFrame()
     ? { kind: 'detected', ats, via: 'page', frame }
     : { kind: 'detected', ats, via: 'frame', frameUrl: frame.url(), frame };
-}
-
-/** Where the ATS rule came from: the page's own URL, or the resolver's target. */
-interface UrlRule {
-  ats: AtsName;
-  host: string;
 }
 
 /**
  * The verdict on one scan, once it is final: when waiting longer could not make it better. Only an
  * application counts as detected; an embed slot whose form never loads is not something to fill.
  */
-function judge(
-  page: Page, rule: UrlRule | undefined, hits: Map<AtsName, Hit>, deadline: boolean,
-): DetectResult | undefined {
-  const apps = [...hits].filter(([, hit]) => hit.strength === 'app').map(([name]) => name);
-  const ats = rule?.ats ?? (apps.length === 1 ? apps[0] : undefined);
-  const hit = ats && hits.get(ats);
-  if (ats && hit?.strength === 'app') return detected(page, ats, hit);
+function judge(page: Page, rule: AtsTarget | undefined, { apps, slots }: Scan, deadline: boolean): DetectResult | undefined {
+  const shown = [...apps.keys()];
+  const ats = rule?.ats ?? (shown.length === 1 ? shown[0] : undefined);
+  const frame = ats && apps.get(ats);
+  if (ats && frame) return detected(page, ats, frame);
   // The expected root may still render after another ATS's, so only the deadline settles these.
-  if (rule && deadline && apps.length) {
-    const shown = apps.map((name) => names[name]).join(' and ');
+  if (rule && deadline && shown.length) {
     return {
-      kind: 'mismatch', urlAts: rule.ats, domAts: apps,
-      detail: `URL is a ${names[rule.ats]} job (${rule.host}) but the page shows ${shown} markers; ` +
+      kind: 'mismatch', urlAts: rule.ats, domAts: shown,
+      detail: `URL is a ${label([rule.ats])} job (${new URL(rule.applyUrl).hostname}) but the page shows ${label(shown)} markers; ` +
         'stopping instead of guessing. Check the link.',
     };
   }
-  if (!rule && apps.length > 1) {
+  if (!rule && shown.length > 1) {
     return {
-      kind: 'mismatch', domAts: apps,
-      detail: `The page shows markers of more than one ATS (${apps.map((name) => names[name]).join(', ')}); ` +
+      kind: 'mismatch', domAts: shown,
+      detail: `The page shows markers of more than one ATS (${label(shown, ', ')}); ` +
         'stopping instead of guessing. Open the application URL directly.',
     };
   }
   if (deadline) {
-    const claimed = rule ? ` The URL is a ${names[rule.ats]} job, but the job may be closed or the page changed.` : '';
-    const slots = [...hits.keys()].filter((name) => !apps.includes(name));
-    const slot = slots.length
-      ? ` The page has an embedded ${slots.map((name) => names[name]).join(' and ')} slot, but its form never loaded.`
-      : '';
+    const claimed = rule ? ` The URL is a ${label([rule.ats])} job, but the job may be closed or the page changed.` : '';
+    const slot = slots.length ? ` The page has an embedded ${label(slots)} slot, but its form never loaded.` : '';
     return { kind: 'unsupported', detail: `No supported application system was found on the page.${claimed}${slot}` };
   }
-}
-
-function urlRule(page: Page, expected: AtsTarget | undefined): UrlRule | undefined {
-  const url = new URL(page.url());
-  const ats = atsFromUrl(url.href);
-  if (ats) return { ats, host: url.hostname };
-  if (expected) return { ats: expected.ats, host: new URL(expected.applyUrl).hostname };
 }
 
 async function loaded(page: Page, timeout: number): Promise<void> {
@@ -126,7 +104,8 @@ export async function detect(page: Page, options: DetectOptions = {}): Promise<D
   await loaded(page, timeoutMs);
   for (;;) {
     const deadline = clock.now() >= end;
-    const result = judge(page, urlRule(page, expected), await scan(page), deadline);
+    // The URL rule: the page's own URL, else the resolver's target.
+    const result = judge(page, parseAtsUrl(page.url()) ?? expected, await scan(page), deadline);
     if (result) return result;
     await clock.sleep(pollMs);
   }

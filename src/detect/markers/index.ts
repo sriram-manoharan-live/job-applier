@@ -6,11 +6,7 @@ import { jobvite } from './jobvite.ts';
 import type { Marker } from './types.ts';
 import { workday } from './workday.ts';
 
-export type { Marker } from './types.ts';
-
 export const markers: Record<AtsName, Marker> = { workday, greenhouse, ashby, jobvite };
-
-export type MarkerStrength = 'app' | 'embed';
 
 const frameGone = /context was destroyed|navigat|detached/i;
 
@@ -24,7 +20,7 @@ async function present(frame: Frame, selectors: readonly string[]): Promise<bool
   }
 }
 
-export async function frameMarker(frame: Frame, marker: Marker): Promise<MarkerStrength | undefined> {
+export async function frameMarker(frame: Frame, marker: Marker): Promise<'app' | 'embed' | undefined> {
   if (await present(frame, marker.selectors)) return 'app';
   if (marker.embed && (await present(frame, marker.embed))) return 'embed';
 }
@@ -36,7 +32,7 @@ export async function frameMarker(frame: Frame, marker: Marker): Promise<MarkerS
  */
 export async function confirmAts(page: Page, ats: AtsName): Promise<boolean> {
   for (const frame of page.frames()) {
-    if ((await frameMarker(frame, markers[ats])) === 'app') return true;
+    if (await present(frame, markers[ats].selectors)) return true;
   }
   return false;
 }
