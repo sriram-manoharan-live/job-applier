@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildOptionClasses, buildSynonymIndex, defaultTables, getProfileValue,
-  matchOption, matchQuestion, mergeOptionClasses, mergeSynonyms,
+  matchOption, matchQuestion, mergeOptionClasses, mergeSynonyms, optionDomainFor,
 } from '../../../../src/fill/match/index.ts';
 import optionClasses from '../../../../src/fill/match/data/option-classes.json' with { type: 'json' };
 import synonyms from '../../../../src/fill/match/data/synonyms.json' with { type: 'json' };
@@ -74,8 +74,12 @@ describe('matchOption', () => {
 
   it('is ambiguous when two options are equally good', () => {
     const declines = ['Prefer not to say', "I don't wish to answer"];
-    expect(matchOption('Decline to self-identify', declines)).toEqual({ kind: 'ambiguous', candidates: declines });
-    expect(matchOption('Male', ['Male', 'male *'])).toEqual({ kind: 'ambiguous', candidates: ['Male', 'male *'] });
+    expect(matchOption('Decline to self-identify', declines)).toEqual({
+      kind: 'ambiguous', candidates: [{ option: declines[0], index: 0 }, { option: declines[1], index: 1 }],
+    });
+    expect(matchOption('Male', ['Male', 'Male'])).toEqual({
+      kind: 'ambiguous', candidates: [{ option: 'Male', index: 0 }, { option: 'Male', index: 1 }],
+    });
   });
 
   it.each([
@@ -108,6 +112,27 @@ describe('matchOption', () => {
     expect(() => mergeOptionClasses(defaultTables, [{ kind: 'boolean', members: ['Yes', 'No'] }])).toThrow(/join/);
     expect(() => buildOptionClasses([{ kind: 'nope', members: ['a'] }])).toThrow();
     expect(() => buildSynonymIndex([{ path: 'gpa', labels: ['?'] }])).toThrow();
+  });
+
+  it('rejects a class that overlaps another kind active at the same time', () => {
+    expect(() => mergeOptionClasses(defaultTables, [{ kind: 'decline', members: ['N/A', 'No'] }])).toThrow(
+      /overlap boolean with decline/,
+    );
+    expect(() => mergeOptionClasses(defaultTables, [{ kind: 'gender', members: ['Man', 'Decline'] }])).toThrow(
+      /overlap decline with gender/,
+    );
+    const tables = mergeOptionClasses(defaultTables, [{ kind: 'country', members: ['Norway', 'NO', 'Nor'] }]);
+    expect(matchOption(false, ['Yes', 'Norway'], { tables })).toEqual({ kind: 'none' });
+  });
+
+  it('names the domain a profile path needs', () => {
+    expect(optionDomainFor('address.country')).toBe('country');
+    expect(optionDomainFor('address.state')).toBe('state');
+    expect(optionDomainFor('voluntary.gender')).toBeUndefined();
+  });
+
+  it('leaves a bare "Address" label to needs-input', () => {
+    expect(matchQuestion('Address', full)).toEqual({ kind: 'unknown' });
   });
 });
 

@@ -34,9 +34,22 @@ export function buildSynonymIndex(entries: unknown, base: SynonymIndex = new Map
   return index;
 }
 
+/** Kinds that are active together when no domain is given, so their members must not overlap. */
+const GENERAL_KINDS: readonly OptionKind[] = ['decline', 'boolean', 'gender'];
+const isGeneral = (kind: OptionKind): boolean => GENERAL_KINDS.includes(kind);
+
+/** The `matchOption` domain to use for a profile path's value, if it needs one. */
+export function optionDomainFor(path: string): 'country' | 'state' | undefined {
+  if (path === 'address.country') return 'country';
+  if (path === 'address.state') return 'state';
+  return undefined;
+}
+
 /**
  * A class sharing a member with a same-kind class extends it. One that would join two classes
- * (e.g. "yes" with "no") is rejected.
+ * (e.g. "yes" with "no"), or share a member with another kind that is active at the same time
+ * (e.g. decline "No" with boolean "No"), is rejected. Country and state overlap with those on
+ * purpose: the domain guard keeps them apart.
  */
 export function buildOptionClasses(entries: unknown, base: readonly OptionClass[] = []): readonly OptionClass[] {
   const classes = [...base];
@@ -44,6 +57,10 @@ export function buildOptionClasses(entries: unknown, base: readonly OptionClass[
     const keys = members.map(normalizeQuestionKey);
     const overlapping = classes.filter((c) => c.kind === kind && keys.some((k) => c.members.has(k)));
     if (overlapping.length > 1) throw new Error(`option class would join separate ${kind} classes`);
+    const clash = classes.find(
+      (c) => c.kind !== kind && isGeneral(c.kind) && isGeneral(kind) && keys.some((k) => c.members.has(k)),
+    );
+    if (clash) throw new Error(`option class would overlap ${clash.kind} with ${kind}`);
     const existing = overlapping[0];
     const merged = { kind, members: new Set([...(existing?.members ?? []), ...keys]) };
     if (existing) classes[classes.indexOf(existing)] = merged;

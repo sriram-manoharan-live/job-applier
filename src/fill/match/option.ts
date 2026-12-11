@@ -3,7 +3,7 @@ import { defaultTables, type MatchTables, type OptionKind } from './tables.ts';
 
 export type OptionMatch =
   | { kind: 'option'; option: string; index: number }
-  | { kind: 'ambiguous'; candidates: string[] }
+  | { kind: 'ambiguous'; candidates: { option: string; index: number }[] }
   | { kind: 'none' };
 
 export interface MatchOptionSettings {
@@ -25,7 +25,7 @@ export function matchOption(
     const hits = entries.filter((entry) => accept(entry.key));
     const [first] = hits;
     if (first === undefined) return { kind: 'none' };
-    if (hits.length > 1) return { kind: 'ambiguous', candidates: hits.map((h) => h.option) };
+    if (hits.length > 1) return { kind: 'ambiguous', candidates: hits.map(({ option, index }) => ({ option, index })) };
     return { kind: 'option', option: first.option, index: first.index };
   };
 

@@ -6,7 +6,7 @@
   { "path": "contact.email", "labels": ["Email", "Email address", "E-mail", "E-mail address"] },
   { "path": "contact.phone", "labels": ["Phone", "Phone number", "Mobile number", "Mobile phone number", "Telephone number"] },
   { "path": "phoneType", "labels": ["Phone type", "Phone device type"] },
-  { "path": "address.line1", "labels": ["Address", "Address line 1", "Street address"] },
+  { "path": "address.line1", "labels": ["Address line 1","Street address"] },
   { "path": "address.line2", "labels": ["Address line 2", "Apartment, suite, etc."] },
   { "path": "address.city", "labels": ["City", "Town", "City or town"] },
   { "path": "address.state", "labels": ["State", "State/Province", "Province", "State or province"] },
