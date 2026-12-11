@@ -39,6 +39,13 @@ it('defaults to headed, resolves the home and forwards the Chrome channel', asyn
   );
 });
 
+it('can leave process signals to the caller', async () => {
+  await (await launchBrowser({ handleSignals: false })).close();
+  expect(chromium.launchPersistentContext).toHaveBeenLastCalledWith(path.join(home, 'browser'), expect.objectContaining({
+    handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+  }));
+});
+
 it.each([false, true])('closes after trace startup failure (close also fails: %s)', async (closeFails) => {
   context.tracing.start.mockRejectedValue(new Error('trace start failed'));
   if (closeFails) context.close.mockRejectedValue(new Error('close failed'));

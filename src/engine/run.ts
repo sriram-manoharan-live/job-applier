@@ -1,0 +1,406 @@
+import { randomUUID } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import type { Frame, Page, Response } from 'playwright';
+import { detectChallenge } from '../browser/challenge.ts';
+import { createActionGuard, GuardStop } from '../browser/guard.ts';
+import { launchBrowser } from '../browser/launcher.ts';
+import { captureScreenshot } from '../browser/screenshots.ts';
+import type { CommandOutcome } from '../cli/commands/types.ts';
+import { redactText } from '../cli/result.ts';
+import { detect } from '../detect/index.ts';
+import { loadDriver } from '../drivers/registry.ts';
+import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
+import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
+import { getJobHints } from '../metadata/index.ts';
+import { applicationProfileFingerprint, type LoadedProfile } from '../profile/index.ts';
+import { resolve } from '../resolve/index.ts';
+import { parseAtsUrl } from '../resolve/ats-url.ts';
+import { appIdSchema } from '../state/schema.ts';
+import {
+  acquireApplicationLock, applicationId, ApplicationLockBusy, ApplicationStore,
+  type ApplicationState, type ReleaseLock,
+} from '../state/index.ts';
+import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHints, RunMode, StepResult } from '../types.ts';
+import { signals, waitForClose } from './hold.ts';
+
+export type Stage = 'resolve' | 'detect' | 'fill' | 'review';
+
+export interface RunOptions {
+  /** The last stage to run. `review` is the whole pipeline. */
+  until: Stage;
+  mode: RunMode;
+  headless: boolean;
+  profile: LoadedProfile;
+}
+
+export interface EngineDeps {
+  resolve: typeof resolve;
+  getJobHints: typeof getJobHints;
+  detect: typeof detect;
+  loadDriver: (ats: AtsName) => Promise<AtsDriver | undefined>;
+  acquireLock: (hostname: string, mode: RunMode) => Promise<ReleaseLock>;
+  launch: typeof launchBrowser;
+  home: () => Promise<HomePaths>;
+  fingerprint: (profile: LoadedProfile) => Promise<string>;
+  waitForClose: typeof waitForClose;
+}
+
+const defaults: EngineDeps = {
+  resolve, getJobHints, detect, loadDriver, waitForClose,
+  acquireLock: acquireApplicationLock,
+  launch: launchBrowser,
+  home: () => ensureHome(resolveHomeRoot()),
+  fingerprint: applicationProfileFingerprint,
+};
+
+const needsEmployerLink = "The employer's application link is not public. " +
+  "Rerun with the employer's application URL: apply <employer-url>";
+const jobClosed = 'Job closed: the application system reports it is no longer accepting applications.';
+
+/** The persisted record of one application, and the writers that go with it. */
+interface Application {
+  store: ApplicationStore;
+  state: ApplicationState;
+  logger: Logger;
+  directory: string;
+  screenshots: string;
+  sequence: number;
+  /** Hides profile values in text a driver supplies before it is stored. */
+  redact: (text: string) => string;
+}
+
+interface Run {
+  options: RunOptions;
+  deps: EngineDeps;
+  target: AtsTarget;
+  appId: string;
+  hints: JobHints;
+  app?: Application;
+  /** Where the run is, for the result and the log. */
+  step: string;
+}
+
+/** For best-effort work whose failure another path already reports. */
+const ignore = () => undefined;
+const messageOf = (error: unknown) => error instanceof Error ? error.message : 'unexpected pipeline error';
+
+function blocked(step: string, reason: BlockedReason, detail: string): CommandOutcome {
+  const message = reason === 'needs-employer-link' ? needsEmployerLink : detail;
+  return { kind: 'blocked', step, blocked: { reason, detail }, message };
+}
+
+export async function run(input: string, options: RunOptions, overrides: Partial<EngineDeps> = {}): Promise<CommandOutcome> {
+  const deps = { ...defaults, ...overrides };
+  let target: AtsTarget;
+  if (appIdSchema.safeParse(input).success) {
+    let state: ApplicationState | undefined;
+    try {
+      state = await new ApplicationStore(await deps.home()).load(input);
+    } catch (error) {
+      return { kind: 'error', step: 'resolve', message: messageOf(error) };
+    }
+    if (!state) return { kind: 'error', step: 'resolve', message: 'No stored application has that ID' };
+    target = state.target;
+  } else {
+    let resolved: Awaited<ReturnType<typeof resolve>>;
+    try {
+      resolved = await deps.resolve(input);
+    } catch (error) {
+      return { kind: 'error', step: 'resolve', message: messageOf(error) };
+    }
+    if ('kind' in resolved) {
+      return resolved.kind === 'blocked'
+        ? blocked('resolve', resolved.reason, resolved.detail)
+        : { kind: 'unsupported', step: 'resolve', message: 'This URL is not a supported job application.' };
+    }
+    target = resolved;
+  }
+  const appId = applicationId(target);
+  if (options.until === 'resolve') {
+    return { kind: 'review', appId, step: 'resolve', message: `Resolved ${target.ats} job ${target.jobId}` };
+  }
+  // Metadata is a hint: only an explicit "closed" stops the run, before any browser opens.
+  const hints = await deps.getJobHints(target);
+  if (hints.open === false) return { kind: 'unsupported', appId, step: 'job-closed', message: jobClosed };
+
+  let release: ReleaseLock;
+  try {
+    release = await deps.acquireLock(new URL(target.applyUrl).hostname, options.mode);
+  } catch (error) {
+    if (!(error instanceof ApplicationLockBusy)) throw error;
+    return { kind: 'error', appId, step: 'lock', message: 'Another run is already using this host or a live run is active.' };
+  }
+  return drive({ options, deps, target, appId, hints, step: 'start' }, release);
+}
+
+async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome> {
+  const { options, deps } = current;
+  let browser: Awaited<ReturnType<EngineDeps['launch']>> | undefined;
+  const close = async () => {
+    try {
+      await browser?.close();
+    } finally {
+      try {
+        await endSession(current);
+      } finally {
+        try {
+          await release();
+        } finally {
+          // Listening until the lock is released keeps a second interrupt from killing cleanup midway.
+          stopListening();
+        }
+      }
+    }
+  };
+  // Playwright's signal handlers are off so the review window can outlive the run's own code; until
+  // the hold takes over, an interrupt closes the browser, which ends the pending driver call.
+  let interrupted = false;
+  const interrupt = () => {
+    interrupted = true;
+    void browser?.close().catch(ignore);
+  };
+  const stopListening = () => { for (const signal of signals) process.removeListener(signal, interrupt); };
+  for (const signal of signals) process.on(signal, interrupt);
+  let outcome: CommandOutcome | undefined;
+  try {
+    // Detection alone records nothing.
+    if (options.until !== 'detect') {
+      try {
+        current.app = await openApplication(current);
+      } catch (error) {
+        return outcome = { kind: 'error', appId: current.appId, step: 'start', message: messageOf(error) };
+      }
+    }
+    try {
+      browser = await deps.launch({ headless: options.headless, handleSignals: false });
+    } catch (error) {
+      return outcome = { kind: 'error', appId: current.appId, step: 'start', message: messageOf(error) };
+    }
+    const page = browser.context.pages()[0] ?? await browser.context.newPage();
+    let reached = interrupted ? undefined : await visit(current, page).catch((error: unknown) => failed(current, page, error));
+    // The driver may still have finished its step: an interrupt wins, and the record says so.
+    if (interrupted || !reached) {
+      reached = { kind: 'error', step: current.step, message: 'Interrupted: the browser was closed.' };
+      await record(current, { lastResult: { status: 'error', step: current.step } }).catch(ignore);
+    }
+    outcome = reached;
+    if (current.app) outcome.screenshotDir = current.app.screenshots;
+    outcome.appId = current.appId;
+    if (outcome.kind === 'review' && options.until === 'review' && !options.headless) {
+      // The interrupt listener stays on: an interrupt during review closes the browser, which ends the hold.
+      outcome.hold = deps.waitForClose(browser.context, page).finally(close);
+    }
+    return outcome;
+  } finally {
+    // A held run closes when its window does.
+    if (!outcome?.hold) {
+      // A failure while closing must not replace the result already reached; without one, the
+      // original error is the one to report.
+      await close().catch((error: unknown) => {
+        if (outcome) outcome.message = [outcome.message, `Cleanup failed: ${messageOf(error)}`].filter(Boolean).join('\n');
+      });
+    }
+  }
+}
+
+/** Marks the session over, so the submission gate never trusts a closed review window. */
+async function endSession(current: Run): Promise<void> {
+  const session = current.app?.state.session;
+  if (session) await record(current, { session: { ...session, endedAt: new Date().toISOString() } });
+}
+
+async function openApplication({ options, deps, target, appId }: Run): Promise<Application> {
+  const store = new ApplicationStore(await deps.home());
+  const input = {
+    target, mode: options.mode, currentStep: 'start',
+    profileFingerprint: await deps.fingerprint(options.profile),
+  };
+  if (await store.load(appId)) await store.restart(appId, input);
+  else await store.create(input);
+  const state = await store.update(appId, {
+    session: { id: randomUUID(), pid: process.pid, startedAt: new Date().toISOString(), reviewReachedAt: null },
+  });
+  const logger = await store.stepLogger(appId, { sensitiveValues: stringLeaves(options.profile) });
+  const { directory, screenshots } = store.paths(appId);
+  // Earlier runs keep their screenshots, so numbering carries on after them.
+  const numbers = (await readdir(screenshots)).map((name) => Number.parseInt(name, 10)).filter(Number.isInteger);
+  logger.info({ step: 'start', status: 'started', url: target.applyUrl });
+  const sensitive = stringLeaves(options.profile);
+  const redactor = createRedactor(sensitive);
+  const redact = (text: string) => redactText(text, redactor.text, sensitive);
+  return { store, state, logger, directory, screenshots, sequence: Math.max(0, ...numbers), redact };
+}
+
+/** The posting a URL names: a job page, or an embed that carries the job in its query. */
+function namedPosting(address: string): Pick<AtsTarget, 'ats'> & Partial<AtsTarget> | undefined {
+  const direct = parseAtsUrl(address);
+  const url = URL.parse(address);
+  if (direct || !url) return direct;
+  const query = url.searchParams;
+  if (url.pathname === '/embed/job_app' && /(?:^|\.)greenhouse\.io$/.test(url.hostname)) {
+    return { ats: 'greenhouse', boardToken: query.get('for') ?? undefined, jobId: query.get('token') ?? undefined };
+  }
+  const greenhouse = query.get('gh_jid');
+  if (greenhouse) return { ats: 'greenhouse', jobId: greenhouse };
+  const jobvite = /^job\/([\w-]+)\/apply$/.exec(query.get('p') ?? '');
+  if (jobvite) return { ats: 'jobvite', jobId: jobvite[1] };
+}
+
+/** A redirect or an embed can show another posting, which must not be filled under this application's ID. */
+function isOtherPosting(address: string, target: AtsTarget): boolean {
+  const own = namedPosting(address);
+  return !!own && (own.ats !== target.ats || (['jobId', 'boardToken', 'tenant'] as const).some((key) =>
+    own[key] && target[key] && own[key].toLowerCase() !== target[key].toLowerCase()));
+}
+
+async function visit(current: Run, page: Page): Promise<CommandOutcome> {
+  const { deps, target, options } = current;
+  current.step = 'open';
+  const challenged = await stopOnChallenge(current, page, await page.goto(target.applyUrl));
+  if (challenged) return challenged;
+  current.step = 'detect';
+  const found = await deps.detect(page, { expected: target });
+  if (found.kind !== 'detected') return stopUnsupported(current, page, found.detail);
+  if ([page.url(), found.frame.url()].some((url) => isOtherPosting(url, target))) {
+    return stopUnsupported(current, page, 'The link led to a different job posting; stopping instead of filling it.');
+  }
+  const detection: CommandOutcome = { kind: 'review', step: 'detect', message: `Detected ${found.ats}` };
+  const driver = await deps.loadDriver(found.ats);
+  // Detection is worth reporting for an ATS that has no driver yet.
+  if (!driver && options.until === 'detect') return detection;
+  if (!driver) return stopUnsupported(current, page, `There is no driver for ${found.ats} yet.`);
+  // Detection already confirmed an embedded application's own frame.
+  if (found.via === 'page' && !await driver.confirm(page)) {
+    return stopUnsupported(current, page, `The ${found.ats} driver does not recognize this page.`);
+  }
+  if (options.until === 'detect') return detection;
+  return fill(current, page, driver, found.via === 'frame' ? found.frame : undefined);
+}
+
+async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame): Promise<CommandOutcome> {
+  const { options, target, appId } = current;
+  // Filling always has an application record; only detection runs without one.
+  const { logger } = current.app!;
+  const guard = createActionGuard({ mode: options.mode, logger, dangerousActions: driver.dangerousActions });
+  current.step = 'fill';
+  const context = { page, frame, guard, target, mode: options.mode, appId, profile: options.profile, hints: current.hints };
+  for await (const result of driver.steps(context)) {
+    if (result.kind === 'blocked') return stopBlocked(current, page, result.reason, result.detail);
+    current.step = result.step;
+    if (result.kind === 'review') return reachReview(current, page);
+    if (result.kind === 'needs-input') return needsInput(current, page, result);
+    await saveStep(current, page, result);
+    const challenged = await stopOnChallenge(current, page);
+    if (challenged) return challenged;
+  }
+  throw new Error('The driver stopped before reaching review');
+}
+
+async function screenshot(current: Run, page: Page, name: string, fullPage = false): Promise<void> {
+  const { app } = current;
+  if (!app) return;
+  const safe = app.redact(name).replace(/[^a-z\d_-]+/gi, '-').replace(/^[-_]+/, '').slice(0, 100) || 'step';
+  await captureScreenshot(page, app.directory, ++app.sequence, safe, fullPage);
+}
+
+async function record(current: Run, progress: Parameters<ApplicationStore['update']>[1]): Promise<void> {
+  const { app } = current;
+  if (app) app.state = await app.store.update(current.appId, progress);
+}
+
+async function saveStep(current: Run, page: Page, result: Extract<StepResult, { kind: 'filled' }>): Promise<void> {
+  const { appId, step } = current;
+  const app = current.app!;
+  const { redact } = app;
+  await screenshot(current, page, step);
+  // Only these keys are kept: a driver cannot smuggle a value into state through an extra one.
+  const fields: FieldStatus[] = result.fields.map(({ key, label, status }) =>
+    ({ key: redact(key), step, status, ...(label ? { label: redact(label) } : {}) }));
+  if (app.state.completedSteps.includes(step)) {
+    // Completing a step twice keeps the first fields, so a repeat replaces them here.
+    await record(current, { fields: [...app.state.fields.filter((field) => field.step !== step), ...fields] });
+  } else {
+    await record(current, { currentStep: step });
+    app.state = await app.store.completeStep(appId, { step, nextStep: `after:${step}`, fields });
+  }
+  for (const field of fields) app.logger.info({ step, fieldKey: field.key, status: field.status });
+  app.logger.info({ step, status: 'done' });
+}
+
+async function needsInput(
+  current: Run, page: Page, result: Extract<StepResult, { kind: 'needs-input' }>,
+): Promise<CommandOutcome> {
+  const { step } = current;
+  // Filling always has an application record.
+  const app = current.app!;
+  const questions = result.questions.map((question) => ({ ...question, label: app.redact(question.label) }));
+  await screenshot(current, page, step);
+  await record(current, {
+    // The resume point is the step that needs the answers; a completed step cannot be current again.
+    ...(!app.state.completedSteps.includes(step) && { currentStep: step }),
+    pendingQuestions: questions, lastResult: { status: 'needs-input', step },
+  });
+  app.logger.warn({ step, status: 'blocked', msg: 'needs input' });
+  return { kind: 'needs-input', step, pendingQuestions: questions };
+}
+
+/** Screenshots, records and logs a run that cannot go on. */
+async function halt(current: Run, page: Page, status: 'blocked' | 'unsupported', msg: string): Promise<void> {
+  const { step } = current;
+  // The verdict stands without its picture: a page that closed itself must not turn it into an error.
+  await screenshot(current, page, `${step}-${status}`).catch((error: unknown) => {
+    current.app?.logger.warn({ step, status: 'failed', msg: `screenshot: ${messageOf(error)}` });
+  });
+  await record(current, { lastResult: { status, step } });
+  current.app?.logger.warn({ step, status: status === 'blocked' ? 'blocked' : 'failed', msg });
+}
+
+async function stopBlocked(current: Run, page: Page, reason: BlockedReason, detail: string): Promise<CommandOutcome> {
+  await halt(current, page, 'blocked', `${reason}: ${detail}`);
+  return blocked(current.step, reason, detail);
+}
+
+async function stopOnChallenge(current: Run, page: Page, response?: Response | null): Promise<CommandOutcome | undefined> {
+  const challenge = await detectChallenge(page, response);
+  return challenge && stopBlocked(current, page, challenge, 'The site asked for something only you can do.');
+}
+
+async function stopUnsupported(current: Run, page: Page, detail: string): Promise<CommandOutcome> {
+  await halt(current, page, 'unsupported', detail);
+  return { kind: 'unsupported', step: current.step, message: detail };
+}
+
+/** R16: a full-page screenshot and a summary of labels and statuses, never values. */
+async function reachReview(current: Run, page: Page): Promise<CommandOutcome> {
+  const { options } = current;
+  // Reached only from filling, which always has an application record.
+  const app = current.app!;
+  const step = options.until === 'fill' ? 'fill' : 'review';
+  await screenshot(current, page, step, true);
+  await record(current, {
+    // A driver step may share the name; a completed step cannot be current again.
+    ...(!app.state.completedSteps.includes(step) && { currentStep: step }),
+    lastResult: { status: 'review', step },
+    ...(step === 'review' && app.state.session && {
+      session: { ...app.state.session, reviewReachedAt: new Date().toISOString() },
+    }),
+  });
+  app.logger.info({ step, status: 'done' });
+  const summary = app.state.fields.map((field) => `  ${field.label ?? field.key}: ${field.status}`);
+  return { kind: 'review', step, message: ['Ready for review. Fields:', ...summary].join('\n') };
+}
+
+/**
+ * A refused submit means the driver reached the control only the candidate may use: that is review.
+ * Any other guard stop (an unverifiable target, an account control) leaves the form unfinished.
+ */
+async function failed(current: Run, page: Page, error: unknown): Promise<CommandOutcome> {
+  const { app, step } = current;
+  if (error instanceof GuardStop && error.actionClass === 'submit') return reachReview(current, page);
+  const message = messageOf(error);
+  app?.logger.error({ step, status: 'failed', msg: message });
+  // Recording the failure is best effort: the original error is the one to report.
+  await screenshot(current, page, `${step}-error`).catch(ignore);
+  await record(current, { lastResult: { status: 'error', step } }).catch(ignore);
+  return { kind: 'error', step, message };
+}

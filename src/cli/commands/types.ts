@@ -1,3 +1,4 @@
+import type { LoadedProfile } from '../../profile/index.ts';
 import type { BlockedReason, Outcome, PendingQuestion, RunMode } from '../../types.ts';
 
 export interface CommandContext {
@@ -6,6 +7,7 @@ export interface CommandContext {
   options: Record<string, string | boolean | undefined>;
   mode: RunMode;
   profilePath: string;
+  profile: LoadedProfile;
 }
 
 export interface CommandOutcome {
@@ -16,6 +18,8 @@ export interface CommandOutcome {
   blocked?: { reason: BlockedReason; detail: string };
   screenshotDir?: string;
   message?: string;
+  /** Settles when the browser left open at review is done with; the process stays alive until then. */
+  hold?: Promise<void>;
 }
 
 export type CommandHandler = (context: CommandContext) => Promise<CommandOutcome> | CommandOutcome;

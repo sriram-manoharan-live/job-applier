@@ -183,6 +183,8 @@ async function dispatchWithoutNativeSubmit(element: ResolvedElement, action: Bro
   return result;
 }
 
+export type ActionGuard = ReturnType<typeof createActionGuard>;
+
 export function createActionGuard({
   mode, logger, dangerousActions = [], consumeAuthorization,
 }: GuardOptions) {

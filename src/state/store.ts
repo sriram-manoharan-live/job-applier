@@ -14,7 +14,7 @@ import { acquireApplicationLock, acquireCreationLock, ApplicationLockBusy } from
 import { appIdSchema, applicationId, parseJson, stateSchema, validate } from './schema.ts';
 import type { ApplicationState } from './schema.ts';
 
-type Progress = Pick<ApplicationState, 'currentStep' | 'fields' | 'pendingQuestions' | 'lastResult' | 'finished'>;
+type Progress = Pick<ApplicationState, 'currentStep' | 'fields' | 'pendingQuestions' | 'lastResult' | 'finished' | 'session'>;
 type CompletedStep = {
   step: string;
   nextStep: string;
@@ -34,12 +34,22 @@ function isPrunable(state: ApplicationState | undefined, cutoff: number): state 
   return state?.finished === true && Date.parse(state.updatedAt) < cutoff;
 }
 
+function assertSameTarget(existing: ApplicationState, { tenant, boardToken, applyUrl }: AtsTarget): void {
+  if (existing.target.tenant !== tenant || existing.target.boardToken !== boardToken ||
+    new URL(existing.target.applyUrl).hostname !== new URL(applyUrl).hostname) {
+    throw new Error('Application ID belongs to a different target');
+  }
+}
+
 export function resumePoint(state: ApplicationState, profileFingerprint: string, mode: RunMode): string {
   if (state.profileFingerprint !== profileFingerprint) throw new Error('Application profile changed');
   if (state.mode !== mode) throw new Error('Application run mode changed');
   if (state.finished) throw new Error('Application is finished');
   return state.currentStep;
 }
+
+/** What a run has not yet done: the start of a new application, and of a restarted one. */
+const noProgress = () => ({ completedSteps: [], fields: [], pendingQuestions: [], lastResult: null });
 
 /** Call mutations in sequence while holding the application host lock. */
 export class ApplicationStore {
@@ -70,10 +80,7 @@ export class ApplicationStore {
       schemaVersion: 1,
       appId: applicationId(input.target),
       ats: input.target.ats,
-      completedSteps: [],
-      fields: [],
-      pendingQuestions: [],
-      lastResult: null,
+      ...noProgress(),
       finished: false,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -92,11 +99,7 @@ export class ApplicationStore {
     await privateDirectory(paths.directory, true);
     const existing = await this.load(state.appId);
     if (existing) {
-      const { tenant, boardToken, applyUrl } = state.target;
-      if (existing.target.tenant !== tenant || existing.target.boardToken !== boardToken ||
-        new URL(existing.target.applyUrl).hostname !== new URL(applyUrl).hostname) {
-        throw new Error('Application ID belongs to a different target');
-      }
+      assertSameTarget(existing, state.target);
       throw new Error('Application already exists');
     }
     await privateDirectory(paths.screenshots, true);
@@ -107,6 +110,17 @@ export class ApplicationStore {
       await writeFileAtomic(paths.stepsLog, '', this.atomic);
     }
     return this.write(state);
+  }
+
+  /** A new browser session refills from the start, so earlier progress is dropped. */
+  async restart(appId: string, input: CreateApplication): Promise<ApplicationState> {
+    const state = await this.requireState(appId);
+    if (state.finished) throw new Error('Application is finished');
+    assertSameTarget(state, input.target);
+    return this.write({
+      ...state, ...input, ...noProgress(),
+      session: undefined, updatedAt: this.touch(state),
+    });
   }
 
   async load(appId: string): Promise<ApplicationState | undefined> {
@@ -146,11 +160,11 @@ export class ApplicationStore {
     const {
       currentStep = state.currentStep, fields = state.fields,
       pendingQuestions = state.pendingQuestions, lastResult = state.lastResult,
-      finished = state.finished,
+      finished = state.finished, session = state.session,
     } = progress;
     if (state.finished && !finished) throw new Error('Application is finished');
     return this.write({
-      ...state, currentStep, fields, pendingQuestions, lastResult, finished, updatedAt: this.touch(state),
+      ...state, currentStep, fields, pendingQuestions, lastResult, finished, session, updatedAt: this.touch(state),
     });
   }
 

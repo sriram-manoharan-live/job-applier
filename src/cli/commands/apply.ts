@@ -1,2 +1,2 @@
-import { notImplemented } from './types.ts';
-export const applyCommand = notImplemented('apply');
+import { createRunCommand } from './run.ts';
+export const applyCommand = createRunCommand('review');

@@ -10,6 +10,8 @@ export interface BrowserOptions {
   channel?: 'chrome';
   trace?: boolean;
   har?: boolean;
+  /** False leaves SIGINT, SIGTERM and SIGHUP to the caller instead of Playwright exiting the process. */
+  handleSignals?: boolean;
 }
 
 export async function launchBrowser(options: BrowserOptions = {}) {
@@ -24,6 +26,7 @@ export async function launchBrowser(options: BrowserOptions = {}) {
     headless: options.headless ?? false,
     channel: options.channel,
     recordHar: harPath ? { path: harPath } : undefined,
+    ...(options.handleSignals === false && { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }),
   });
 
   try {
