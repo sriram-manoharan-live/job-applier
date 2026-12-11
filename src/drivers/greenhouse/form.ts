@@ -1,6 +1,6 @@
 // The hosted Greenhouse form: finding its fields and filling one. Every selector lives here,
 // so a captured page (R30) can correct them in one place.
-import { access } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Frame, Locator, Page } from 'playwright';
 import { GuardStop } from '../../browser/guard.ts';
@@ -91,7 +91,10 @@ async function valueFor({ label, key, control }: Block, profile: Profile): Promi
   if (control === 'file') {
     // A saved answer is a path the person gave for this very upload; only the resume upload itself
     // gets the profile's resume, never another attachment that merely mentions one.
-    if (typeof found === 'string') return await access(found).then(() => found, () => undefined);
+    // Only a person's saved answer, never a value mapped from the profile, and only a regular file.
+    if (match.kind === 'answer' && typeof found === 'string') {
+      return await stat(found).then((info) => info.isFile() ? found : undefined, () => undefined);
+    }
     return /^(resume|cv|resume cv|cv resume)$/.test(key) ? await resumeFile(profile) : undefined;
   }
   return typeof found === 'string' || typeof found === 'boolean' ? found : undefined;

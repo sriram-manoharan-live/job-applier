@@ -324,6 +324,19 @@ describe('Greenhouse driver attachments', () => {
     expect(await page.evaluate('window.__fixture.model.cover_letter')).toBeUndefined();
   });
 
+  it('uploads nothing for a directory, or for a profile value that a file field happens to match', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    await page.locator('#custom_fields').evaluate((fields) => fields.insertAdjacentHTML('beforeend',
+      '<div class="field"><span>Email address</span><input type="file" id="mailbox"></div>'));
+    const profile = await loadedProfile();
+    profile.answers['cover letter'] = home;
+    // Even a readable path in the profile is not an answer for an upload that merely matches it.
+    (profile as Record<string, unknown>)['contact'] = { email: path.join(home, 'resume.pdf'), phone: '1' };
+    await runSteps({ page, guard: dryRunGuard(), profile });
+    expect(await page.evaluate('window.__fixture.model.cover_letter')).toBeUndefined();
+    expect(await page.evaluate('window.__fixture.model.mailbox')).toBeUndefined();
+  });
+
   it('keeps the resume for the resume upload alone', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
     await page.locator('#custom_fields').evaluate((fields) => fields.insertAdjacentHTML('beforeend',
