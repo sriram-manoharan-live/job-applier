@@ -9,11 +9,18 @@ export interface PruneDeps {
   now?: () => Date;
 }
 
+/** `--older-than`: a positive number of days, optionally followed by `d`. */
+export function parseOlderThan(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\d+(?:\.\d+)?d?$/.test(value)) return undefined;
+  const days = Number.parseFloat(value);
+  return days > 0 ? days : undefined;
+}
+
 /** R-retention: finished applications older than the cutoff lose their state and screenshots; logs stay. */
 export function createPruneCommand({ home = () => ensureHome(resolveHomeRoot()), now = () => new Date() }: PruneDeps = {}): CommandHandler {
   return async (context) => {
-    // `main` has already checked the shape: a number of days, optionally followed by `d`.
-    const days = Number.parseFloat(String(context.options['older-than']));
+    // `main` has already checked it with the same parser.
+    const days = parseOlderThan(String(context.options['older-than']))!;
     const removed = await new ApplicationStore(await home()).prune(new Date(now().getTime() - days * DAY_MS));
     return {
       kind: 'review', step: 'prune', pruned: removed,

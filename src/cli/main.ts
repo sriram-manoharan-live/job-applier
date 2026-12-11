@@ -6,6 +6,7 @@ import { createRedactor } from '../log/redact.ts';
 import { formatVersion } from '../version.ts';
 import { startHome } from '../home/startup.ts';
 import { commandRegistry } from './commands/index.ts';
+import { parseOlderThan } from './commands/prune.ts';
 import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from './commands/types.ts';
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
@@ -70,7 +71,7 @@ function validateCommand(
   if (name === 'status' && args.length > 1) throw new Error('status accepts at most one appId');
   if (name === 'prune') {
     if (args.length) throw new Error('prune does not accept positional arguments');
-    if (olderThan === undefined || !/^\d+(?:\.\d+)?d?$/.test(olderThan) || !(Number.parseFloat(olderThan) > 0))
+    if (parseOlderThan(olderThan) === undefined)
       throw new Error('prune requires --older-than <d>');
   } else if (olderThan !== undefined) throw new Error('--older-than is only valid with prune');
 }

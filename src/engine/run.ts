@@ -234,7 +234,7 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
   // Review is reached from filling, which sets both, and the session is recorded before the browser opens.
   const { driver, context: running } = current.filling!;
   const live: LiveSession = {
-    sessionId: app.state.session!.id, appId, target, mode: options.mode, profile: options.profile, driver, context: running,
+    sessionId: app.state.session!.id, appId, target, mode: options.mode, profile: { dummy: isDryRun(options.profile) }, driver, context: running,
     authority: current.authority, store: app.store, home: await deps.home(), emailClient: deps.emailClient,
     now: deps.now, isAlive: deps.isAlive, busy: false, spent: false,
   };

@@ -42,6 +42,8 @@ async function audit(live: LiveSession, outcome: AuditOutcome): Promise<void> {
   await appendAudit(live.home, { appId, ats: target.ats, jobId: target.jobId, timestamp: live.now().toISOString(), outcome });
 }
 
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Submitting failed.';
+
 /** A refusal is an attempt too: it is recorded, and the candidate is told why. */
 async function refuse(live: LiveSession, message: string): Promise<Reported> {
   await audit(live, 'blocked');
@@ -86,7 +88,7 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
       result = await driver.submitApplication({ ...live.context, authorize: singleUse(live) });
     } catch (error) {
       await audit(live, error instanceof GuardStop ? 'blocked' : 'error');
-      return failed(error instanceof Error ? error.message : 'Submitting failed.');
+      return failed(errorMessage(error));
     }
     if (result.kind === 'failed') {
       await audit(live, 'error');
@@ -97,7 +99,7 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
     await live.store.update(live.appId, { finished: true, lastResult: { status: 'submitted', step: 'submit' } });
     return result.kind === 'submitted' ? submitted : await verify(live, result, trigger, ask);
   } catch (error) {
-    return failed(error instanceof Error ? error.message : 'Submitting failed.');
+    return failed(errorMessage(error));
   } finally {
     live.busy = false;
   }

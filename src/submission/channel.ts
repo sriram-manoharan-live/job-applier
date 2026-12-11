@@ -115,7 +115,7 @@ function listening(file: string): Promise<boolean> {
  * The socket's folder must be a real directory of this user that nobody else can enter: that is what
  * keeps the socket private between `listen` and `chmod`. `mkdir` leaves an existing folder as it is.
  */
-async function privateDirectory(dir: string): Promise<void> {
+async function ownPrivateDirectory(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const stats = await lstat(dir);
   if (!stats.isDirectory() || stats.uid !== process.getuid!()) {
@@ -132,7 +132,7 @@ export interface Channel {
 export async function openChannel(
   file: string, handler: ChannelHandler, requestTimeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<Channel> {
-  await privateDirectory(path.dirname(file));
+  await ownPrivateDirectory(path.dirname(file));
   if (await listening(file)) throw new Error('Another session already controls this application');
   await unlink(file).catch(() => undefined);
   const open = new Set<Socket>();
