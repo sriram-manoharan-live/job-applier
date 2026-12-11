@@ -88,7 +88,12 @@ async function valueFor({ label, key, control }: Block, profile: Profile): Promi
   const match = matchQuestion(label, profile);
   const found = match.kind === 'path' ? getProfileValue(profile, match.path)
     : match.kind === 'answer' ? profile.answers[match.answerKey] : undefined;
-  if (control === 'file') return /\b(resume|cv)\b/.test(key) ? await resumeFile(profile) : undefined;
+  if (control === 'file') {
+    // A saved answer is a path the person gave for this very upload; only the resume upload itself
+    // gets the profile's resume, never another attachment that merely mentions one.
+    if (typeof found === 'string') return await access(found).then(() => found, () => undefined);
+    return /^(resume|cv|resume cv|cv resume)$/.test(key) ? await resumeFile(profile) : undefined;
+  }
   return typeof found === 'string' || typeof found === 'boolean' ? found : undefined;
 }
 

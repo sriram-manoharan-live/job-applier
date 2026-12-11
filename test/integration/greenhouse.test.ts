@@ -304,6 +304,39 @@ describe('Greenhouse driver on uncommon pages', () => {
   });
 });
 
+describe('Greenhouse driver attachments', () => {
+  it('uploads a file the person saved as the answer, and not the resume, for another attachment', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    const letter = path.join(home, 'letter.pdf');
+    await writeFile(letter, '%PDF-1.4 letter', { mode: 0o600 });
+    const profile = await loadedProfile();
+    profile.answers['cover letter'] = letter;
+    await runSteps({ page, guard: dryRunGuard(), profile });
+    expect(await page.evaluate('window.__fixture.model.cover_letter')).toBe('letter.pdf');
+    expect(await page.evaluate('window.__fixture.model.resume')).toBe('resume.pdf');
+  });
+
+  it('ignores a saved file answer that is not a readable file', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    const profile = await loadedProfile();
+    profile.answers['cover letter'] = path.join(home, 'nothing.pdf');
+    await runSteps({ page, guard: dryRunGuard(), profile });
+    expect(await page.evaluate('window.__fixture.model.cover_letter')).toBeUndefined();
+  });
+
+  it('keeps the resume for the resume upload alone', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    await page.locator('#custom_fields').evaluate((fields) => fields.insertAdjacentHTML('beforeend',
+      '<div class="field"><span>Upload your CV for the recruiter *</span><input type="file" id="other"></div>'));
+    const results = await runSteps({ page, guard: dryRunGuard(), profile: await loadedProfile() });
+    expect(results.at(-1)).toMatchObject({
+      kind: 'needs-input',
+      questions: [{ key: 'upload your cv for the recruiter', type: 'file', required: true }],
+    });
+    expect(await page.evaluate('window.__fixture.model.other')).toBeUndefined();
+  });
+});
+
 describe('Greenhouse driver inside an embedded frame', () => {
   it('fills through the frame it is given', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
