@@ -1,19 +1,16 @@
 import { readAnswersFile, type Answer } from '../../engine/answers.ts';
 import type { EngineDeps } from '../../engine/run.ts';
 import { ensureHome, resolveHomeRoot } from '../../home/layout.ts';
-import { matchQuestion } from '../../fill/match/question.ts';
-import { applicationProfileFingerprint, loadProfile, saveAnswer, type LoadedProfile } from '../../profile/index.ts';
+import { AnswerError } from '../../engine/answers.ts';
+import {
+  applicationProfileFingerprint, loadProfile, normalizeQuestionKey, saveAnswer,
+} from '../../profile/index.ts';
 import { ApplicationStore, resumePoint } from '../../state/index.ts';
 import { promptAnswers } from '../prompt.ts';
-import type { PendingQuestion } from '../../types.ts';
 import type { CommandContext, CommandHandler, CommandOutcome } from './types.ts';
 
 const unanswered = 'Answer these questions to continue: run `apply resume <appId>` on a terminal, ' +
   'or pass --answers <file.json> mapping each question key to its answer.';
-
-/** A question the profile can already fill, e.g. one answered by a resume whose run then stopped early. */
-const answered = (question: PendingQuestion, profile: LoadedProfile) =>
-  ['answer', 'path'].includes(matchQuestion(question.key, profile).kind);
 
 async function resume(context: CommandContext, deps: Partial<EngineDeps>): Promise<CommandOutcome> {
   const appId = context.args[0]!;
@@ -23,13 +20,15 @@ async function resume(context: CommandContext, deps: Partial<EngineDeps>): Promi
     // An outcome ends the command before the run.
     if (!Array.isArray(collected)) return collected;
     answers = collected;
+    // Hidden from the output before anything can echo them.
+    context.protect(answers.flatMap(({ value }) => value).filter((value) => typeof value === 'string'));
+    // Checked before the first write, so an unusable key saves nothing.
+    if (answers.some(({ key }) => !normalizeQuestionKey(key))) throw new AnswerError('A pending question has no key');
+    for (const { key, value } of answers) await saveAnswer(context.profilePath, key, value);
   } catch (error) {
-    // Refusals and invalid answers are this application's outcome, not a misuse of the CLI.
+    // Refusals, invalid answers and failed saves are this application's outcome, not a misuse of the CLI.
     return { kind: 'error', appId, step: 'resume', message: (error as Error).message };
   }
-  // Hidden from the output before anything can echo them.
-  context.protect(answers.flatMap(({ value }) => value).filter((value) => typeof value === 'string'));
-  for (const { key, value } of answers) await saveAnswer(context.profilePath, key, value);
   const profile = answers.length ? await loadProfile(context.profilePath) : context.profile;
   // Loaded on demand: the engine brings in Playwright, which no other command should pay for.
   const { run } = await import('../../engine/run.ts');
@@ -53,12 +52,13 @@ async function collectAnswers(
   const fingerprint = await (deps.fingerprint ?? applicationProfileFingerprint)(context.profile);
   const step = resumePoint(state, fingerprint, context.mode);
   const file = context.options['answers'];
-  const questions = state.pendingQuestions.filter((question) => !answered(question, context.profile));
+  // Every pending question is asked, even one the profile answers: the driver could not use that answer.
+  const questions = state.pendingQuestions;
   if (typeof file === 'string') {
-    if (!state.pendingQuestions.length) {
+    if (!questions.length) {
       return { kind: 'error', appId, step: 'resume', message: 'No questions are pending: resume without --answers.' };
     }
-    return questions.length ? readAnswersFile(file, questions) : [];
+    return readAnswersFile(file, questions);
   }
   if (!questions.length) return [];
   if (!context.io.isTTY) {

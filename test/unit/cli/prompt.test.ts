@@ -14,9 +14,12 @@ function io(typed: string) {
 }
 
 describe('promptAnswers', () => {
-  it('selects an option by its own text before its position', async () => {
-    const answers = await promptAnswers([q('years', 'select', { options: ['0', '1', '2'] })], io('1\n'));
+  it('reads a number as the position shown, even when the options are numbers', async () => {
+    const answers = await promptAnswers([q('years', 'select', { options: ['0', '1', '2'] })], io('2\n'));
     expect(answers).toEqual([{ key: 'years', value: '1' }]);
+    const terminal = io('5\n3\n');
+    expect(await promptAnswers([q('years', 'select', { options: ['5', '6', '7'] })], terminal)).toEqual([{ key: 'years', value: '7' }]);
+    expect(terminal.output.write).toHaveBeenCalledWith('Answer for "years" must be one of the listed options\n');
   });
 
   it('reads choices by number or text, free text, yes/no and skips', async () => {

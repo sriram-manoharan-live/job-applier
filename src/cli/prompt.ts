@@ -19,9 +19,9 @@ function describe(question: PendingQuestion): string {
 /** Turns option numbers into their text; anything else is judged as typed. */
 function chosen(question: PendingQuestion, line: string): unknown {
   const { options } = question;
-  // An option's own text wins over a position, so options such as "0" or "2" stay selectable by name.
-  const pick = (entry: string) =>
-    !options?.includes(entry) && /^\d+$/.test(entry) ? options?.[Number(entry) - 1] ?? entry : entry;
+  // A number is always the position shown in the list, even when an option's text is a number;
+  // one out of range matches no option.
+  const pick = (entry: string) => options?.length && /^\d+$/.test(entry) ? options[Number(entry) - 1] : entry;
   // An option may itself contain a comma, so the whole line is tried as one option first.
   if (!takesMany(question) || options?.includes(line.trim())) return options?.length ? pick(line.trim()) : line;
   return line.split(',').map((entry) => entry.trim()).filter(Boolean).map(pick);

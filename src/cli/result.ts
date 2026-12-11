@@ -51,6 +51,8 @@ export function redactResult<T>(
   const visit = (item: unknown, field?: string): unknown => {
     // These fields carry protocol enums. Their values come from fixed CLI contracts, not free text.
     if (field && CONTRACT_FIELDS.has(field)) return item;
+    // A question's options are the page's own text, needed verbatim to answer it.
+    if (field === 'options') return item;
     if (typeof item === 'string') return exactValues.has(item.normalize('NFC').trim().toLowerCase())
       ? '[REDACTED]'
       : redactText(item, redact, sensitiveValues);

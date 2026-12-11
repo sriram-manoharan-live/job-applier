@@ -131,20 +131,46 @@ describe('needs-input and resume', () => {
     expect(deps.launch).not.toHaveBeenCalled();
   });
 
-  it('does not ask again for answers saved by a resume whose run then stopped', async () => {
+  it('asks again for a pending question the profile already answers, and takes the same file again', async () => {
     await cli(setup(), [url()]);
     const busy = setup();
     busy.acquireLock.mockRejectedValue(new ApplicationLockBusy());
-    const stopped = await cli(busy, ['resume', appId, '--answers', await answersFile({ 'notice period': 'Two weeks' })]);
+    const file = await answersFile({ 'notice period': 'Two weeks' });
+    const stopped = await cli(busy, ['resume', appId, '--answers', file]);
     expect(stopped.result).toMatchObject({ status: 'error', step: 'lock' });
     expect(await state()).toMatchObject({ pendingQuestions: [question] });
 
-    // Another stop, then the same answers file again: the saved answer is used, not asked for.
-    expect((await cli(busy, ['resume', appId])).result).toMatchObject({ step: 'lock' });
+    // The saved answer may be one the driver could not use, so the question stays answerable.
+    const asked = await cli(setup(), ['resume', appId]);
+    expect(asked.code).toBe(10);
+    expect(asked.result).toMatchObject({ pendingQuestions: [question] });
+    expect((await cli(busy, ['resume', appId, '--answers', file])).result).toMatchObject({ step: 'lock' });
     const again = await cli(setup(), ['resume', appId, '--answers', await answersFile({ 'notice period': 'One month' })]);
     expect(again.code).toBe(0);
     expect(again.result).toMatchObject({ status: 'review' });
-    expect((await profile()).answers).toEqual({ 'notice period': 'Two weeks' });
+    expect((await profile()).answers).toEqual({ 'notice period': 'One month' });
+  });
+
+  it('lists options verbatim even when one equals a saved answer', async () => {
+    await cli(setup(), [url()]);
+    const busy = setup();
+    busy.acquireLock.mockRejectedValue(new ApplicationLockBusy());
+    await cli(busy, ['resume', appId, '--answers', await answersFile({ 'notice period': 'Two weeks' })]);
+    const asked = await cli(setup(), ['resume', appId]);
+    expect(asked.result).toMatchObject({ pendingQuestions: [{ options: noticeOptions }] });
+  });
+
+  it('saves nothing and reports the application when a pending question has no usable key', async () => {
+    await cli(setup(), [url()]);
+    const stored = await state();
+    const keyless = { ...question, key: '?' };
+    await writeFile(appFile('state.json'), JSON.stringify({ ...stored, pendingQuestions: [keyless] }), { mode: 0o600 });
+    const deps = setup();
+    const run = await cli(deps, ['resume', appId, '--answers', await answersFile({ '?': 'Two weeks' })]);
+    expect(run.result).toMatchObject({ appId, status: 'error', step: 'resume' });
+    expect(run.stderr).toBe('A pending question has no key\n');
+    expect((await profile()).answers).toEqual({});
+    expect(deps.launch).not.toHaveBeenCalled();
   });
 
   it('reports an invalid answer as an outcome of the application', async () => {
