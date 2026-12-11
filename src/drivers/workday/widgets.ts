@@ -25,6 +25,36 @@ export function fillPrompt(ctx: FillContext, root: Root, { value, ...field }: Pr
   });
 }
 
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Matches an element whose whole text is `text`, however its whitespace is laid out. */
+const exactText = (text: string): RegExp =>
+  new RegExp(`^\\s*${text.split(' ').map(escapeRegExp).join('\\s+')}\\s*$`);
+
+/** Workday puts its placeholder among the options; it is no answer. */
+const placeholder = /^select one$/i;
+
+async function listed(ctx: FillContext, options: Locator): Promise<string[]> {
+  await settles(ctx, async () => await options.count() > 0);
+  return (await options.allInnerTexts()).map(normalize).filter((option) => !placeholder.test(option));
+}
+
+/** The choices a dropdown offers, for asking the candidate: opens the list, reads it, closes it. */
+export async function dropdownOptions(ctx: FillContext, root: Root, button: Locator): Promise<string[]> {
+  await ctx.guard(button, { kind: 'click' });
+  const options = await listed(ctx, locate(root, common.dropdownList).getByRole('option'));
+  await ctx.guard(button, { kind: 'click' });
+  return options;
+}
+
+/** The choices a prompt offers before anything is typed: opens the popup, reads it, closes it. */
+export async function promptOptions(ctx: FillContext, root: Root, trigger: Locator): Promise<string[]> {
+  await ctx.guard(trigger, { kind: 'click' });
+  const options = await listed(ctx, locate(root, common.popupOptions).getByRole('option'));
+  await ctx.guard(locate(root, common.popupSearch), { kind: 'press', key: 'Escape' });
+  return options;
+}
+
 export interface DropdownField extends MatchOptionSettings {
   key: string;
   /** The button showing the current choice. */
@@ -54,8 +84,9 @@ export function fillDropdown(
       await close();
       return skipped(ctx, key, matchReason(match));
     }
-    // By name, not position: a list that changed since it was read cannot get a different pick.
-    await ctx.guard(listbox.getByRole('option', { name: match.option, exact: true }), { kind: 'click' });
+    // By the text that matched, not position: a list that changed since it was read cannot get a
+    // different pick. Not by accessible name either, which an aria-label can make differ from the text.
+    await ctx.guard(options.filter({ hasText: exactText(match.option) }), { kind: 'click' });
     return verified(ctx, key, await settles(ctx, async () =>
       normalize(await button.innerText(timeoutOf(ctx))) === normalize(match.option)));
   });

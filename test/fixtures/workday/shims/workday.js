@@ -4,6 +4,7 @@
 //   ?inject=<field>   clear the field on the first Next, so it errors once (a fixer can recover)
 //   ?reject=<field>   report the field as invalid on every Next (a fixer cannot recover)
 //   ?bounce=<name>    after the first valid Next on that step, render the same step again
+//   ?serverreject=<field>  after the first valid Next, render the step again with an error on the field
 // Like Workday, Next validates after a delay and leaves the last errors up until then.
 (() => {
   const fixture = window.__fixture;
@@ -23,10 +24,12 @@
     return node;
   }
 
-  function option(label, onPick) {
+  function option(label, onPick, ariaSuffix) {
     const item = document.createElement('li');
     item.setAttribute('role', 'option');
     item.textContent = label;
+    // Some tenants give options an aria-label that is not their text.
+    if (ariaSuffix) item.setAttribute('aria-label', `${label}${ariaSuffix}`);
     item.addEventListener('mousedown', (event) => event.preventDefault());
     item.addEventListener('click', () => onPick(label));
     return item;
@@ -155,7 +158,7 @@
             fixture.set(name, picked);
           }
           closeAll();
-        })));
+        }, field.dataset.ariaSuffix)));
         list.hidden = false;
         button.setAttribute('aria-expanded', 'true');
       });
@@ -199,6 +202,7 @@
   let step = params.get('step') ?? 'my-information';
   let injected = !params.get('inject');
   let bounced = !params.get('bounce');
+  let serverRejected = !params.get('serverreject');
 
   async function load(name) {
     step = name;
@@ -229,6 +233,16 @@
       const banner = element('div', 'errorBanner', { role: 'alert' });
       banner.textContent = `Errors found: ${invalid.length}`;
       slot.prepend(banner);
+      return;
+    }
+    if (!serverRejected) {
+      serverRejected = true;
+      slot.replaceChildren();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await load(step);
+      const message = element('div', 'errorMessage', { role: 'alert' });
+      message.textContent = 'Error: the server rejected this value';
+      slot.querySelector(`[data-name="${params.get('serverreject')}"]`).append(message);
       return;
     }
     if (!bounced && params.get('bounce') === step) {

@@ -8,7 +8,7 @@ import { byId, common, locate, locateAll } from '../../src/drivers/workday/selec
 import { loadSteps } from '../../src/drivers/workday/steps/index.ts';
 import type { WorkdayStep } from '../../src/drivers/workday/steps/types.ts';
 import {
-  fillCheck, fillChoice, fillDate, fillDropdown, fillPrompt,
+  dropdownOptions, fillCheck, fillChoice, fillDate, fillDropdown, fillPrompt, promptOptions,
 } from '../../src/drivers/workday/widgets.ts';
 import type { FillContext } from '../../src/fill/primitives/core.ts';
 import { normalizeQuestionKey, ProfileSchema } from '../../src/profile/index.ts';
@@ -94,9 +94,12 @@ describe('My Information from the signed-in fixture', () => {
     expect(results).toEqual([{
       kind: 'needs-input', step: 'my-information',
       questions: [
-        { key: normalizeQuestionKey(sourceLabel), label: sourceLabel, required: true, type: 'select' },
+        {
+          key: normalizeQuestionKey(sourceLabel), label: sourceLabel, required: true, type: 'select',
+          options: ['Job board', 'Company website', 'Employee referral', 'Other'],
+        },
         { key: normalizeQuestionKey(workerLabel), label: workerLabel, required: true, type: 'radio', options: ['Yes', 'No'] },
-        { key: 'phone device type', label: 'Phone Device Type', required: true, type: 'select' },
+        { key: 'phone device type', label: 'Phone Device Type', required: true, type: 'select', options: ['Home', 'Mobile', 'Work'] },
       ],
     }]);
     expect(await clicks(page)).toEqual([]);
@@ -125,6 +128,48 @@ describe('a tenant with a smaller form', () => {
     const result = await mine.fill({ root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile() });
     expect(result).toEqual({ fields: [{ key: 'city', step: 'my-information', status: 'filled', label: 'City' }] });
     expect(await locate(page, byId('addressSection_city')).inputValue()).toBe('Springfield');
+  });
+});
+
+describe('reading the page', () => {
+  const mine = async () => (await loadSteps()).find((step) => step.name === 'my-information')!;
+  const fillOn = async (page: Page, overrides: Record<string, unknown>) => (await mine()).fill({
+    root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile(overrides),
+  });
+
+  it('types only the national number, keeping digits when the country code is not certain', async () => {
+    const page = await newPage();
+    const typed: Record<string, string> = {};
+    for (const phone of ['+14155550142', '+1 415-555-0142', '+44 20 7946 0000', '+1(415) 555-0142', '+4420794600', '555-0142']) {
+      await page.setContent(`<div data-automation-id="formField-phone-number">
+        <input data-automation-id="phone-number" type="text"></div>`);
+      await fillOn(page, { contact: { email: 'taylor@example.com', phone } });
+      typed[phone] = await locate(page, byId('phone-number')).inputValue();
+    }
+    expect(typed).toEqual({
+      '+14155550142': '4155550142', '+1 415-555-0142': '415-555-0142', '+44 20 7946 0000': '20 7946 0000',
+      '+1(415) 555-0142': '(415) 555-0142', '+4420794600': '+4420794600', '555-0142': '555-0142',
+    });
+  });
+
+  it('asks for fields required by a legend, by aria-required or by a bare asterisk', async () => {
+    const page = await newPage();
+    await page.setContent(`
+      <div data-automation-id="formField-candidateIsPreviousWorker"><fieldset>
+        <legend>Have you worked here before? *</legend>
+        <label><input type="radio" name="w" value="yes"> Yes</label><label><input type="radio" name="w" value="no"> No</label>
+      </fieldset></div>
+      <div data-automation-id="formField-addressSection_city"><label><span>*</span></label>
+        <input data-automation-id="addressSection_city" type="text"></div>
+      <div data-automation-id="formField-addressSection_postalCode"><label>Zip</label>
+        <input data-automation-id="addressSection_postalCode" type="text" aria-required="true"></div>
+      <div data-automation-id="formField-addressSection_addressLine2"><label>Line 2</label>
+        <input data-automation-id="addressSection_addressLine2" type="text"></div>`);
+    expect(await fillOn(page, { address: undefined, answers: {} })).toEqual({ questions: [
+      { key: normalizeQuestionKey('Have you worked here before?'), label: 'Have you worked here before?', required: true, type: 'radio', options: ['Yes', 'No'] },
+      { key: 'city', label: 'City', required: true, type: 'text' },
+      { key: 'zip', label: 'Zip', required: true, type: 'text' },
+    ] });
   });
 });
 
@@ -265,6 +310,27 @@ describe('the navigator on its own', () => {
     expect(await clicks(page)).toEqual(['next']);
   });
 
+  it('reports a step Workday sends back with a server-side error, and stops at review', async () => {
+    const page = await open('?serverreject=phone-number');
+    const { results, error } = await drive(driver, runContext(page));
+    expect(error).toBeUndefined();
+    expect(kinds(results)).toEqual(['filled', 'filled', 'review']);
+    expect(results[1]).toEqual({ kind: 'filled', step: 'my-information', fields: [{
+      key: 'phoneNumber', step: 'my-information', status: 'mismatch', reason: 'validation error',
+      label: 'Error: the server rejected this value',
+    }] });
+    expect(results[2]).toEqual({ kind: 'review', step: 'my-information' });
+    expect(await clicks(page)).toEqual(['next']);
+  });
+
+  it('takes errors on the page Next led to as advancing, not as this step failing', async () => {
+    const page = await newPage();
+    await page.setContent(`<div id="slot"><section data-automation-id="applyFlowMyInfoPage">x</section></div>
+      <button data-automation-id="bottom-navigation-next-button" onclick="document.getElementById('slot').innerHTML =
+        '<section data-automation-id=applyFlowMyExperiencePage><div data-automation-id=errorMessage>Draft invalid</div></section>'">Save and Continue</button>`);
+    expect(await advance(page, fakeStep(async () => ({ fields: [] })), ctx())).toEqual({ kind: 'advanced' });
+  });
+
   it('stops blocked when a step says the run cannot go on by itself', async () => {
     const page = await open('?step=my-information');
     const blocked = fakeStep(async () => ({ blocked: { reason: 'captcha', detail: 'a CAPTCHA is on the page' } }));
@@ -383,6 +449,22 @@ describe('Workday widgets', () => {
     const empty = await fillDropdown(ctx(), page, { key: 'empty', button: button(page, 'empty'), value: 'Anything' });
     expect(empty).toMatchObject({ status: 'skipped', reason: 'no options' });
     expect((await model(page))['level']).toBe('');
+  });
+
+  it('picks an option by its text when its aria-label says something else', async () => {
+    const page = await widgets();
+    expect(await fillDropdown(ctx(), page, { key: 'labelled', button: button(page, 'labelled'), value: 'Part time' }))
+      .toMatchObject({ status: 'filled' });
+    expect((await model(page))['labelled']).toBe('Part time');
+  });
+
+  it('reads the choices of a dropdown and a prompt without the placeholder, and closes them', async () => {
+    const page = await widgets();
+    expect(await dropdownOptions(ctx(), page, button(page, 'labelled'))).toEqual(['Full time', 'Part time']);
+    expect(await button(page, 'labelled').getAttribute('aria-expanded')).toBe('false');
+    expect(await promptOptions(ctx(), page, button(page, 'source'))).toEqual(['Job board', 'Company website', 'Other']);
+    expect(await button(page, 'source').getAttribute('aria-expanded')).toBe('false');
+    expect(await dropdownOptions(ctx(), page, button(page, 'empty'))).toEqual([]);
   });
 
   it('reports a dropdown that does not keep the choice', async () => {

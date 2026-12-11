@@ -80,9 +80,13 @@ export async function advance(root: Root, step: WorkdayStep, ctx: FillContext): 
   await ctx.guard(locate(root, step.next ?? common.next), { kind: 'click' });
   const seen: { outcome?: Advance } = {};
   await settles(ctx, async () => {
+    // The marker first: errors the next page shows are that page's, not this step's.
+    if (!await locate(root, step.marker).isVisible()) {
+      seen.outcome = { kind: 'advanced' };
+      return true;
+    }
     const errors = await readErrors(root, step, true);
     if (errors.length > 0) seen.outcome = { kind: 'errors', errors };
-    else if (!await locate(root, step.marker).isVisible()) seen.outcome = { kind: 'advanced' };
     return seen.outcome !== undefined;
   });
   if (seen.outcome) return seen.outcome;
@@ -116,8 +120,13 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
     const step = await currentStep(root, steps, previous, navigation);
     // Each pass moves forward, so the walk ends: a step that comes back after it advanced (Workday
     // re-rendering it once its server-side checks failed) must not be filled and clicked again.
+    // With errors showing, it is reported like errors after Next, for the candidate to fix.
     if (previous && step.order <= previous.order) {
-      throw new Error(`Workday returned to step ${step.name} after ${previous.name} advanced`);
+      const errors = await readErrors(root, step, false);
+      if (errors.length === 0) throw new Error(`Workday returned to step ${step.name} after ${previous.name} advanced`);
+      yield { kind: 'filled', step: step.name, fields: withErrors([], errors, step.name) };
+      yield { kind: 'review', step: step.name };
+      return;
     }
     if (step.terminal) {
       yield { kind: 'review', step: step.name };
