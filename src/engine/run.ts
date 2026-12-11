@@ -14,6 +14,7 @@ import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
 import { getJobHints } from '../metadata/index.ts';
 import { applicationProfileFingerprint, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
+import { parseAtsUrl } from '../resolve/ats-url.ts';
 import { appIdSchema } from '../state/schema.ts';
 import {
   acquireApplicationLock, applicationId, ApplicationLockBusy, ApplicationStore,
@@ -188,7 +189,7 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
     outcome.appId = current.appId;
     if (outcome.kind === 'review' && options.until === 'review' && (deps.keepAlive ?? !options.headless)) {
       // The interrupt listener stays on: an interrupt during review closes the browser, which ends the hold.
-      outcome.hold = deps.waitForClose(browser.context).finally(close);
+      outcome.hold = deps.waitForClose(browser.context, page).finally(close);
     }
     return outcome;
   } finally {
@@ -231,6 +232,13 @@ async function openApplication({ options, deps, target, appId }: Run): Promise<A
   return { store, state, logger, directory, screenshots, sequence: Math.max(0, ...numbers), redact };
 }
 
+/** A redirect can land on another posting, which must not be filled under this application's ID. */
+function isOtherPosting(url: string, target: AtsTarget): boolean {
+  const own = parseAtsUrl(url);
+  return !!own && (own.ats !== target.ats || (['jobId', 'boardToken', 'tenant'] as const).some((key) =>
+    own[key] && target[key] && own[key].toLowerCase() !== target[key].toLowerCase()));
+}
+
 async function visit(current: Run, page: Page): Promise<CommandOutcome> {
   const { deps, target, options } = current;
   current.step = 'open';
@@ -239,13 +247,19 @@ async function visit(current: Run, page: Page): Promise<CommandOutcome> {
   current.step = 'detect';
   const found = await deps.detect(page, { expected: target });
   if (found.kind !== 'detected') return stopUnsupported(current, page, found.detail);
+  if ([page.url(), found.frame.url()].some((url) => isOtherPosting(url, target))) {
+    return stopUnsupported(current, page, 'The link led to a different job posting; stopping instead of filling it.');
+  }
+  const detection: CommandOutcome = { kind: 'review', step: 'detect', message: `Detected ${found.ats}` };
   const driver = await deps.loadDriver(found.ats);
+  // Detection is worth reporting for an ATS that has no driver yet.
+  if (!driver && options.until === 'detect') return detection;
   if (!driver) return stopUnsupported(current, page, `There is no driver for ${found.ats} yet.`);
   // Detection already confirmed an embedded application's own frame.
   if (found.via === 'page' && !await driver.confirm(page)) {
     return stopUnsupported(current, page, `The ${found.ats} driver does not recognize this page.`);
   }
-  if (options.until === 'detect') return { kind: 'review', step: 'detect', message: `Detected ${found.ats}` };
+  if (options.until === 'detect') return detection;
   return fill(current, page, driver, found.via === 'frame' ? found.frame : undefined);
 }
 
@@ -315,7 +329,10 @@ async function needsInput(
 /** Screenshots, records and logs a run that cannot go on. */
 async function halt(current: Run, page: Page, status: 'blocked' | 'unsupported', msg: string): Promise<void> {
   const { step } = current;
-  await screenshot(current, page, `${step}-${status}`);
+  // The verdict stands without its picture: a page that closed itself must not turn it into an error.
+  await screenshot(current, page, `${step}-${status}`).catch((error: unknown) => {
+    current.app?.logger.warn({ step, status: 'failed', msg: `screenshot: ${messageOf(error)}` });
+  });
   await record(current, { lastResult: { status, step } });
   current.app?.logger.warn({ step, status: status === 'blocked' ? 'blocked' : 'failed', msg });
 }

@@ -201,6 +201,40 @@ describe('apply with a fake driver', () => {
     expect(strange.stderr).toContain('does not recognize');
   });
 
+  it.each([
+    'https://boards.greenhouse.io/acme/jobs/2',
+    'https://boards.greenhouse.io/other/jobs/1',
+    'https://jobs.ashbyhq.com/acme/1',
+  ])('exits 30 without a driver when the link led to another posting: %s', async (landed) => {
+    const { deps } = fakeDeps({
+      detect: async () => ({
+        kind: 'detected', ats: 'greenhouse', via: 'frame', frameUrl: landed, frame: { url: () => landed } as never,
+      }),
+    });
+    const run = await cli(deps);
+    expect(run.code).toBe(30);
+    expect(run.stderr).toContain('different job posting');
+    expect(deps.loadDriver).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['blocked', 20], ['unsupported', 30],
+  ] as const)('keeps a %s result when its screenshot cannot be taken', async (status, code) => {
+    const closing: AtsDriver = {
+      ...fakeDriver('review'),
+      steps: async function* ({ page }) {
+        await page.close();
+        yield { kind: 'blocked', reason: 'login-required', detail: 'Sign in to continue.' };
+      },
+    };
+    const run = await cli(fakeDeps(status === 'blocked' ? using(closing) : {
+      detect: async (page) => { await page.close(); return { kind: 'unsupported', detail: 'No form here.' }; },
+    }).deps);
+    expect(run.code).toBe(code);
+    expect(await state()).toMatchObject({ lastResult: { status } });
+    expect(await log()).toContain('screenshot: ');
+  });
+
   it('hands an embedded frame to the driver without confirming the outer page', async () => {
     const confirm = vi.fn(async () => false);
     const seen: unknown[] = [];
@@ -434,6 +468,12 @@ describe('stage commands', () => {
     await expect(state()).rejects.toThrow();
     const unsupported = await cli(fakeDeps({ detect: async () => ({ kind: 'unsupported', detail: 'None.' }) }).deps, ['detect', url()]);
     expect(unsupported.code).toBe(30);
+  });
+
+  it('detect reports a recognized ATS that has no driver yet', async () => {
+    const run = await cli(fakeDeps({ loadDriver: async () => undefined }).deps, ['detect', url()]);
+    expect(run.code).toBe(0);
+    expect(run.result).toMatchObject({ status: 'review', step: 'detect' });
   });
 
   it('fill stops at the driver review without marking review reached', async () => {
