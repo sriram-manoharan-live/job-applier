@@ -21,7 +21,8 @@ export function workdayEndpoint({ applyUrl, tenant, jobId }: AtsTarget): URL | u
 
 export function workdayHints(payload: unknown, { jobId }: AtsTarget): JobHints | undefined {
   const { jobReqId, canApply, includeResumeParsing, questionnaireId } = responseSchema.parse(payload).jobPostingInfo;
-  if (jobReqId !== jobId) return;
+  const requisitionId = jobId.replace(/-\d+$/, '');
+  if (jobReqId !== jobId && jobReqId !== requisitionId) return;
   const hints: JobHints = { open: canApply, expectedQuestions: [] };
   if (includeResumeParsing !== undefined) hints.includeResumeParsing = includeResumeParsing;
   if (questionnaireId != null) hints.questionnaireId = questionnaireId;

@@ -22,6 +22,8 @@ export async function getJobHints(target: AtsTarget, client: HttpClient = defaul
     const { response } = await client.get(endpoint, {
       headers: { accept: 'application/json' },
       publicOnly: true,
+      retry429: false,
+      signal: AbortSignal.timeout(5_000),
       followRedirect: (next) => next.origin === endpoint.origin,
     });
     if (!response.ok) return unknown;
