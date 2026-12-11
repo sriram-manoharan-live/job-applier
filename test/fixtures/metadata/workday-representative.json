@@ -1,0 +1,7 @@
+{
+  "jobPostingInfo": {
+    "canApply": true,
+    "includeResumeParsing": true,
+    "questionnaireId": "test-questionnaire"
+  }
+}
