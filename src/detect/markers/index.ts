@@ -21,6 +21,17 @@ async function present(frame: Frame, selectors: readonly string[]): Promise<bool
   }
 }
 
+/** Playwright's `count()` has no timeout, so a stalled frame counts as showing nothing. */
+export async function within<T>(query: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const stalled = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); });
+  try {
+    return await Promise.race([query, stalled]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function frameMarker(frame: Frame, marker: Marker): Promise<'app' | 'embed' | undefined> {
   if (await present(frame, marker.selectors)) return 'app';
   if (marker.embed && (await present(frame, marker.embed))) return 'embed';
@@ -31,9 +42,7 @@ export async function frameMarker(frame: Frame, marker: Marker): Promise<'app' |
  * slot does not count). It checks once, without waiting for client-rendered apps, so it is only
  * meaningful after `detect()` has reported the ATS.
  */
-export async function confirmAts(page: Page, ats: AtsName): Promise<boolean> {
-  for (const frame of page.frames()) {
-    if (await present(frame, markers[ats].selectors)) return true;
-  }
-  return false;
+export async function confirmAts(page: Page, ats: AtsName, timeoutMs = 1_000): Promise<boolean> {
+  const found = await Promise.all(page.frames().map((frame) => within(present(frame, markers[ats].selectors), timeoutMs)));
+  return found.includes(true);
 }

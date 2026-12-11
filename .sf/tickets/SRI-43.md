@@ -88,3 +88,5 @@ Declined:
 
 ## Adversarial review (Codex)
 All five medium findings applied: a child frame's own ATS URL must agree with its markers; a page that is itself the job is filled in place, and two application frames stop with an explanation; Jobvite's `.jv-careersite` is only an embed slot; a scan that spans a navigation is discarded; a frame query that never settles is bounded.
+
+Second pass (the one allowed re-run), all five applied and not re-reviewed: a child frame naming another job (ID, board or tenant) is a mismatch; any navigation of the main or an evidence frame during a scan discards it; an iframe no longer hides a mismatch on the job page; the scan floor is one poll interval; `confirmAts` queries frames in parallel with a time bound.

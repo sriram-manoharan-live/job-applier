@@ -43,6 +43,7 @@ function fakeFrame({ url = careersUrl, dom = () => [], error, detached = false, 
 function fakePage(url: string, ...frames: Frame[]): Page {
   return {
     url: () => url, frames: () => frames, mainFrame: () => frames[0], waitForLoadState: async () => {},
+    on: () => {}, off: () => {},
   } as unknown as Page;
 }
 
@@ -206,13 +207,52 @@ describe('detect verdicts', () => {
     const stuck = { ...fakeFrame({}), locator: () => ({ count: () => new Promise(() => {}) }) } as unknown as Frame;
     const main = fakeFrame({ dom: () => [app('greenhouse')] });
 
-    expect(await detect(fakePage(greenhouseUrl, main, stuck), { timeoutMs: 10 })).toMatchObject({ kind: 'detected' });
+    const started = Date.now();
+    const page = fakePage(greenhouseUrl, stuck, main);
+
+    expect(await detect(page, { timeoutMs: 10, pollMs: 10 })).toMatchObject({ kind: 'detected' });
+    expect(await confirmAts(page, 'greenhouse', 10)).toBe(true);
+    expect(Date.now() - started).toBeLessThan(500);
   });
 
   it('fills an application on a page whose URL names no ATS', async () => {
     const main = fakeFrame({ dom: () => [app('ashby')] });
 
     expect(await run(fakePage(careersUrl, main))).toEqual({ kind: 'detected', ats: 'ashby', via: 'page', frame: main });
+  });
+
+  it.each([
+    ['https://job-boards.greenhouse.io/acme/jobs/456', greenhouseUrl, undefined],
+    ['https://job-boards.greenhouse.io/other/jobs/123', careersUrl, target],
+  ])('does not fill another job in the frame %s', async (frameUrl, pageUrl, expected) => {
+    const frame = fakeFrame({ url: frameUrl, dom: () => [app('greenhouse')] });
+
+    expect(await run(fakePage(pageUrl, fakeFrame({}), frame), expected)).toEqual({
+      kind: 'mismatch', urlAts: 'greenhouse', domAts: ['greenhouse'],
+      detail: expect.stringContaining('a different Greenhouse job'),
+    });
+  });
+
+  it('does not let an iframe hide a mismatch on the job page itself', async () => {
+    const main = fakeFrame({ dom: () => [app('ashby')] });
+    const frame = fakeFrame({ dom: () => [app('greenhouse')] });
+
+    expect(await run(fakePage(greenhouseUrl, main, frame))).toMatchObject({ kind: 'mismatch', domAts: ['ashby'] });
+  });
+
+  it.each(['main', 'child'])('rescans when the %s frame navigates mid-scan, even to the same URL', async (which) => {
+    let listener: ((frame: Frame) => void) | undefined;
+    let scans = 0;
+    // Only the first scan sees the application, then the frame reloads without it.
+    const dom = () => { if (++scans > 1) return []; listener?.(shows); return [app('ashby')]; };
+    const shows: Frame = fakeFrame({ dom });
+    const frames = which === 'main' ? [shows] : [fakeFrame({}), shows];
+    const page = {
+      ...fakePage(careersUrl, ...frames),
+      on: (_event: string, added: (frame: Frame) => void) => { listener = added; },
+    } as unknown as Page;
+
+    expect(await run(page)).toMatchObject({ kind: 'unsupported' });
   });
 
   it('defaults to the system clock', async () => {
