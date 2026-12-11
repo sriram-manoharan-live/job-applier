@@ -1,10 +1,23 @@
 import { z } from 'zod';
 import { normalizeQuestionKey } from '../../profile/normalize.ts';
+import { ProfileSchema } from '../../profile/schema.ts';
 import optionClassData from './data/option-classes.json' with { type: 'json' };
 import synonymData from './data/synonyms.json' with { type: 'json' };
 
 const Text = z.string().refine((s) => normalizeQuestionKey(s) !== '', 'empty after normalization');
-const SynonymsSchema = z.array(z.object({ path: z.string().min(1), labels: z.array(Text).min(1) }));
+/** True when `path` names a field of the profile schema, e.g. `address.city`. */
+function isProfilePath(path: string): boolean {
+  let schema: z.core.$ZodType = ProfileSchema;
+  for (const segment of path.split('.')) {
+    while (schema instanceof z.ZodOptional || schema instanceof z.ZodDefault) schema = schema.unwrap();
+    if (!(schema instanceof z.ZodObject) || !Object.hasOwn(schema.shape, segment)) return false;
+    schema = (schema.shape as Record<string, z.core.$ZodType>)[segment] as z.core.$ZodType;
+  }
+  return true;
+}
+const SynonymsSchema = z.array(
+  z.object({ path: z.string().refine(isProfilePath, 'not a profile path'), labels: z.array(Text).min(1) }),
+);
 const OptionClassesSchema = z.array(
   z.object({ kind: z.enum(['decline', 'boolean', 'gender', 'country', 'state']), members: z.array(Text).min(1) }),
 );

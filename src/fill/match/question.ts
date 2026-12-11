@@ -25,7 +25,7 @@ function isPresent(value: unknown): boolean {
 }
 
 const splitCamelCase = (key: string): string =>
-  key.replace(/(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, ' ');
+  key.replace(/(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=\p{L})(?=\p{N})/gu, ' ');
 
 function matchAnswer(key: string, answers: Profile['answers']): QuestionMatch {
   const present = Object.keys(answers).filter((stored) => isPresent(answers[stored]));

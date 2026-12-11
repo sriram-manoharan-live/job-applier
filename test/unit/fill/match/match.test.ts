@@ -113,6 +113,10 @@ describe('matchOption', () => {
     expect(() => buildSynonymIndex([{ path: 'gpa', labels: ['?'] }])).toThrow();
   });
 
+  it.each(['', 'links.linkedIn', 'gpa.value', 'address.nope', 'toString'])('rejects synonym path %j', (path) => {
+    expect(() => mergeSynonyms(defaultTables, [{ path, labels: ['Some label'] }])).toThrow(/not a profile path/);
+  });
+
   it('rejects a class that overlaps another kind active at the same time', () => {
     expect(() => mergeOptionClasses(defaultTables, [{ kind: 'decline', members: ['N/A', 'No'] }])).toThrow(
       /overlap boolean with decline/,
@@ -155,6 +159,11 @@ describe('matchQuestion answers fallback', () => {
   it('splits acronyms in camelCase keys', () => {
     const profile = profileWith({ answers: { isUSCitizen: false } });
     expect(matchQuestion('Is US citizen', profile)).toEqual({ kind: 'answer', answerKey: 'isUSCitizen' });
+  });
+
+  it('splits a trailing number from a camelCase key', () => {
+    const profile = profileWith({ answers: { referenceName2: 'Pat' } });
+    expect(matchQuestion('Reference name 2', profile)).toEqual({ kind: 'answer', answerKey: 'referenceName2' });
   });
 
   it('is ambiguous when two stored keys normalize alike', () => {
