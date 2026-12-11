@@ -69,6 +69,7 @@ export const isSafeEmailPattern = (pattern: RegExp | string): boolean => {
   const source = typeof pattern === "string" ? pattern : pattern.source;
   if (!source.startsWith("^") || !source.endsWith("$") || /\||\\[1-9]|\(\?/.test(source)) return false;
   const atoms = source.replace(/\\./g, "x").replace(/\[[^\]]*\]/g, "x");
+  if (/(^|[^\\])\./.test(atoms)) return false;
   if (/\([^)]*\)(?:[*+?]|\{\d+(?:,\d*)?\})/.test(atoms)) return false;
   const quantifiers = atoms.match(/[*+?]|\{\d+(?:,\d*)?\}/g) ?? [];
   if (quantifiers.length > 1) return false;
@@ -155,6 +156,7 @@ export async function readVerificationCode(
   const refsBySender = new Map<string, readonly string[]>();
   const batchesSinceSearchBySender = new Map<string, number>();
   const refCursorBySender = new Map<string, number>();
+  const codeCandidates: Array<{ code: string; receivedAt: string }> = [];
   const linkCandidates: OrcaMessage[] = [];
   let linkCursor = 0;
   let finalPassStarted = false;
@@ -163,7 +165,8 @@ export async function readVerificationCode(
     if (deadline - now() <= finalPassReserveMs) finalPassStarted = true;
     let pendingWork = false;
     let pendingRetryWork = false;
-    for (const sender of config.senders) {
+    for (const [senderIndex, sender] of config.senders.entries()) {
+      const senderSlots = config.senders.length - senderIndex;
       const seenRefs = seenRefsBySender.get(sender) ?? new Set<string>();
       seenRefsBySender.set(sender, seenRefs);
       const failedRefs = failedRefsBySender.get(sender) ?? new Set<string>();
@@ -179,7 +182,10 @@ export async function readVerificationCode(
       const hasCachedWork = cachedRefs?.some((ref) => !seenRefs.has(ref)) ?? false;
       const batchesSinceSearch = batchesSinceSearchBySender.get(sender) ?? 0;
       const reuseCached = hasCachedWork && batchesSinceSearch < 2 && deadline - now() > finalPassReserveMs;
-      const searchTimeout = Math.min(deadline - now(), options.searchTimeoutMs ?? MAX_SEARCH_MS, MAX_SEARCH_MS);
+      const availableForSender = deadline - now();
+      if (availableForSender <= 0) break;
+      const senderBudget = Math.max(1, availableForSender / senderSlots);
+      const searchTimeout = Math.min(senderBudget, options.searchTimeoutMs ?? MAX_SEARCH_MS, MAX_SEARCH_MS);
       if (searchTimeout <= 0) break;
       let refs: readonly string[];
       if (reuseCached) {
@@ -239,7 +245,10 @@ export async function readVerificationCode(
         refCursorBySender.set(sender, (lastIndex + 1) % usableRefs.length);
         const reads = selected.map((ref) => {
           const controller = new AbortController();
-          const readBudget = Math.min(deadline - now(), Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)));
+          const readBudget = Math.min(
+            (deadline - now()) / senderSlots,
+            Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)),
+          );
           if (readBudget <= 0) return { ref, controller, result: Promise.resolve({ messages: [] as readonly OrcaMessage[], failed: true }) };
           const readTimeout = Math.max(1, readBudget - Math.min(100, readBudget / 4));
           const result = withDeadline(readBudget, (signal) => client.read(
@@ -275,9 +284,8 @@ export async function readVerificationCode(
             ) continue;
             const code = message.complete === false ? undefined : codeFrom(message.body, config.codePattern);
             if (code) {
-              for (const read of pending) read.controller.abort();
-              clearReadState();
-              return { kind: "code", code };
+              codeCandidates.push({ code, receivedAt: message.receivedAt });
+              continue;
             }
             const linkPattern = config.linkPattern && new RegExp(config.linkPattern.source, config.linkPattern.flags.replace("g", "").replace("y", ""));
             if (linkPattern && hasVerificationLink(message, linkPattern)) {
@@ -292,6 +300,13 @@ export async function readVerificationCode(
         }
         if (now() >= deadline) break;
     }
+    }
+    const newestCode = [...codeCandidates].sort((left, right) =>
+      Date.parse(right.receivedAt) - Date.parse(left.receivedAt),
+    )[0];
+    if (newestCode && !pendingWork && now() < deadline) {
+      clearReadState();
+      return { kind: "code", code: newestCode.code };
     }
     const exactLink = linkCandidates.find((candidate) =>
       hasExactSubject(candidate),
@@ -351,6 +366,13 @@ export async function readVerificationCode(
     const waitMs = Math.max(1, Math.min(delay, remaining - finalPassReserveMs));
     await sleep(waitMs);
     delay = Math.min(delay * 2, MAX_DELAY_MS);
+  }
+  const deadlineCode = [...codeCandidates].sort((left, right) =>
+    Date.parse(right.receivedAt) - Date.parse(left.receivedAt),
+  )[0];
+  if (deadlineCode) {
+    clearReadState();
+    return { kind: "code", code: deadlineCode.code };
   }
   const deadlineLink = linkCandidates.find((candidate) =>
     hasExactSubject(candidate),

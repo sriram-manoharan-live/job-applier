@@ -42,6 +42,7 @@ type JsonObject = Record<string, unknown>;
 type ExecFile = typeof nodeExecFile;
 const COMMAND_TIMEOUT_MS = 15_000;
 const MAX_OPERATION_TIMEOUT_MS = 14_000;
+const SEARCH_READ_RESERVE_MS = 1_000;
 
 const object = (value: unknown): JsonObject | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -108,7 +109,7 @@ const run = (
       (error, stdout, stderr) => {
         if (error) {
           const diagnostic = `${error.message} ${typeof stderr === "string" ? stderr : ""}`;
-          if (/(?:invalid|expired|unknown).{0,32}page token|page token.{0,32}(?:invalid|expired|unknown)/i.test(diagnostic)) {
+          if (/(?:invalid|expired|unknown).{0,32}(?:page token|offset)|(?:page token|offset).{0,32}(?:invalid|expired|unknown)/i.test(diagnostic)) {
             reject(new InvalidOrcaPageTokenError("Orca Gmail page token rejected"));
             return;
           }
@@ -174,11 +175,9 @@ const messageFrom = (
     ...(complete ? {} : { complete: false }),
     ...(text(item.authenticatedSender) ? { authenticatedSender: emailAddress(text(item.authenticatedSender) as string) } : {}),
     ...(links ? { links } : {}),
-    ...(messageSubject === ""
+    ...(messageSubject !== undefined || threadRef.startsWith("gmail:msg:")
       ? { subjectIsExact: true }
-      : messageSubject !== undefined || threadRef.startsWith("gmail:msg:")
-        ? {}
-        : { subjectIsExact: false }),
+      : { subjectIsExact: false }),
   };
 };
 
@@ -216,13 +215,17 @@ export function createOrcaGmailClient(
       let pageToken: string | undefined;
       let resumeToken = searchPageByQuery.get(query);
       let firstPageRead = false;
+      const reserveMs = Math.min(SEARCH_READ_RESERVE_MS, Math.max(1, (timeoutMs ?? COMMAND_TIMEOUT_MS) / 4));
       while (remaining(deadline, now) > 0) {
         const args = ["gmail", "search", query, "--limit", "50"];
         if (pageToken) args.push("--page", pageToken);
         args.push("--json");
+        const remainingMs = remaining(deadline, now);
+        const commandBudget = pageToken ? remainingMs - reserveMs : remainingMs;
+        if (commandBudget <= 0) return [...refs];
         let output: string;
         try {
-          output = await run(execFile, executable, args, remaining(deadline, now), signal);
+          output = await run(execFile, executable, args, commandBudget, signal);
         } catch (error) {
           if (error instanceof InvalidOrcaPageTokenError) searchPageByQuery.delete(query);
           else if (pageToken) searchPageByQuery.set(query, pageToken);
@@ -277,7 +280,15 @@ export function createOrcaGmailClient(
         try {
           output = await run(execFile, executable, args, remaining(deadline, now), signal);
         } catch (error) {
-          if (messages.size > 0 || offset !== undefined) {
+          const rejectedOffset = error instanceof InvalidOrcaPageTokenError && offset !== undefined;
+          if (rejectedOffset) {
+            offset = undefined;
+            seenOffsets.clear();
+            state.subject = subject;
+            state.offset = undefined;
+            stateStore.set(ref, state);
+          }
+          if (messages.size > 0 || offset !== undefined || rejectedOffset) {
             state.subject = subject;
             state.offset = offset;
             stateStore.set(ref, state);

@@ -72,6 +72,10 @@ describe("readVerificationCodeFor", () => {
           codePattern: "^Your verification code is: (\\d{6})$",
           linkPattern: "^Continue here: https://ats\\.example/verify$",
         },
+        "greenhouse:code only": {
+          senders: ["verify@ats.example"],
+          codePattern: "^Your verification code is: (\\d{6})$",
+        },
       }),
     };
     const client: OrcaGmailClient = {
@@ -85,6 +89,8 @@ describe("readVerificationCodeFor", () => {
       .toEqual({ kind: "code", code: "123456" });
     expect(await readVerificationCodeForConfiguredPair("ashby", "unknown", trigger, { client }, env))
       .toEqual({ kind: "ask-candidate" });
+    expect(await readVerificationCodeForConfiguredPair("greenhouse", "code only", trigger, { client }, env))
+      .toEqual({ kind: "code", code: "123456" });
     expect(loadVerificationEmailPolicies({})).toEqual({});
   });
 
@@ -99,10 +105,13 @@ describe("readVerificationCodeFor", () => {
     expect(client.search).not.toHaveBeenCalled();
   });
 
-  it("requires link wording in configured policies before searching", async () => {
+  it("supports a configured code-only policy alongside link-enabled policies", async () => {
     const client: OrcaGmailClient = {
-      search: vi.fn(async () => ["must-not-search"]),
-      read: vi.fn(async () => []),
+      search: vi.fn(async () => ["message"]),
+      read: vi.fn(async () => [{
+        ref: "message", sender: "verify@ats.example", authenticatedSender: "verify@ats.example",
+        subject: "Code", receivedAt: "2026-12-09T12:00:00Z", body: "Your verification code is: 123456",
+      }]),
     };
     expect(await readVerificationCodeForConfiguredPair("ashby", "example", trigger, { client }, {
       SF_VERIFICATION_EMAIL_POLICIES: JSON.stringify({
@@ -111,8 +120,8 @@ describe("readVerificationCodeFor", () => {
           codePattern: "^Your verification code is: (\\d{6})$",
         },
       }),
-    })).toEqual({ kind: "ask-candidate" });
-    expect(client.search).not.toHaveBeenCalled();
+    })).toEqual({ kind: "code", code: "123456" });
+    expect(client.search).toHaveBeenCalled();
   });
 
   it("rejects invalid or unanchored policy configuration", () => {
@@ -136,7 +145,6 @@ describe("readVerificationCodeFor", () => {
       JSON.stringify({ "ashby:example": { senders: [], codePattern: "^a{1,}$" } }),
       JSON.stringify({ "ashby:example": { senders: [], codePattern: "^a{1,101}$" } }),
       JSON.stringify({ "ashby:example": { senders: ["verify@ats.example"], codePattern: "^(\\d{6})$", linkPattern: "^Continue https://ats\\.example$" } }),
-      JSON.stringify({ "ashby:example": { senders: ["verify@ats.example"], codePattern: "^Your verification code is: (\\d{6})$" } }),
       JSON.stringify({ "ashby:example": { senders: ["verify@ats.example"], codePattern: "^Your verification code is: (\\d{6})$", linkPattern: "^($" } }),
     ];
     for (const value of invalid) {

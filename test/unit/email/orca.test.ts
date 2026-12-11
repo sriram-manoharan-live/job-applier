@@ -60,6 +60,7 @@ describe("createOrcaGmailClient", () => {
       receivedAt: "2026-12-09T12:00:00.000Z",
       body: "Your verification code is: 482691",
       complete: false,
+      subjectIsExact: true,
     }]);
     expect(calls).toEqual([
       {
@@ -105,6 +106,7 @@ describe("createOrcaGmailClient", () => {
       receivedAt: "2026-12-09T12:00:00.000Z",
       body: "text",
       complete: false,
+      subjectIsExact: true,
     }]);
   });
 
@@ -430,6 +432,49 @@ describe("createOrcaGmailClient", () => {
     expect(argsSeen[3]).toContain("page-old");
   });
 
+  it("returns first-page refs with a read reserve when the next search page stalls", async () => {
+    let current = 0;
+    let call = 0;
+    const fakeExec = ((_: string, __: readonly string[], options: { timeout?: number }, callback: (error: Error | null, stdout: string) => void) => {
+      call += 1;
+      if (call === 1) callback(null, JSON.stringify({
+        threads: [{ ref: "thread:first" }], nextPageToken: "page-2",
+      }));
+      else {
+        current += options.timeout ?? 0;
+        callback(new Error("second page timeout"), "");
+      }
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec, () => current);
+    expect(await client.search("query", 100)).toEqual(["thread:first"]);
+    expect(current).toBeLessThan(100);
+    expect(call).toBe(2);
+  });
+
+  it("skips a continuation page when only the read reserve remains", async () => {
+    let current = 0;
+    let calls = 0;
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      calls += 1;
+      current = 80;
+      callback(null, '{"threads":[{"ref":"thread:first"}],"nextPageToken":"page-2"}');
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec, () => current).search("query", 100))
+      .toEqual(["thread:first"]);
+    expect(calls).toBe(1);
+  });
+
+  it("marks an empty top-level subject exact for a message-scoped read", async () => {
+    const fakeExec = ((_: string, __: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      callback(null, JSON.stringify({ ref: "gmail:msg:empty", subject: "", messages: [{
+        from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "Continue here:",
+        links: [{ text: "Continue here:", href: "https://ats.example/verify" }],
+      }] }));
+    }) as unknown as typeof execFile;
+    expect(await createOrcaGmailClient("fake-orca", fakeExec).read("gmail:msg:empty"))
+      .toMatchObject([{ subject: "", subjectIsExact: true }]);
+  });
+
   it("discards an Orca-rejected token and resumes from the refreshed token", async () => {
     let call = 0;
     const argsSeen: string[][] = [];
@@ -492,6 +537,30 @@ describe("createOrcaGmailClient", () => {
     ]);
     expect(argsSeen[2]).toContain("--offset");
     expect(argsSeen[2]).toContain("20");
+  });
+
+  it("restarts the first read page after Orca rejects a saved offset", async () => {
+    const argsSeen: string[][] = [];
+    let call = 0;
+    const fakeExec = ((_: string, args: readonly string[], ___: object, callback: (error: Error | null, stdout: string) => void) => {
+      argsSeen.push([...args]);
+      call += 1;
+      if (call === 1) callback(null, JSON.stringify({ messages: [
+        { ref: "message:first", from: "verify@ats.example", at: "2026-12-09T12:00:00Z", body: "First page" },
+      ], nextOffset: 20 }));
+      else if (call === 2) callback(new Error("invalid offset"), "");
+      else callback(null, JSON.stringify({ messages: [
+        { ref: "message:new", from: "verify@ats.example", at: "2026-12-09T12:00:01Z", body: "New first page code" },
+      ] }));
+    }) as unknown as typeof execFile;
+    const client = createOrcaGmailClient("fake-orca", fakeExec);
+    await expect(client.read("thread", 100)).rejects.toMatchObject({ name: "OrcaReadError" });
+    expect(await client.read("thread", 100)).toMatchObject([
+      { ref: "message:first", body: "First page" },
+      { ref: "message:new", body: "New first page code" },
+    ]);
+    expect(argsSeen[1]).toContain("20");
+    expect(argsSeen[2]).not.toContain("--offset");
   });
 
   it("isolates continuation cursors between overlapping read scopes", async () => {
