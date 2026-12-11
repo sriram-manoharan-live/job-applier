@@ -1,0 +1,7 @@
+- [medium] src/state/locks.ts:83 — Two dry runs targeting the same ATS host can both acquire the host lock by using different `JOB_APPLIER_HOME` values — Store host locks in a shared location independent of the state directory and test same-host contention across two state roots.
+- [medium] src/state/locks.ts:89 — On the supported POSIX platforms, `homedir()` honors `HOME`, so two processes under the same account can acquire separate `live.lock` files and run live concurrently — Resolve the shared lock directory from a stable OS account identity and test contention between subprocesses with different `HOME` values.
+- [medium] src/state/locks.ts:55 — If the OS reuses a crashed owner's PID, an unrelated process can block stale-lock recovery even after the kernel releases the guard — Use the held kernel guard as the authority for active ownership, or record and verify the owner's process start identity alongside its PID.
+- [medium] src/state/schema.ts:37 — Target validation checks job IDs in two query parameters but ignores IDs in URL paths, so an Ashby URL for job B can be saved under job A's state and audit identity — Derive the persisted URL and identity from the same ATS parser and reject conflicting path or query identifiers.
+- [medium] src/state/audit.ts:46 — The first append syncs the file but leaves its newly created directory entry unsynced, so a power loss after success can erase the audit record — Sync the parent directory when creating `audit.log` before reporting success.
+
+VERDICT: CHANGES

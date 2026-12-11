@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Workday application (fixture)</title>
+</head>
+<body>
+  <div id="root"></div>
+  <template id="app"><div data-automation-id="applyFlowPage"><label for="first">First name</label><input id="first" data-automation-id="legalName--firstName"></div></template>
+  <script>
+    setTimeout(() => {
+      document.getElementById("root").append(document.getElementById("app").content.cloneNode(true));
+    }, 300);
+  </script>
+</body>
+</html>

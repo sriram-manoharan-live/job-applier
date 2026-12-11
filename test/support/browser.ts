@@ -1,6 +1,6 @@
 /** Per-test-file access to the shared Chromium and fixture pages. */
 import { chromium } from 'playwright';
-import type { Browser, BrowserContext, Page, Response } from 'playwright';
+import type { Browser, BrowserContext, BrowserContextOptions, Page, Response } from 'playwright';
 import { afterAll, afterEach, inject } from 'vitest';
 import type { FixtureServer } from './fixture-server.ts';
 
@@ -24,13 +24,13 @@ export function useFixtureBrowser(server?: () => FixtureServer) {
     await (await browser?.catch(() => undefined))?.close();
   });
 
-  async function newPage(): Promise<Page> {
+  async function newPage(options?: BrowserContextOptions): Promise<Page> {
     browser ??= chromium.connect(inject('browserWsEndpoint')).catch((error: unknown) => {
       browser = undefined; // let the next page retry a transient connect failure
       throw error;
     });
     const baseURL = server?.().origin ?? inject('fixtureOrigin');
-    const context = await (await browser).newContext({ baseURL });
+    const context = await (await browser).newContext({ baseURL, ...options });
     contexts.push(context);
     return context.newPage();
   }
