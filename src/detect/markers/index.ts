@@ -29,10 +29,14 @@ export async function frameMarker(frame: Frame, marker: Marker): Promise<MarkerS
   if (marker.embed && (await present(frame, marker.embed))) return 'embed';
 }
 
-/** What each driver's `confirm()` delegates to: the ATS's marker in any frame. */
+/**
+ * What each driver's `confirm()` delegates to: the ATS's application in any frame (an empty embed
+ * slot does not count). It checks once, without waiting for client-rendered apps, so it is only
+ * meaningful after `detect()` has reported the ATS.
+ */
 export async function confirmAts(page: Page, ats: AtsName): Promise<boolean> {
   for (const frame of page.frames()) {
-    if (await frameMarker(frame, markers[ats])) return true;
+    if ((await frameMarker(frame, markers[ats])) === 'app') return true;
   }
   return false;
 }

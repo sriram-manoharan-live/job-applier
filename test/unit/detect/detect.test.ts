@@ -41,12 +41,15 @@ function fakeFrame({ url = careersUrl, dom = () => [], error, detached = false, 
 }
 
 function fakePage(url: string, ...frames: Frame[]): Page {
-  return {
-    url: () => url,
-    frames: () => frames,
-    mainFrame: () => frames[0],
-    waitForLoadState: async () => {},
-  } as unknown as Page;
+  return withLoad(url, async () => {}, ...frames);
+}
+
+function withLoad(url: string, waitForLoadState: () => Promise<void>, ...frames: Frame[]): Page {
+  return { url: () => url, frames: () => frames, mainFrame: () => frames[0], waitForLoadState } as unknown as Page;
+}
+
+function named(name: string, message: string): Error {
+  return Object.assign(new Error(message), { name });
 }
 
 const run = (page: Page, expected?: AtsTarget) =>
@@ -69,36 +72,43 @@ describe('detect verdicts', () => {
   it('falls back to the resolved target when the page URL matches no rule', async () => {
     const page = fakePage(careersUrl, fakeFrame({ dom: () => [app('ashby')] }));
 
-    expect(await run(page, target)).toMatchObject({ kind: 'mismatch', urlAts: 'greenhouse', domAts: ['ashby'] });
+    expect(await run(page, target)).toEqual({
+      kind: 'mismatch', urlAts: 'greenhouse', domAts: ['ashby'],
+      detail: expect.stringContaining('Greenhouse job (job-boards.greenhouse.io)'),
+    });
   });
 
   it('waits for the expected root when another ATS renders first', async () => {
     let scans = 0;
-    const page = fakePage(greenhouseUrl, fakeFrame({
-      dom: () => (++scans > 10 ? [app('ashby'), app('greenhouse')] : [app('ashby')]),
-    }));
+    const main = fakeFrame({ dom: () => (++scans > 10 ? [app('ashby'), app('greenhouse')] : [app('ashby')]) });
 
-    expect(await run(page)).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'page' });
+    expect(await run(fakePage(greenhouseUrl, main))).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'page', frame: main });
   });
 
   it('prefers the application in a frame over one in the page', async () => {
     const frameUrl = 'https://boards.example.test/embed';
-    const page = fakePage(
-      careersUrl,
-      fakeFrame({ dom: () => [app('greenhouse')] }),
-      fakeFrame({ url: frameUrl, dom: () => [app('greenhouse')] }),
-      fakeFrame({ dom: () => [slot] }),
-    );
+    const frame = fakeFrame({ url: frameUrl, dom: () => [app('greenhouse')] });
+    const page = fakePage(careersUrl, fakeFrame({ dom: () => [app('greenhouse')] }), frame, fakeFrame({ dom: () => [slot] }));
 
-    expect(await run(page)).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'frame', frameUrl });
+    expect(await run(page)).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'frame', frameUrl, frame });
   });
 
-  it('accepts a lone embed slot only at the deadline', async () => {
+  it('waits for an embed slot to load, and does not fill an empty one', async () => {
     const clock = fakeClock();
     const page = fakePage(careersUrl, fakeFrame({ dom: () => [slot] }));
 
-    expect(await detect(page, { timeoutMs: 1000, clock })).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'page' });
+    expect(await detect(page, { timeoutMs: 1000, clock })).toEqual({
+      kind: 'unsupported', detail: expect.stringContaining('embedded Greenhouse slot, but its form never loaded'),
+    });
     expect(clock.now()).toBe(1000);
+    expect(await confirmAts(page, 'greenhouse')).toBe(false);
+  });
+
+  it('ignores a leftover embed slot when another ATS application is on the page', async () => {
+    const jobvite = fakeFrame({ dom: () => [app('jobvite')] });
+    const page = fakePage(careersUrl, fakeFrame({ dom: () => [slot] }), jobvite);
+
+    expect(await run(page)).toMatchObject({ kind: 'detected', ats: 'jobvite', via: 'frame', frame: jobvite });
   });
 
   it('refuses to choose between two ATSes when no URL rule applies', async () => {
@@ -111,6 +121,19 @@ describe('detect verdicts', () => {
 
   it('is unsupported once the deadline passes with no marker', async () => {
     expect(await run(fakePage(careersUrl, fakeFrame({})))).toMatchObject({ kind: 'unsupported' });
+  });
+
+  it('still scans once when the page is slow to load', async () => {
+    const page = withLoad(greenhouseUrl, () => Promise.reject(named('TimeoutError', 'Timeout 1000ms exceeded')),
+      fakeFrame({ dom: () => [app('greenhouse')] }));
+
+    expect(await run(page)).toMatchObject({ kind: 'detected', ats: 'greenhouse' });
+  });
+
+  it('rethrows a load failure that is not a timeout', async () => {
+    const page = withLoad(greenhouseUrl, () => Promise.reject(new Error('Target closed')), fakeFrame({}));
+
+    await expect(run(page)).rejects.toThrow('Target closed');
   });
 
   it('defaults to the system clock', async () => {

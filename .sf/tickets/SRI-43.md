@@ -64,6 +64,20 @@ This ticket depends on SRI-35, which is merged. SRI-35 provides the fixture serv
 - **Coverage.** All the logic runs in Node through locators, with no `evaluate` page-scripts, so the 100% per-file gate is reachable. Unit fakes cover the error branches.
 
 ## Implementation notes (deviations)
-- Greenhouse `#grnhse_app` / `iframe#grnhse_iframe` are `embed` markers: a host page's slot is decisive only at the deadline, and an application in a child frame wins over the host page, so `via: 'frame'` names where the form is.
+- Greenhouse `#grnhse_app` / `iframe#grnhse_iframe` are `embed` markers. An application in a child frame wins over the host page, so `via: 'frame'` names where the form is. After the advisor review, an embed slot alone is never "detected": at the deadline it is `unsupported` with a "form never loaded" detail, and it neither counts toward ambiguity nor makes `confirmAts` true.
+
+## Advisor review (Opus)
+Applied:
+- `detected` results carry the live `frame` (the printer must omit it), so SRI-45 does not re-find the frame by URL.
+- Embed-only verdicts and `confirmAts`, as described above.
+- The mismatch message names the resolved target's host when the rule came from `expected`.
+- `waitForLoadState` is bounded by `timeoutMs`. On timeout it still scans once; other errors are rethrown.
+- `confirmAts` documents that it checks once and is only meaningful after `detect()`.
+
+Declined:
+- Workday `/apply` landing and sign-in markers: these need a real capture. They belong to the Workday driver ticket.
+- An extra scan after a main-frame navigation at the deadline: a rare edge case, and the current `unsupported` verdict is safe.
+- Combining all markers into one locator per frame: a performance change with no measured need yet.
+- Extra integration negatives (late-correct root, a frame detaching mid-poll): unit tests already cover them.
 - Marker type lives in `src/detect/markers/types.ts`. Extra fixture `grnhse-embed.html`.
 - The `#app_body` / bare `.application--form` selectors were dropped as too generic.

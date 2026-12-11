@@ -31,7 +31,7 @@ describe('detect', () => {
   it.each(allAts)('detects the %s fixture from its marker', async (ats) => {
     const page = await openAs(urls[ats], ats);
 
-    expect(await detect(page)).toEqual({ kind: 'detected', ats, via: 'page' });
+    expect(await detect(page)).toEqual({ kind: 'detected', ats, via: 'page', frame: page.mainFrame() });
     for (const other of allAts) expect(await confirmAts(page, other)).toBe(other === ats);
   });
 
@@ -43,9 +43,11 @@ describe('detect', () => {
   ] as const)('detects the cross-origin frame in %s', async (fixture, ats) => {
     const { page } = await browser.openFixture(`/detect/${fixture}.html`);
 
-    expect(await detect(page)).toEqual({
-      kind: 'detected', ats, via: 'frame', frameUrl: server().altUrl(`/detect/${ats}.html`),
-    });
+    const frameUrl = server().altUrl(`/detect/${ats}.html`);
+    const result = await detect(page);
+
+    expect(result).toEqual({ kind: 'detected', ats, via: 'frame', frameUrl, frame: expect.anything() });
+    expect(result.kind === 'detected' && result.frame.url()).toBe(frameUrl);
     expect(new URL(page.url()).origin).not.toBe(server().altOrigin);
     expect(await confirmAts(page, ats)).toBe(true);
   });

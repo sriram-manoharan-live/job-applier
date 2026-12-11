@@ -7,9 +7,13 @@ import { atsFromUrl } from './url.ts';
 export { confirmAts, markers } from './markers/index.ts';
 export { atsFromUrl, urlMatches } from './url.ts';
 
+/**
+ * `frame` is the live frame holding the application, for the driver to fill; it is not JSON, so
+ * the result printer must leave it out.
+ */
 export type DetectResult =
-  | { kind: 'detected'; ats: AtsName; via: 'page' }
-  | { kind: 'detected'; ats: AtsName; via: 'frame'; frameUrl: string }
+  | { kind: 'detected'; ats: AtsName; via: 'page'; frame: Frame }
+  | { kind: 'detected'; ats: AtsName; via: 'frame'; frameUrl: string; frame: Frame }
   | { kind: 'mismatch'; urlAts?: AtsName; domAts: AtsName[]; detail: string }
   | { kind: 'unsupported'; detail: string };
 
@@ -49,37 +53,66 @@ async function scan(page: Page): Promise<Map<AtsName, Hit>> {
 
 function detected(page: Page, ats: AtsName, { frame }: Hit): DetectResult {
   return frame === page.mainFrame()
-    ? { kind: 'detected', ats, via: 'page' }
-    : { kind: 'detected', ats, via: 'frame', frameUrl: frame.url() };
+    ? { kind: 'detected', ats, via: 'page', frame }
+    : { kind: 'detected', ats, via: 'frame', frameUrl: frame.url(), frame };
 }
 
-/** The verdict on one scan, once it is final: when waiting longer could not make it better. */
+/** Where the ATS rule came from: the page's own URL, or the resolver's target. */
+interface UrlRule {
+  ats: AtsName;
+  host: string;
+}
+
+/**
+ * The verdict on one scan, once it is final: when waiting longer could not make it better. Only an
+ * application counts as detected; an embed slot whose form never loads is not something to fill.
+ */
 function judge(
-  page: Page, urlAts: AtsName | undefined, hits: Map<AtsName, Hit>, deadline: boolean,
+  page: Page, rule: UrlRule | undefined, hits: Map<AtsName, Hit>, deadline: boolean,
 ): DetectResult | undefined {
-  const found = [...hits.keys()];
-  const ats = urlAts ?? (found.length === 1 ? found[0] : undefined);
+  const apps = [...hits].filter(([, hit]) => hit.strength === 'app').map(([name]) => name);
+  const ats = rule?.ats ?? (apps.length === 1 ? apps[0] : undefined);
   const hit = ats && hits.get(ats);
-  if (ats && hit && (hit.strength === 'app' || deadline)) return detected(page, ats, hit);
+  if (ats && hit?.strength === 'app') return detected(page, ats, hit);
   // The expected root may still render after another ATS's, so only the deadline settles these.
-  if (urlAts && deadline && found.length) {
-    const shown = found.map((name) => names[name]).join(' and ');
+  if (rule && deadline && apps.length) {
+    const shown = apps.map((name) => names[name]).join(' and ');
     return {
-      kind: 'mismatch', urlAts, domAts: found,
-      detail: `URL is a ${names[urlAts]} job (${new URL(page.url()).hostname}) but the page shows ${shown} markers; ` +
+      kind: 'mismatch', urlAts: rule.ats, domAts: apps,
+      detail: `URL is a ${names[rule.ats]} job (${rule.host}) but the page shows ${shown} markers; ` +
         'stopping instead of guessing. Check the link.',
     };
   }
-  if (!urlAts && found.length > 1) {
+  if (!rule && apps.length > 1) {
     return {
-      kind: 'mismatch', domAts: found,
-      detail: `The page shows markers of more than one ATS (${found.map((name) => names[name]).join(', ')}); ` +
+      kind: 'mismatch', domAts: apps,
+      detail: `The page shows markers of more than one ATS (${apps.map((name) => names[name]).join(', ')}); ` +
         'stopping instead of guessing. Open the application URL directly.',
     };
   }
   if (deadline) {
-    const claimed = urlAts ? ` The URL is a ${names[urlAts]} job, but the job may be closed or the page changed.` : '';
-    return { kind: 'unsupported', detail: `No supported application system was found on the page.${claimed}` };
+    const claimed = rule ? ` The URL is a ${names[rule.ats]} job, but the job may be closed or the page changed.` : '';
+    const slots = [...hits.keys()].filter((name) => !apps.includes(name));
+    const slot = slots.length
+      ? ` The page has an embedded ${slots.map((name) => names[name]).join(' and ')} slot, but its form never loaded.`
+      : '';
+    return { kind: 'unsupported', detail: `No supported application system was found on the page.${claimed}${slot}` };
+  }
+}
+
+function urlRule(page: Page, expected: AtsTarget | undefined): UrlRule | undefined {
+  const url = new URL(page.url());
+  const ats = atsFromUrl(url.href);
+  if (ats) return { ats, host: url.hostname };
+  if (expected) return { ats: expected.ats, host: new URL(expected.applyUrl).hostname };
+}
+
+async function loaded(page: Page, timeout: number): Promise<void> {
+  try {
+    await page.waitForLoadState('domcontentloaded', { timeout });
+  } catch (error) {
+    // A slow page still gets one scan, so the verdict stays within the caller's timeout.
+    if ((error as Error).name !== 'TimeoutError') throw error;
   }
 }
 
@@ -90,11 +123,10 @@ function judge(
 export async function detect(page: Page, options: DetectOptions = {}): Promise<DetectResult> {
   const { expected, timeoutMs = 10_000, pollMs = 250, clock = systemClock } = options;
   const end = clock.now() + timeoutMs;
-  await page.waitForLoadState('domcontentloaded');
+  await loaded(page, timeoutMs);
   for (;;) {
     const deadline = clock.now() >= end;
-    const urlAts = atsFromUrl(page.url()) ?? expected?.ats;
-    const result = judge(page, urlAts, await scan(page), deadline);
+    const result = judge(page, urlRule(page, expected), await scan(page), deadline);
     if (result) return result;
     await clock.sleep(pollMs);
   }
