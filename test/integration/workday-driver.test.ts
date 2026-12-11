@@ -152,12 +152,23 @@ describe('reading the page', () => {
     });
   });
 
+  it('ignores an error message the page keeps hidden', async () => {
+    const page = await newPage();
+    await page.setContent(`<section data-automation-id="applyFlowMyInfoPage">x</section>
+      <button data-automation-id="bottom-navigation-next-button" onclick="
+        document.querySelector('section').insertAdjacentHTML('beforeend', '<div data-automation-id=errorMessage hidden>Template</div>');
+        setTimeout(() => document.querySelector('section').remove(), 200)">Save and Continue</button>`);
+    expect(await advance(page, { name: 'my-information', order: 1, marker: byId('applyFlowMyInfoPage'), selectors: {}, fill: async () => ({ fields: [] }) },
+      { guard: guardFor(), step: 'navigation', timeoutMs: 1_000 })).toEqual({ kind: 'advanced' });
+  });
+
   it('asks for fields required by a legend, by aria-required or by a bare asterisk', async () => {
     const page = await newPage();
     await page.setContent(`
       <div data-automation-id="formField-candidateIsPreviousWorker"><fieldset>
         <legend>Have you worked here before? *</legend>
         <label><input type="radio" name="w" value="yes"> Yes</label><label><input type="radio" name="w" value="no"> No</label>
+        <label><input type="radio" name="w" value="rehire"> Rehire  eligible</label>
       </fieldset></div>
       <div data-automation-id="formField-addressSection_city"><label><span>*</span></label>
         <input data-automation-id="addressSection_city" type="text"></div>
@@ -166,7 +177,7 @@ describe('reading the page', () => {
       <div data-automation-id="formField-addressSection_addressLine2"><label>Line 2</label>
         <input data-automation-id="addressSection_addressLine2" type="text"></div>`);
     expect(await fillOn(page, { address: undefined, answers: {} })).toEqual({ questions: [
-      { key: normalizeQuestionKey('Have you worked here before?'), label: 'Have you worked here before?', required: true, type: 'radio', options: ['Yes', 'No'] },
+      { key: normalizeQuestionKey('Have you worked here before?'), label: 'Have you worked here before?', required: true, type: 'radio', options: ['Yes', 'No', 'Rehire eligible'] },
       { key: 'city', label: 'City', required: true, type: 'text' },
       { key: 'zip', label: 'Zip', required: true, type: 'text' },
     ] });
@@ -315,10 +326,13 @@ describe('the navigator on its own', () => {
     const { results, error } = await drive(driver, runContext(page));
     expect(error).toBeUndefined();
     expect(kinds(results)).toEqual(['filled', 'filled', 'review']);
-    expect(results[1]).toEqual({ kind: 'filled', step: 'my-information', fields: [{
+    // The fields filled before stay in the result, with only the rejected one marked.
+    const [first, again] = results as Extract<StepResult, { kind: 'filled' }>[];
+    expect(again!.fields.map(({ key }) => key)).toEqual(first!.fields.map(({ key }) => key));
+    expect(again!.fields.filter(({ status }) => status === 'mismatch')).toEqual([{
       key: 'phoneNumber', step: 'my-information', status: 'mismatch', reason: 'validation error',
       label: 'Error: the server rejected this value',
-    }] });
+    }]);
     expect(results[2]).toEqual({ kind: 'review', step: 'my-information' });
     expect(await clicks(page)).toEqual(['next']);
   });

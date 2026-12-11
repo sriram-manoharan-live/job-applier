@@ -60,6 +60,8 @@ async function readErrors(root: Root, step: WorkdayStep, freshOnly: boolean): Pr
   const errors: ValidationError[] = [];
   const query = `[data-automation-id="${common.errorMessage.automationId}"]${freshOnly ? `:not([${stale}])` : ''}`;
   for (const message of await root.locator(query).all()) {
+    // A hidden template is no complaint.
+    if (!await message.isVisible()) continue;
     const container = message.locator(`xpath=ancestor::*[starts-with(@data-automation-id, "${containerPrefix}")][1]`);
     const id = await container.count() > 0
       ? (await container.getAttribute('data-automation-id') as string).slice(containerPrefix.length) : undefined;
@@ -115,6 +117,7 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
   const root = ctx.frame ?? ctx.page;
   const profile = ctx.profile as Profile;
   let previous: WorkdayStep | undefined;
+  let previousFields: FieldStatus[] = [];
   for (;;) {
     const navigation: FillContext = { guard: ctx.guard, step: 'navigation', timeoutMs };
     const step = await currentStep(root, steps, previous, navigation);
@@ -124,7 +127,7 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
     if (previous && step.order <= previous.order) {
       const errors = await readErrors(root, step, false);
       if (errors.length === 0) throw new Error(`Workday returned to step ${step.name} after ${previous.name} advanced`);
-      yield { kind: 'filled', step: step.name, fields: withErrors([], errors, step.name) };
+      yield { kind: 'filled', step: step.name, fields: withErrors(previousFields, errors, step.name) };
       yield { kind: 'review', step: step.name };
       return;
     }
@@ -156,5 +159,6 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
       return;
     }
     previous = step;
+    previousFields = fields!;
   }
 }

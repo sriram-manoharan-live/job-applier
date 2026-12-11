@@ -83,8 +83,15 @@ describe('loading steps from a directory', () => {
     await writeFile(path.join(directory, 'a.ts'), step('a', 1, 'one'));
     await writeFile(path.join(directory, 'b.ts'), step('b', 1, 'two'));
     await expect(loadSteps(directory)).rejects.toThrow('steps a and b share an order or marker');
-    await writeFile(path.join(directory, 'b.ts'), step('b', 2, 'one'));
-    await expect(loadSteps(directory)).rejects.toThrow('steps a and b share an order or marker');
+    // Another directory: a module re-written at the same path may be served from the import cache.
+    const other = await mkdtemp(path.join(tmpdir(), 'workday-steps-'));
+    try {
+      await writeFile(path.join(other, 'a.ts'), step('a', 1, 'one'));
+      await writeFile(path.join(other, 'b.ts'), step('b', 2, 'one'));
+      await expect(loadSteps(other)).rejects.toThrow('steps a and b share an order or marker');
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
   });
 });
 

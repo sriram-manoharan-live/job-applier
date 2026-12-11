@@ -1,6 +1,7 @@
 import type { Locator } from 'playwright';
 import { matchQuestion, getProfileValue } from '../../../fill/match/question.ts';
 import type { OptionDomain } from '../../../fill/match/index.ts';
+import { normalize } from '../../../fill/primitives/core.ts';
 import { fillText } from '../../../fill/primitives/index.ts';
 import { normalizeQuestionKey, type Profile } from '../../../profile/index.ts';
 import type { FieldStatus, PendingQuestion } from '../../../types.ts';
@@ -68,10 +69,10 @@ async function describeField(container: Locator, field: Field): Promise<{ label:
 }
 
 /** What the candidate can pick from, read from the widget itself. */
-function choices({ root, fill }: StepContext, field: Field, control: Locator): Promise<string[]> {
+function choices({ root, fill }: StepContext, field: Field, control: Locator, container: Locator): Promise<string[]> {
   return field.kind === 'prompt' ? promptOptions(fill, root, control)
     : field.kind === 'dropdown' ? dropdownOptions(fill, root, control)
-    : Promise.resolve(['Yes', 'No']);
+    : container.locator('label:has(input[type="radio"])').allInnerTexts().then((texts) => texts.map(normalize));
 }
 
 async function fillField(context: StepContext, field: Field): Promise<FieldStatus | PendingQuestion | undefined> {
@@ -89,7 +90,7 @@ async function fillField(context: StepContext, field: Field): Promise<FieldStatu
     const type = field.kind === 'text' ? 'text' : field.kind === 'radio' ? 'radio' : 'select';
     return {
       key: normalizeQuestionKey(label), label, required: true, type,
-      ...(type !== 'text' && { options: await choices(context, field, control) }),
+      ...(type !== 'text' && { options: await choices(context, field, control, container) }),
     };
   }
   const { key, domain } = field;
