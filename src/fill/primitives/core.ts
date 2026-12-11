@@ -74,27 +74,37 @@ export const matchReason = (match: Exclude<OptionMatch, { kind: 'option' }>): st
     ? `ambiguous option (${match.candidates.length} candidates)`
     : 'no matching option';
 
-/** Option labels once the list is non-empty and unchanged between two polls (or at the timeout). */
+/** How long a list must stay unchanged: long enough for a debounced search to answer. */
+const quietMs = 500;
+
+interface AriaNode { role?: string; name?: string; children?: (AriaNode | string)[] }
+
+const optionNames = (nodes: (AriaNode | string)[]): string[] => nodes.flatMap((node) => {
+  if (typeof node === 'string') return [];
+  return node.role === 'option' ? [node.name ?? ''] : optionNames(node.children ?? []);
+});
+
+/**
+ * Accessible names of the options, once the list is non-empty and has stayed unchanged for
+ * `quietMs`. A list that never settles reads as empty.
+ */
 async function readOptions(ctx: FillContext, listbox: Locator): Promise<string[]> {
-  let previous: string | undefined;
+  let previous = '';
+  let since = 0;
   let labels: string[] = [];
-  await settles(ctx, async () => {
-    labels = await listbox.getByRole('option').allInnerTexts();
+  const stable = await settles(ctx, async () => {
+    labels = optionNames(await listbox.ariaSnapshotJSON(timeoutOf(ctx)) as AriaNode[]);
     const snapshot = JSON.stringify(labels);
-    const stable = labels.length > 0 && snapshot === previous;
-    previous = snapshot;
-    return stable;
+    if (snapshot !== previous) {
+      previous = snapshot;
+      since = Date.now();
+    }
+    return labels.length > 0 && Date.now() - since >= quietMs;
   });
-  return labels;
+  return stable ? labels : [];
 }
 
 type Picked = { label: string } | { skip: string };
-
-/** Matches an element whose whole text is `label`, however layout spaces it. */
-function wholeText(label: string): RegExp {
-  const words = label.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return new RegExp(`^\\s*${words.join('\\s*')}\\s*$`);
-}
 
 /**
  * Types `value` into a search input and clicks the option that `matchOption` picks. With
@@ -106,7 +116,7 @@ export async function pickOption(
   input: Locator,
   listbox: Locator,
   value: string,
-  settings: MatchOptionSettings & { browseAll?: boolean } = {},
+  settings: MatchOptionSettings & { browseAll?: boolean; beforeClick?: () => Promise<void> } = {},
 ): Promise<Picked> {
   // Typed Enter or Tab would submit the form or leave the field, bypassing the guard.
   if (/[\r\n\t]/.test(value)) return { skip: 'value has control characters' };
@@ -118,9 +128,10 @@ export async function pickOption(
     if (labels.length === 0) continue;
     const match = matchOption(value, labels, settings);
     if (match.kind === 'option') {
-      // If the list re-rendered since it was read, the option at that index no longer has the
-      // matched text, and the click times out rather than picking something else.
-      const option = listbox.getByRole('option').nth(match.index).filter({ hasText: wholeText(match.option) });
+      await settings.beforeClick?.();
+      // By name, not position: a list that changed since it was read cannot get a different
+      // pick, and a duplicate that has appeared since fails the click.
+      const option = listbox.getByRole('option', { name: match.option, exact: true });
       await ctx.guard(option, { kind: 'click' });
       return { label: match.option };
     }

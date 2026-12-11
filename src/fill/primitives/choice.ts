@@ -31,7 +31,9 @@ export function fillRadio(ctx: FillContext, { key, radios, value, ...settings }:
     if (match.kind !== 'option') return skipped(ctx, key, matchReason(match));
     const chosen = radios.nth(match.index);
     await ctx.guard(chosen, { kind: 'check' });
-    return verified(ctx, key, await settles(ctx, () => chosen.isChecked(timeoutOf(ctx))));
+    // The label is read again so a group that reordered cannot pass with another radio checked.
+    return verified(ctx, key, await settles(ctx, async () =>
+      await chosen.isChecked(timeoutOf(ctx)) && await radioLabel(ctx, chosen) === match.option));
   });
 }
 

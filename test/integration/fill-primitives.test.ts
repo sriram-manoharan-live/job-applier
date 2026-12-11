@@ -86,11 +86,15 @@ describe('field primitives on the generic form', () => {
     expect(await page.locator('#location').inputValue()).toBe('Shelbyville, Exampleland');
     expect(await page.locator('#latitude').inputValue()).toBe('11.75');
     expect(await page.locator('#longitude').inputValue()).toBe('21.5');
-    // Already committed: left alone rather than searched (and cleared) again.
-    expect(await fillLocation(context(), location(page, 'shelbyville exampleland'))).toEqual(filled('location'));
+    // Refilling the same place searches again, and the shim resets the coordinates meanwhile.
+    expect(await fillLocation(context(), location(page, 'shelbyville, exampleland'))).toEqual(filled('location'));
     expect(await page.locator('#location').inputValue()).toBe('Shelbyville, Exampleland');
     expect(await fillLocation(context(), location(page, 'Springfield, Exampleland'))).toEqual(filled('location'));
     expect(await page.locator('#latitude').inputValue()).not.toBe('11.75');
+    // A separate element showing the commit lets an existing choice be left alone.
+    const shown = { ...location(page, 'Springfield, Exampleland'), selected: page.locator('#location') };
+    await page.locator('#location-listbox').evaluate((list) => { (list as unknown as { id: string }).id = 'gone'; });
+    expect(await fillLocation(context(), shown)).toEqual(filled('location'));
   });
 
   it('reads back controls and text inside an iframe', async () => {
@@ -177,6 +181,28 @@ describe('field primitives on the generic form', () => {
     expect(await fillRadio(ctx, { key: 'bare', radios: bare, value: 'beta' })).toEqual(filled('bare'));
   });
 
+  it('handles late duplicates, aria-label names, unmounting inputs and reordered radios', async () => {
+    const page = await open('rejecting');
+    const ctx = context(2_000);
+    const at = (id: string) => page.locator(`#${id}`);
+    expect(await fillCombobox(ctx, {
+      key: 'city', input: at('late'), listbox: at('late-list'), selected: at('late'), value: 'Remote',
+    })).toMatchObject({ status: 'skipped', reason: 'ambiguous option (2 candidates)' });
+    expect(await fillCombobox(ctx, {
+      key: 'region', input: at('named'), listbox: at('named-list'), selected: at('named-value'),
+      value: 'United States',
+    })).toEqual(filled('region'));
+    expect(await fillRadio(ctx, { key: 'swap', radios: page.locator('input[name="swap"]'), value: 'Early' }))
+      .toMatchObject({ status: 'mismatch' });
+    const upload = { key: 'resume', input: at('resumed'), confirmation: at('resumed-name') };
+    // "old-resume.pdf" does not confirm "resume.pdf" ...
+    expect(await fillFile(ctx, { ...upload, file: pdf }))
+      .toMatchObject({ status: 'mismatch', reason: 'upload not confirmed' });
+    // ... and a name already on show cannot confirm a new upload of it.
+    expect(await fillFile(ctx, { ...upload, file: { ...pdf, name: 'old-resume.pdf' } }))
+      .toMatchObject({ status: 'skipped', reason: 'file name already shown' });
+  });
+
   it('reports mismatch when a control rejects the value', async () => {
     const page = await open('rejecting');
     const ctx = context(2_000);
@@ -210,7 +236,8 @@ describe('field primitives on the generic form', () => {
     expect(results.map(({ key, status }) => [key, status])).toEqual(results.map(({ key }) => [key, 'mismatch']));
     expect(results.find(({ key }) => key === 'place')?.reason).toBe('coordinates not set');
     // Coordinates set by an earlier pick that do not change prove nothing.
-    await at('place').fill('');
+    // The requested text is already in the input, beside another place's coordinates.
+    await at('place').fill('Springfield, Exampleland');
     expect(await fillLocation(ctx, {
       key: 'stale', input: at('place'), listbox: at('place-list'), latitude: at('old-lat'),
       longitude: at('old-long'), value: 'Springfield, Exampleland',

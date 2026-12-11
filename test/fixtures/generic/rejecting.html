@@ -54,6 +54,23 @@
   </fieldset>
   <input type="radio" name="bare" id="bare-aria" aria-label="Alpha"><input type="radio" name="bare" value="beta"><input type="radio" name="bare">
 
+  <!-- A debounced search: a second match arrives after the first one has been shown. -->
+  <label for="late">City</label>
+  <input id="late" role="combobox" aria-controls="late-list" autocomplete="off">
+  <ul id="late-list" role="listbox"></ul>
+
+  <!-- Named by aria-label, and the search input unmounts on commit. -->
+  <label for="named">Region</label>
+  <input id="named" role="combobox" aria-controls="named-list" autocomplete="off">
+  <ul id="named-list" role="listbox">Regions<li role="group"></li><li role="option"></li><li role="option" aria-label="United States">US</li></ul>
+  <span id="named-value"></span>
+
+  <!-- Swaps the labels as the pointer arrives. -->
+  <input type="radio" name="swap" id="swap-a" aria-label="Early"><input type="radio" name="swap" id="swap-b" aria-label="Late">
+
+  <input type="file" id="resumed" hidden>
+  <span id="resumed-name">old-resume.pdf</span>
+
   <script src="shims/rejecting.js"></script>
 </body>
 </html>

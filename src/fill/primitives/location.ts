@@ -28,24 +28,27 @@ export function fillLocation(
   return attempt(ctx, key, async () => {
     const coordinates = [latitude, longitude].filter((locator) => locator !== undefined);
     if (!selected && coordinates.length === 0) return skipped(ctx, key, 'no commit signal');
-    const shown = selected ?? input;
     const readCoordinates = () => Promise.all(coordinates.map((coordinate) => coordinate.inputValue(timeoutOf(ctx))));
-    const before = await readCoordinates();
-    // Already committed: searching again would clear it, and a skip would leave it cleared.
-    const current = await readText(ctx, shown);
-    if (current && matchOption(value, [current], settings).kind === 'option' && before.every(Boolean)) {
-      return verified(ctx, key, true);
-    }
+    // Already committed: searching again would clear it. Only `selected` can show that, because
+    // text left in the input may sit beside another place's coordinates.
+    const current = selected ? await readText(ctx, selected) : '';
+    if (current && matchOption(value, [current], settings).kind === 'option'
+      && (await readCoordinates()).every(Boolean)) return verified(ctx, key, true);
+    // Read just before the click: whatever typing left behind is not proof of this pick.
+    let before: string[] = [];
     // Suggestions come from a search, so an empty query lists nothing.
-    const picked = await pickOption(ctx, input, listbox, value, { ...settings, browseAll: false });
+    const picked = await pickOption(ctx, input, listbox, value, {
+      ...settings, browseAll: false, beforeClick: async () => { before = await readCoordinates(); },
+    });
     await input.blur(timeoutOf(ctx));
     if ('skip' in picked) return skipped(ctx, key, picked.skip);
     // Suggestions often split the place over spans, so compare words and ignore punctuation.
+    const shown = selected ?? input;
     const wanted = normalizeQuestionKey(picked.label);
     if (!await settles(ctx, async () => normalizeQuestionKey(await readText(ctx, shown)) === wanted)) {
       return verified(ctx, key, false);
     }
-    // Coordinates left from an earlier pick prove nothing: they must be set and must have changed.
+    // Coordinates the click did not change prove nothing.
     return verified(ctx, key, coordinates.length === 0 || await settles(ctx, async () => {
       const after = await readCoordinates();
       return after.every(Boolean) && after.join('\n') !== before.join('\n');

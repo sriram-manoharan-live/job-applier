@@ -19,6 +19,18 @@
   on('checkbox', 'click', (event) => event.preventDefault());
   on('radio', 'click', (event) => event.preventDefault());
   on('month', 'blur', () => { $('month').value = ''; });
+  on('late', 'input', () => {
+    $('late-list').innerHTML = '<li role="option">Remote</li>';
+    setTimeout(() => { $('late-list').innerHTML = '<li role="option">Remote</li>'.repeat(2); }, 300);
+  });
+  $('named-list').lastElementChild.addEventListener('click', () => {
+    $('named-value').textContent = 'United States';
+    $('named').remove();
+  });
+  on('swap-a', 'mouseover', () => {
+    $('swap-a').setAttribute('aria-label', 'Late');
+    $('swap-b').setAttribute('aria-label', 'Early');
+  });
   // Like react-dropzone: takes the file, shows its name, then resets the input.
   on('file', 'change', () => {
     $('file-name').textContent = $('file').files[0].name;

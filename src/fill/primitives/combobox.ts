@@ -39,7 +39,8 @@ export function fillCombobox(
       else await input.blur(timeoutOf(ctx));
       return skipped(ctx, key, picked.skip);
     }
-    if (!trigger) await input.blur(timeoutOf(ctx));
+    // Some widgets unmount the search input once a value is committed.
+    if (!trigger && await input.count() > 0) await input.blur(timeoutOf(ctx));
     return verified(ctx, key, await settles(ctx, async () =>
       normalize(await readText(ctx, selected)) === normalize(picked.label)));
   });
