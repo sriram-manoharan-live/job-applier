@@ -1,0 +1,38 @@
+/**
+ * Every selector the Jobvite driver depends on, in one place (scope Q3): a change in Jobvite's
+ * markup is fixed here, and live QA refreshes these against a fresh capture. Fields are found by
+ * their label text, not by id, so only the structure below has to hold.
+ */
+export const selectors = {
+  /** The application form itself; also the detection marker. */
+  form: 'form.jv-form',
+  /** One question: a wrapper holding a label (or a fieldset's legend) and its control. */
+  field: '.jv-field',
+  /** The field's own caption, which comes before the options of a radio group. */
+  label: 'legend, label',
+  /** Present in a label of a required question, as well as the controls' own attributes. */
+  required: '.jv-required, [required], [aria-required="true"]',
+  /** The voluntary self-identification block (EEO); a field inside it is never asked about. */
+  voluntary: 'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " jv-eeo ")]',
+  /** Where the page shows the name of an uploaded file. */
+  fileName: '.jv-file-name',
+  /** The control inside a field, most specific first; an `input` left over is a text-like one. */
+  controls: [
+    ['select', 'select'],
+    ['file', 'input[type="file"]'],
+    ['radio', 'input[type="radio"]'],
+    ['checkbox', 'input[type="checkbox"]'],
+    ['textarea', 'textarea'],
+    ['text', 'input:not([type="hidden"])'],
+  ],
+  /** One radio option, whose text is the option's label. */
+  radioOption: 'label:has(input[type="radio"])',
+  /** A select's real options: the empty "Select…" placeholder is not one. */
+  selectChoice: 'option:not([value=""])',
+} as const;
+
+/** The upload that takes the resume; any other file field (a cover letter) has no source. */
+export const resumeLabel = /\b(?:resume|cv|curriculum vitae)\b/i;
+
+/** The control that sends the application. The guard refuses it in dry-run, and nothing here clicks it. */
+export const submitName = /\bsubmit\b|send application|apply now/i;
