@@ -27,6 +27,8 @@ export interface Field {
 /** What a field is filled with: a profile value or a saved answer. */
 export type Answer = string | boolean | string[];
 
+const textControl = selectors.controls.find(([kind]) => kind === 'text')![1];
+
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 async function controlKind(wrapper: Locator): Promise<ControlKind | undefined> {
@@ -98,7 +100,7 @@ export function fillField(
     case 'text':
     case 'textarea':
       return typeof value === 'string'
-        ? fillText(ctx, { key, input: wrapper.locator('input:not([type="hidden"]), textarea'), value })
+        ? fillText(ctx, { key, input: wrapper.locator(kind === 'text' ? textControl : 'textarea'), value })
         : Promise.resolve(skipped(ctx, key, 'not a text answer'));
   }
 }

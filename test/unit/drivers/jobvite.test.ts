@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import jobvite from '../../../src/drivers/jobvite/index.ts';
+import { resumeLabel } from '../../../src/drivers/jobvite/selectors.ts';
 import { jobviteSynonyms, jobviteTables } from '../../../src/drivers/jobvite/synonyms.ts';
 import { matchQuestion } from '../../../src/fill/match/index.ts';
 import { parseProfile } from '../../../src/profile/index.ts';
@@ -21,6 +22,11 @@ describe('Jobvite driver', () => {
     const name = jobvite.dangerousActions[0]!.name as RegExp;
     expect(['Send Application', 'Submit', 'Apply now for Opentrons'].every((text) => name.test(text))).toBe(true);
     expect(name.test('Save and continue')).toBe(false);
+  });
+
+  it('takes the resume upload by its label in any common wording', () => {
+    for (const label of ['Resume', 'Résumé/CV', 'Upload your CV', 'Curriculum Vitae']) expect(resumeLabel.test(label), label).toBe(true);
+    for (const label of ['Cover Letter', 'Resumed work after a break', 'Portfolio']) expect(resumeLabel.test(label), label).toBe(false);
   });
 
   it('maps each added wording to exactly one profile path', () => {

@@ -279,6 +279,70 @@ describe('the Jobvite driver', () => {
     expect(results[1]).toMatchObject({ questions: [{ key: 'how did you hear about this job', required: true }] });
   });
 
+  /** Serves the hosted page with `edit` applied at `route`, and runs the driver's steps on it. */
+  const stepsOn = async (route: string, edit: (html: string) => string, data: Record<string, unknown>) => {
+    const html = await readFile(new URL('../fixtures/jobvite/apply.html', import.meta.url), 'utf8');
+    server().route('GET', route, (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(edit(html));
+    });
+    const page = await newPage();
+    await page.goto(server().url(route));
+    const guard = createActionGuard({ mode: 'dry-run', logger: { warn: () => undefined } });
+    const context: RunContext = { page, guard, target: target(), mode: 'dry-run', appId, profile: parseProfile(data, profilePath()) };
+    const results = [];
+    for await (const result of jobvite.steps(context)) results.push(result);
+    return { page, results };
+  };
+  const keysOf = (result: unknown) => (result as { fields: { key: string; status: string }[] }).fields
+    .map(({ key, status }) => `${key}: ${status}`);
+
+  it('asks the follow-up question an answer reveals, then fills it from the saved answer', async () => {
+    const authorization = { authorizedUS: true, requiresSponsorship: true };
+    const asked = await stepsOn('/jobvite/visa.html', (html) => html, profileData({ workAuthorization: authorization }));
+    expect(asked.results.map(({ kind }) => kind)).toEqual(['filled', 'needs-input']);
+    expect(asked.results[1]).toMatchObject({
+      questions: [{ key: 'which visa type do you hold', type: 'select', options: ['H-1B', 'O-1'], required: true }],
+    });
+
+    const answers = { ...profileData().answers as object, 'which visa type do you hold': 'O-1' };
+    const answered = await stepsOn('/jobvite/visa.html', (html) => html, profileData({ workAuthorization: authorization, answers }));
+    expect(answered.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(keysOf(answered.results[1])).toContain('which visa type do you hold: filled');
+    expect(await answered.page.locator('#visa').inputValue()).toBe('o1');
+  });
+
+  it('fills a mapped question from the answer saved when its profile value did not fit', async () => {
+    const key = 'are you legally authorized to work in the united states';
+    const citizen = (html: string) => html.replace('value="yes" required> Yes', 'value="yes" required> US Citizen')
+      .replace('value="no"> No</label>\n      </fieldset>', 'value="no"> Visa holder</label>\n      </fieldset>');
+    const asked = await stepsOn('/jobvite/citizen.html', citizen, profileData());
+    expect(asked.results[1]).toMatchObject({ kind: 'needs-input', questions: [{ key, options: ['US Citizen', 'Visa holder'] }] });
+
+    const answers = { ...profileData().answers as object, [key]: 'US Citizen' };
+    const answered = await stepsOn('/jobvite/citizen.html', citizen, profileData({ answers }));
+    expect(answered.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(await answered.page.locator('input[name="authorized"][value="yes"]').isChecked()).toBe(true);
+  });
+
+  it('shows a required upload it has no file for at review instead of asking for it', async () => {
+    const wording = (html: string) => html.replace('>Resume <', '>Résumé/CV <')
+      .replace('<label for="cover">Cover Letter</label>', '<label for="cover">Cover Letter <span class="jv-required">*</span></label>');
+    const run = await stepsOn('/jobvite/uploads.html', wording, profileData());
+    expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(keysOf(run.results[0])).toEqual(expect.arrayContaining(['resume cv: filled', 'cover letter: skipped']));
+  });
+
+  it('ignores radio option labels and button inputs when reading a field', async () => {
+    const odd = (html: string) => html
+      .replace(/<legend>Are you legally authorized[^]*?<\/legend>/, '<span>Are you legally authorized to work in the United States?</span>')
+      .replace('<input id="website" name="website" type="url">', '<input id="website" name="website" type="url"><input type="button" value="Clear">');
+    const run = await stepsOn('/jobvite/odd.html', odd, profileData());
+    expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+    const keys = run.results.slice(0, 3).flatMap(keysOf);
+    expect(keys).toContain('website: filled');
+    expect(keys.filter((entry) => entry.startsWith('yes'))).toEqual([]);
+  });
+
   it('resolves the company-site embed to the hosted page and fills it to review', async () => {
     const html = await readFile(new URL('../fixtures/jobvite/embed.html', import.meta.url), 'utf8');
     const client = createHttpClient({ fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }) });
