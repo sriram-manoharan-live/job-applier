@@ -1,5 +1,5 @@
 import type { LoadedProfile } from '../../profile/index.ts';
-import type { BlockedReason, Outcome, PendingQuestion, RunMode } from '../../types.ts';
+import type { AtsName, BlockedReason, FieldStatus, Outcome, PendingQuestion, RunMode } from '../../types.ts';
 
 export interface CommandContext {
   command: string;
@@ -8,6 +8,43 @@ export interface CommandContext {
   mode: RunMode;
   profilePath: string;
   profile: LoadedProfile;
+  io: CommandIo;
+  /** Adds values learned during the run to the ones hidden from the output. */
+  protect: (values: string[]) => void;
+}
+
+export interface CommandIo {
+  input: NodeJS.ReadableStream;
+  /** Prompts go here (stderr), so stdout stays the result. */
+  output: { write(s: string): unknown };
+  isTTY: boolean;
+}
+
+export interface ApplicationSummary {
+  appId: string;
+  /** Absent, with `invalid`, when the stored state cannot be read. */
+  ats?: AtsName;
+  jobId?: string;
+  currentStep?: string;
+  lastResult?: { status: string; step: string } | null;
+  finished?: boolean;
+  updatedAt?: string;
+  invalid?: true;
+}
+
+/** Steps and statuses of one application. Never a value. */
+export interface ApplicationDetail {
+  appId: string;
+  ats: AtsName;
+  jobId: string;
+  mode: RunMode;
+  currentStep: string;
+  completedSteps: string[];
+  fields: FieldStatus[];
+  pendingQuestions: PendingQuestion[];
+  lastResult: { status: string; step: string } | null;
+  finished: boolean;
+  updatedAt: string;
 }
 
 export interface CommandOutcome {
@@ -18,6 +55,8 @@ export interface CommandOutcome {
   blocked?: { reason: BlockedReason; detail: string };
   screenshotDir?: string;
   message?: string;
+  applications?: ApplicationSummary[];
+  application?: ApplicationDetail;
   /** Settles when the browser left open at review is done with; the process stays alive until then. */
   hold?: Promise<void>;
 }
