@@ -1,8 +1,10 @@
+import { isIP } from "node:net";
 import type { Logger } from "../log/logger.ts";
 import { VERSION } from "../version.ts";
 import { MAX_TIMER_MS, systemClock, type Clock } from "./clock.ts";
 import { NetError } from "./errors.ts";
 import { createHostGate, HostHeldError } from "./host-gate.ts";
+import { publicDispatcher } from "./public-destination.ts";
 
 /** Generic on purpose: no personal details. */
 export const DEFAULT_USER_AGENT = `job-applier/${VERSION}`;
@@ -50,6 +52,11 @@ export interface HttpResult {
 /** Bodies are resent on 429 retries and 307/308 redirects, so streams are not accepted. */
 export type RequestOptions = Omit<RequestInit, "body" | "redirect"> & {
   body?: string | URLSearchParams | Uint8Array<ArrayBuffer>;
+  /** Return a redirect response to the caller when this policy declines the next URL. */
+  followRedirect?: (next: URL) => boolean;
+  retry429?: boolean;
+  /** Require DNS names and connect only to public addresses on every hop. */
+  publicOnly?: boolean;
 };
 
 export interface HttpClient {
@@ -204,6 +211,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     url: URL,
     init: RequestInit,
     hops: string[],
+    retry429: boolean,
   ): Promise<Response> => {
     for (let attempt = 0; ; attempt++) {
       const { response, blocked } = await runGated(
@@ -226,7 +234,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
               : 0;
             // Retrying sooner than the server asked would only deepen the block.
             const exhausted =
-              limited && (attempt >= backoff.retries || asked > backoff.maxMs);
+              limited && (!retry429 || attempt >= backoff.retries || asked > backoff.maxMs);
             if (limited && !challenged) {
               // Deferring the host (not just this request) also holds back queued requests.
               // The cap limits our own backoff, never a longer wait the server asked for.
@@ -298,21 +306,28 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     const headers = new Headers(init.headers);
     headers.set("user-agent", userAgent);
     let method = (init.method ?? "GET").toUpperCase();
-    const { body: initialBody, ...rest } = init;
+    const { body: initialBody, followRedirect, retry429 = true, publicOnly, ...rest } = init;
+    const transport = publicOnly ? { dispatcher: publicDispatcher } : {};
     let body = initialBody;
     const hops = [url.href];
 
     for (;;) {
+      // IP literals bypass the dispatcher's DNS lookup.
+      if (publicOnly && isIP(url.hostname.replace(/^\[|\]$/g, ""))) {
+        throw new NetError("bad-url", { url: url.href, hops });
+      }
       const response = await send(
         url,
         {
           ...rest,
+          ...transport,
           method,
           body,
           headers: new Headers(headers),
           redirect: "manual",
         },
         hops,
+        retry429,
       );
       const { status } = response;
       if (!REDIRECTS.has(status)) {
@@ -324,6 +339,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       const downgrade = url.protocol === "https:" && next?.protocol === "http:";
       if (!next || !isHttp(next) || downgrade) {
         throw new NetError("bad-redirect", details);
+      }
+      if (followRedirect && !followRedirect(next)) {
+        return { response, finalUrl: url.href, hops };
       }
       if (hops.length > maxRedirects) {
         throw new NetError("too-many-redirects", details);
