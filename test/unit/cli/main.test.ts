@@ -23,8 +23,11 @@ describe('CLI command registry', () => {
   it('registers every command, with stubs for those not built yet', async () => {
     const names = Object.keys(commandRegistry) as (keyof typeof commandRegistry)[];
     expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
-    for (const name of ['submit', 'status', 'resume', 'capture', 'prune'] as const) {
-      const outcome = await commandRegistry[name]({ command: name, args: [], options: {}, mode: 'dry-run', profilePath: '/p', profile });
+    for (const name of ['submit', 'capture', 'prune'] as const) {
+      const io = { input: process.stdin, output: { write: vi.fn() }, isTTY: false };
+      const outcome = await commandRegistry[name]({
+        command: name, args: [], options: {}, mode: 'dry-run', profilePath: '/p', profile, io, protect: vi.fn(),
+      });
       expect(outcome).toMatchObject({ kind: 'error', step: name, message: `not implemented: ${name}` });
     }
   });
@@ -95,9 +98,9 @@ describe('main', () => {
       await writeFile(path.join(temp, 'profile.json'), JSON.stringify(syntheticProfile()), { mode: 0o600 });
       const out = { write: vi.fn() };
       const err = { write: vi.fn() };
-      expect(await main(['status', '--json'], out, err, { start: async () => undefined })).toBe(1);
-      expect(JSON.parse(out.write.mock.calls[0]?.[0] as string)).toMatchObject({ appId: null, status: 'error', step: 'status', exitCode: 1, screenshotDir: null });
-      expect(err.write).toHaveBeenCalledWith('not implemented: status\n');
+      expect(await main(['submit', 'app-1', '--json'], out, err, { start: async () => undefined })).toBe(1);
+      expect(JSON.parse(out.write.mock.calls[0]?.[0] as string)).toMatchObject({ appId: null, status: 'error', step: 'submit', exitCode: 1, screenshotDir: null });
+      expect(err.write).toHaveBeenCalledWith('not implemented: submit\n');
     } finally {
       if (previous === undefined) delete process.env['JOB_APPLIER_HOME'];
       else process.env['JOB_APPLIER_HOME'] = previous;
@@ -151,10 +154,36 @@ describe('main', () => {
     });
   });
 
+  it('passes terminal input, hides protected values and carries status payloads into the result', async () => {
+    const run = setup((context) => {
+      context.protect(['Plover']);
+      context.io.output.write('prompt: ');
+      return {
+        kind: 'review', step: 'status', message: `learned Plover ${context.io.isTTY}`,
+        applications: [{ appId: 'Plover', invalid: true }],
+        application: {
+          appId: 'a', ats: 'greenhouse', jobId: '1', mode: 'dry-run', currentStep: 'Plover', completedSteps: [],
+          fields: [], pendingQuestions: [], lastResult: null, finished: false, updatedAt: 'now',
+        },
+      };
+    });
+    const io = { input: process.stdin, isTTY: true };
+    expect(await main(['https://jobs.example/1', '--json'], run.out, run.err, { ...run.deps, io })).toBe(0);
+    expect(JSON.parse(run.out.write.mock.calls[0]?.[0] as string)).toMatchObject({
+      applications: [{ appId: '[REDACTED]', invalid: true }], application: { currentStep: '[REDACTED]' },
+    });
+    expect(run.err.write.mock.calls).toEqual([['prompt: '], ['learned [REDACTED] true\n']]);
+
+    const hidden = setup(() => { throw new Error('cannot read /tmp/private/answers.json'); });
+    const deps = { ...hidden.deps, registry: { ...commandRegistry, resume: hidden.invoke } };
+    expect(await main(['resume', 'x', '--answers', '/tmp/private/answers.json'], hidden.out, hidden.err, deps)).toBe(1);
+    expect(hidden.err.write.mock.calls[0]?.[0]).not.toContain('private');
+  });
+
   it('prints not-implemented errors and still returns error code', async () => {
     const run = setup();
-    expect(await main(['status', '--json'], run.out, run.err, { ...run.deps, registry: commandRegistry })).toBe(1);
-    expect(run.err.write).toHaveBeenCalledWith('not implemented: status\n');
+    expect(await main(['submit', 'app-1', '--json'], run.out, run.err, { ...run.deps, registry: commandRegistry })).toBe(1);
+    expect(run.err.write).toHaveBeenCalledWith('not implemented: submit\n');
     expect(JSON.parse(run.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ status: 'error', exitCode: 1 });
 
     const thrown = setup(async () => { throw new Error('Taylor Example'); });
@@ -183,7 +212,7 @@ describe('main', () => {
     const invalid = [
       ['apply'], ['resolve'], ['apply', 'resolve'], ['apply', 'x', 'y'], ['apply', 'ftp://jobs.example/1'], ['apply', 'not-a-url'], ['not-a-url'],
       ['status', 'a', 'b'], ['resume'], ['capture'], ['capture', 'a', 'b'], ['capture', 'not-a-url'], ['prune'], ['prune', '--older-than', 'x'], ['prune', 'old', '--older-than', '3'],
-      ['https://jobs.example/1', '--older-than', '3'], ['apply', 'unknown', 'x'],
+      ['https://jobs.example/1', '--older-than', '3'], ['apply', 'unknown', 'x'], ['status', '--answers', 'a.json'],
     ];
     for (const args of invalid) {
       const run = setup();

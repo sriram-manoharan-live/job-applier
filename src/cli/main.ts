@@ -6,11 +6,11 @@ import { createRedactor } from '../log/redact.ts';
 import { formatVersion } from '../version.ts';
 import { startHome } from '../home/startup.ts';
 import { commandRegistry } from './commands/index.ts';
-import type { CommandContext, CommandHandler, CommandOutcome } from './commands/types.ts';
+import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from './commands/types.ts';
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application\n  capture <url>          Capture a job page\n  prune --older-than <d> Remove old captures\n\nOptions: --profile <path> --json --live --headless --version --help\n`;
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url>          Capture a job page\n  prune --older-than <d> Remove old captures\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n`;
 const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
 const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture']);
 
@@ -19,6 +19,7 @@ export interface MainDependencies {
   load?: (profilePath: string) => Promise<LoadedProfile>;
   registry?: Partial<Record<keyof typeof commandRegistry, CommandHandler>>;
   version?: () => string;
+  io?: Pick<CommandIo, 'input' | 'isTTY'>;
 }
 
 function parse(argv: string[]) {
@@ -32,6 +33,7 @@ function parse(argv: string[]) {
       headless: { type: 'boolean' },
       profile: { type: 'string' },
       'older-than': { type: 'string' },
+      answers: { type: 'string' },
     },
     allowPositionals: true,
     strict: true,
@@ -48,7 +50,10 @@ function selectCommand(positionals: string[]): { name: keyof typeof commandRegis
   return { name: 'apply', args: positionals };
 }
 
-function validateCommand(name: keyof typeof commandRegistry, args: string[], olderThan: string | undefined): void {
+function validateCommand(
+  name: keyof typeof commandRegistry, args: string[], olderThan: string | undefined, answers: string | undefined,
+): void {
+  if (answers !== undefined && name !== 'resume') throw new Error('--answers is only valid with resume');
   if (REQUIRED_ONE.has(name) && args.length !== 1) throw new Error(`${name} requires exactly one URL or appId`);
   if (name === 'apply') {
     if (args.length !== 1) throw new Error('apply requires exactly one http(s) URL');
@@ -75,6 +80,8 @@ function resultFor(outcome: CommandOutcome, mode: CommandContext['mode']): CliRe
   };
   if (outcome.pendingQuestions !== undefined) result.pendingQuestions = outcome.pendingQuestions;
   if (outcome.blocked !== undefined) result.blocked = outcome.blocked;
+  if (outcome.applications !== undefined) result.applications = outcome.applications;
+  if (outcome.application !== undefined) result.application = outcome.application;
   return result;
 }
 
@@ -96,9 +103,9 @@ export async function main(
     if (parsed.values.version) { out.write(`${(deps.version ?? formatVersion)()}\n`); return 0; }
 
     const selected = selectCommand(parsed.positionals);
-    validateCommand(selected.name, selected.args, parsed.values['older-than']);
+    validateCommand(selected.name, selected.args, parsed.values['older-than'], parsed.values.answers);
     const profilePath = parsed.values.profile ?? defaultProfilePath();
-    sensitiveValues = [profilePath];
+    sensitiveValues = [profilePath, ...(parsed.values.answers ? [parsed.values.answers] : [])];
     redactor = createRedactor(sensitiveValues);
     const profile = await (deps.load ?? loadProfile)(profilePath);
     sensitiveValues.push(...stringLeaves(profile));
@@ -113,6 +120,14 @@ export async function main(
       mode,
       profilePath,
       profile,
+      io: {
+        ...(deps.io ?? { input: process.stdin, isTTY: process.stdin.isTTY === true }),
+        output: err,
+      },
+      protect: (values) => {
+        sensitiveValues.push(...values);
+        redactor = createRedactor(sensitiveValues);
+      },
     };
     const outcome = await handler(context);
     const result = redactResult(resultFor(outcome, mode), redactor.text, sensitiveValues);

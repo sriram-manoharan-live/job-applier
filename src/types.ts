@@ -79,6 +79,12 @@ export interface RunContext {
   profile: unknown;
   /** Optional metadata about the posting (R8): the questions a driver can plan for. */
   hints?: JobHints;
+  /**
+   * Set when `apply resume` continues a stored application. The browser is new: a driver may skip
+   * `completedSteps` only if the ATS itself kept them (a saved draft); otherwise it refills them,
+   * which is safe because repeating a step is idempotent (R23). `step` is where the run stopped.
+   */
+  resume?: { step: string; completedSteps: readonly string[] };
 }
 
 export type StepResult =

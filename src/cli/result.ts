@@ -1,4 +1,5 @@
 import type { BlockedReason, ExitCode, Outcome, PendingQuestion, RunMode } from '../types.ts';
+import type { ApplicationDetail, ApplicationSummary } from './commands/types.ts';
 
 export interface CliResult {
   appId: string | null;
@@ -9,6 +10,8 @@ export interface CliResult {
   pendingQuestions?: PendingQuestion[];
   blocked?: { reason: BlockedReason; detail: string };
   screenshotDir: string | null;
+  applications?: ApplicationSummary[];
+  application?: ApplicationDetail;
 }
 
 export const OUTCOME_EXIT_CODE = {

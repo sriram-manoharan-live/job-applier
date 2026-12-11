@@ -17,10 +17,10 @@ import { resolve } from '../resolve/index.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
 import { appIdSchema } from '../state/schema.ts';
 import {
-  acquireApplicationLock, applicationId, ApplicationLockBusy, ApplicationStore,
+  acquireApplicationLock, applicationId, ApplicationLockBusy, ApplicationStore, resumePoint,
   type ApplicationState, type ReleaseLock,
 } from '../state/index.ts';
-import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHints, RunMode, StepResult } from '../types.ts';
+import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHints, RunContext, RunMode, StepResult } from '../types.ts';
 import { signals, waitForClose } from './hold.ts';
 
 export type Stage = 'resolve' | 'detect' | 'fill' | 'review';
@@ -31,6 +31,8 @@ export interface RunOptions {
   mode: RunMode;
   headless: boolean;
   profile: LoadedProfile;
+  /** Continue the stored application, keeping its progress, instead of starting over. */
+  resume?: boolean;
 }
 
 export interface EngineDeps {
@@ -76,6 +78,7 @@ interface Run {
   appId: string;
   hints: JobHints;
   app?: Application;
+  resume?: RunContext['resume'];
   /** Where the run is, for the result and the log. */
   step: string;
 }
@@ -209,17 +212,24 @@ async function endSession(current: Run): Promise<void> {
   if (session) await record(current, { session: { ...session, endedAt: new Date().toISOString() } });
 }
 
-async function openApplication({ options, deps, target, appId }: Run): Promise<Application> {
+async function openApplication(current: Run): Promise<Application> {
+  const { options, deps, target, appId } = current;
   const store = new ApplicationStore(await deps.home());
-  const input = {
-    target, mode: options.mode, currentStep: 'start',
-    profileFingerprint: await deps.fingerprint(options.profile),
-  };
-  if (await store.load(appId)) await store.restart(appId, input);
-  else await store.create(input);
-  const state = await store.update(appId, {
-    session: { id: randomUUID(), pid: process.pid, startedAt: new Date().toISOString(), reviewReachedAt: null },
-  });
+  const profileFingerprint = await deps.fingerprint(options.profile);
+  const session = { id: randomUUID(), pid: process.pid, startedAt: new Date().toISOString(), reviewReachedAt: null };
+  let state: ApplicationState;
+  if (options.resume) {
+    const stored = await store.load(appId);
+    if (!stored) throw new Error('No stored application to resume');
+    const step = resumePoint(stored, profileFingerprint, options.mode);
+    current.resume = { step, completedSteps: stored.completedSteps };
+    state = await store.update(appId, { pendingQuestions: [], lastResult: null, session });
+  } else {
+    const input = { target, mode: options.mode, currentStep: 'start', profileFingerprint };
+    if (await store.load(appId)) await store.restart(appId, input);
+    else await store.create(input);
+    state = await store.update(appId, { session });
+  }
   const logger = await store.stepLogger(appId, { sensitiveValues: stringLeaves(options.profile) });
   const { directory, screenshots } = store.paths(appId);
   // Earlier runs keep their screenshots, so numbering carries on after them.
@@ -283,7 +293,10 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
   const { logger } = current.app!;
   const guard = createActionGuard({ mode: options.mode, logger, dangerousActions: driver.dangerousActions });
   current.step = 'fill';
-  const context = { page, frame, guard, target, mode: options.mode, appId, profile: options.profile, hints: current.hints };
+  const context: RunContext = {
+    page, frame, guard, target, mode: options.mode, appId, profile: options.profile, hints: current.hints,
+    ...(current.resume && { resume: current.resume }),
+  };
   for await (const result of driver.steps(context)) {
     if (result.kind === 'blocked') return stopBlocked(current, page, result.reason, result.detail);
     current.step = result.step;

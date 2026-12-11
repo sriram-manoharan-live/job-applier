@@ -157,7 +157,9 @@ describe('apply with a fake driver', () => {
     ['blocked', 20, { status: 'blocked', step: 'contact', blocked: { reason: 'login-required', detail: 'Sign in to continue.' } }],
     ['needs-input', 10, {
       status: 'needs-input', step: 'questions',
-      pendingQuestions: [{ key: 'notice period', label: 'Notice period', type: 'text', required: true }],
+      pendingQuestions: [{
+        key: 'notice period', label: 'Notice period', type: 'select', options: ['Two weeks', 'One month'], required: true,
+      }],
     }],
     ['error', 1, { status: 'error', step: 'contact' }],
     ['unfinished', 1, { status: 'error', step: 'contact' }],
