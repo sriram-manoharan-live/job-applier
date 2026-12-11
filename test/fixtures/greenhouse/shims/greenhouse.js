@@ -14,7 +14,7 @@
     'Shelbyville, Exampleland': ['11.75', '21.5'],
   };
 
-  if (window.location.search.includes('extra')) {
+  if (window.location.pathname.endsWith('/extra.html')) {
     const field = document.createElement('div');
     field.className = 'field';
     field.innerHTML = `
@@ -35,6 +35,13 @@
         <option value="hybrid">Hybrid</option>
       </select>`;
     $('custom_fields').append(arrangement);
+    const languages = document.createElement('div');
+    languages.className = 'field';
+    languages.innerHTML = `
+      <span>Which languages do you write? *</span>
+      <label><input type="checkbox" name="languages" value="a"> Alpha</label>
+      <label><input type="checkbox" name="languages" value="b"> Beta</label>`;
+    $('custom_fields').append(languages);
   }
 
   // Plain controls report through events, as framework-managed inputs do.
@@ -126,7 +133,7 @@
     });
   }
 
-  for (const id of ['send-code', 'submit']) {
+  for (const id of ['send-code', 'resend-code', 'submit']) {
     $(id).addEventListener('click', (event) => {
       event.preventDefault();
       clicks.push(id);

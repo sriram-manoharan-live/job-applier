@@ -14,7 +14,7 @@
     (boards-api.greenhouse.io/v1/boards/ordergroove/jobs/8752556002?questions=true).
     Question labels and required flags follow that API response; the markup is a small
     reconstruction, and the shim reproduces only the behaviour the driver depends on.
-    Add "?extra=1" to the URL for a required custom question no profile can answer.
+    Served as extra.html (a link to this file), it adds a required custom question no profile can answer.
   -->
   <h1>Apply: Example Role</h1>
   <form id="application-form" class="application--form" novalidate>
@@ -23,7 +23,7 @@
       <div class="field"><label for="last_name">Last Name *</label><input id="last_name" type="text"></div>
       <div class="field"><label for="preferred_name">Preferred First Name</label><input id="preferred_name" type="text"></div>
       <div class="field"><label for="email">Email *</label><input id="email" type="text"></div>
-      <div class="field"><label for="phone">Phone *</label><input id="phone" type="text"></div>
+      <div class="field"><label for="phone">Phone</label><input id="phone" type="text" aria-required="true"></div>
 
       <div class="field" id="location-field">
         <label for="candidate-location">Location *</label>
@@ -79,19 +79,9 @@
       </div>
     </div>
 
-    <div id="demographic_questions">
-      <div class="field">
-        <label for="gender">Gender</label>
-        <div class="select-shell" data-options='["Female","Male","Decline to self-identify"]'>
-          <input id="gender" role="combobox" aria-expanded="false" aria-controls="gender-listbox" autocomplete="off">
-          <ul id="gender-listbox" role="listbox" hidden></ul>
-          <div class="select__single-value" id="gender-value"></div>
-        </div>
-      </div>
-    </div>
-
     <p>
       <button type="button" id="send-code">Send verification code</button>
+      <a href="#" id="resend-code">Resend code</a>
       <button type="submit" id="submit">Submit application</button>
     </p>
   </form>

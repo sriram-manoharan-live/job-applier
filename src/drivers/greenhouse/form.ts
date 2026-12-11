@@ -13,8 +13,8 @@ import type { FieldStatus, PendingQuestion } from '../../types.ts';
 export const sections = {
   /** Name, contact, location, resume and links. */
   main: '#main_fields > .field',
-  /** Custom questions, then the voluntary self-identification block. */
-  questions: '#custom_fields > .field, #demographic_questions > .field',
+  /** Custom questions. The voluntary self-identification block is left to the EEO ticket. */
+  questions: '#custom_fields > .field',
 } as const;
 
 export type Control = 'text' | 'textarea' | 'select' | 'combobox' | 'location' | 'file' | 'unsupported';
@@ -51,9 +51,11 @@ async function controlOf(root: Locator): Promise<Control> {
 export async function scan(page: Page | Frame, selector: string): Promise<Block[]> {
   const blocks: Block[] = [];
   for (const root of await page.locator(selector).all()) {
-    const text = normalize(await root.locator(':scope > label, :scope > span').first().innerText());
+    const text = normalize(await root.locator(':scope > label, :scope > span, :scope label').first().innerText());
     const label = text.replace(/\s*\*$/, '');
-    blocks.push({ label, key: normalizeQuestionKey(label), required: label !== text, control: await controlOf(root), root });
+    // A trailing asterisk, or the control's own required flag.
+    const required = label !== text || await root.locator('[aria-required=true], [required]').count() > 0;
+    blocks.push({ label, key: normalizeQuestionKey(label), required, control: await controlOf(root), root });
   }
   return blocks;
 }
@@ -71,8 +73,9 @@ function valueFor({ label, key, control }: Block, profile: Profile): string | bo
   return control === 'file' && /\b(resume|cv)\b/.test(key) ? profile.resume : undefined;
 }
 
-const typeOf = (control: Control): PendingQuestion['type'] =>
-  control === 'select' || control === 'combobox' ? 'select' : control === 'location' ? 'text' : control as 'text';
+const pendingTypes: Record<Exclude<Control, 'unsupported'>, PendingQuestion['type']> = {
+  text: 'text', textarea: 'textarea', select: 'select', combobox: 'select', location: 'text', file: 'file',
+};
 
 /** The choices a person can answer with: native options, or what a react-select lists when opened. */
 async function optionsOf(ctx: FillContext, { root, control }: Block): Promise<string[] | undefined> {
@@ -88,12 +91,17 @@ async function optionsOf(ctx: FillContext, { root, control }: Block): Promise<st
 export async function fillBlock(ctx: FillContext, block: Block, profile: Profile): Promise<Filled> {
   const { key, label, control, required, root } = block;
   const done = (status: FieldStatus): Filled => ({ status: { ...status, label } });
-  if (control === 'unsupported') return done({ key, step: ctx.step, status: 'skipped', reason: 'unsupported control' });
+  if (control === 'unsupported') {
+    // A required field the driver cannot fill must stand out in the review, not pass as skipped.
+    return done(required
+      ? { key, step: ctx.step, status: 'mismatch', reason: 'required control not supported' }
+      : { key, step: ctx.step, status: 'skipped', reason: 'unsupported control' });
+  }
   const value = valueFor(block, profile);
   if (value === undefined) {
     if (!required) return done({ key, step: ctx.step, status: 'skipped', reason: 'no answer' });
     const options = await optionsOf(ctx, block);
-    return { pending: { key, label, type: typeOf(control), required, ...(options && { options }) } };
+    return { pending: { key, label, type: pendingTypes[control], required, ...(options && { options }) } };
   }
   const input = root.locator(inputs[control]);
   switch (control) {

@@ -24,15 +24,15 @@ import ordergroove from '../fixtures/metadata/greenhouse-ordergroove.json' with 
 const { openFixture } = useFixtureBrowser();
 const secrets = ['Zebulon', 'Quillfeather', 'zeb@quill.example', '555-0199', 'Shelbyville'];
 const base = () => `${inject('fixtureOrigin')}/greenhouse/hosted.html`;
-const extra = () => `${base()}?extra=1`;
+const extra = () => `${inject('fixtureOrigin')}/greenhouse/extra.html`;
 const target = (applyUrl: string): AtsTarget => ({ ats: 'greenhouse', boardToken: 'acme', jobId: '1', applyUrl });
 const hints = (jobId = '8752556002') => greenhouseHints(ordergroove, { ...target(base()), jobId }) as JobHints;
 
 let home: string;
 const profilePath = () => path.join(home, 'profile.json');
-const appId = () => applicationId(target(base()));
-const state = async () =>
-  JSON.parse(await readFile(path.join(home, 'applications', appId(), 'state.json'), 'utf8')) as Record<string, unknown>;
+const appId = (applyUrl = base()) => applicationId(target(applyUrl));
+const state = async (applyUrl = base()) =>
+  JSON.parse(await readFile(path.join(home, 'applications', appId(applyUrl), 'state.json'), 'utf8')) as Record<string, unknown>;
 
 beforeEach(async () => {
   home = await mkdtemp(path.join(tmpdir(), 'ja-greenhouse-'));
@@ -78,7 +78,7 @@ async function cli(engine: Partial<EngineDeps>, args: string[]) {
   return { code, stdout, stderr, result: JSON.parse(stdout) as Record<string, unknown> };
 }
 
-const fieldsOf = async () => (await state())['fields'] as { key: string; step: string; status: string; reason?: string }[];
+const fieldsOf = async (applyUrl = base()) => (await state(applyUrl))['fields'] as { key: string; step: string; status: string; reason?: string }[];
 
 describe('Greenhouse hosted form through the engine', () => {
   it('fills every mapped field, sets the coordinates and reaches review without submitting', async () => {
@@ -90,7 +90,7 @@ describe('Greenhouse hosted form through the engine', () => {
     for (const key of [
       'first name', 'last name', 'email', 'phone', 'location', 'resume cv', 'linkedin profile',
       'are you legally authorized to work in the united states', 'do you require visa sponsorship',
-      'why do you want to work here', 'gender',
+      'why do you want to work here',
     ]) expect(statusOf(key), key).toBe('filled');
     expect(fields.filter((field) => field.status === 'mismatch')).toEqual([]);
     // Nothing in the profile maps to these.
@@ -117,8 +117,10 @@ describe('Greenhouse hosted form through the engine', () => {
     const model = await page.evaluate<Record<string, string>>('window.__fixture.model');
     expect(model).toMatchObject({
       first_name: 'Zebulon', 'candidate-location': 'Shelbyville, Exampleland', resume: 'resume.pdf',
-      authorized: 'Yes', sponsorship: '0', gender: 'Decline to self-identify',
+      authorized: 'Yes', sponsorship: '0',
     });
+    // The voluntary self-identification block belongs to the EEO ticket.
+    expect(model).not.toHaveProperty('gender');
     expect(await page.locator('#job_application_latitude').inputValue()).toBe('11.75');
     expect(await page.locator('#job_application_longitude').inputValue()).toBe('21.5');
     expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
@@ -131,6 +133,11 @@ describe('Greenhouse hosted form through the engine', () => {
       .rejects.toMatchObject({ actionClass: 'submit' });
     await expect(guard(page.getByRole('button', { name: 'Send verification code' }), { kind: 'click' }))
       .rejects.toBeInstanceOf(GuardStop);
+    await expect(guard(page.getByRole('link', { name: 'Resend code' }), { kind: 'click' }))
+      .rejects.toMatchObject({ actionClass: 'send-verification' });
+    // Caught by the form's submit selector even without the accessible name.
+    await page.locator('#submit').evaluate((button) => { button.textContent = 'Go'; });
+    await expect(guard(page.locator('#submit'), { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
     expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
   });
 
@@ -164,7 +171,15 @@ describe('Greenhouse hosted form through the engine', () => {
     expect(resumed.code).toBe(0);
     expect(resumed.result).toMatchObject({ status: 'review' });
     expect(JSON.parse(await readFile(profilePath(), 'utf8')).answers['how did you hear about us']).toBe('Referral');
-  });
+    const fields = await fieldsOf(extra());
+    const statusOf = (key: string) => fields.find((field) => field.key === key)?.status;
+    expect(statusOf('how did you hear about us')).toBe('filled');
+    expect(statusOf('preferred work arrangement')).toBe('filled');
+    // A required control the driver cannot fill stands out in the review.
+    expect(fields).toContainEqual(expect.objectContaining({
+      key: 'which languages do you write', status: 'mismatch',
+    }));
+  }, 180_000); // Two full engine runs: slow when the whole suite shares the machine.
 
   it('asks for a missing resume and location as questions of their own type', async () => {
     const stored = JSON.parse(await readFile(profilePath(), 'utf8')) as Record<string, unknown>;
@@ -185,7 +200,7 @@ describe('Greenhouse driver', () => {
     expect(driver.matches(new URL('https://job-boards.greenhouse.io/acme/jobs/123'))).toBe(true);
     expect(driver.matches(new URL('https://boards.greenhouse.io/acme/jobs/123'))).toBe(true);
     expect(driver.matches(new URL('https://jobs.ashbyhq.com/acme/abc'))).toBe(false);
-    expect(driver.matches(new URL('https://example.com/acme/jobs/123'))).toBe(false);
+    expect(driver.matches(new URL('https://careers.example.net/acme/jobs/123'))).toBe(false);
   });
 
   it('writes a yes/no answer as words into a text box', async () => {
@@ -209,6 +224,16 @@ describe('Greenhouse driver inside an embedded frame', () => {
     const kinds = [];
     for await (const result of driver.steps(context)) kinds.push(result.kind);
     expect(kinds).toEqual(['filled', 'filled', 'filled', 'review']);
+  });
+
+  it('refuses to reach review on a page whose form it does not recognize', async () => {
+    const { page } = await openFixture('/generic/form.html');
+    const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() }, dangerousActions: driver.dangerousActions });
+    const profile = JSON.parse(await readFile(profilePath(), 'utf8')) as unknown;
+    const kinds: string[] = [];
+    const run = async () => { for await (const result of driver.steps({ page, guard, profile } as unknown as RunContext)) kinds.push(result.kind); };
+    await expect(run()).rejects.toThrow(/not recognized/);
+    expect(kinds).toEqual([]);
   });
 
   it('confirms only a page with the Greenhouse form', async () => {

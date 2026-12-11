@@ -9,8 +9,10 @@ import { fillBlock, scan, sections, type Block } from './form.ts';
 
 /** The submit button and the email-verification "send code" control are never clicked (R15). */
 export const dangerousActions: readonly ActionMatcher[] = [
+  { class: 'submit', selector: 'form#application-form button[type=submit]' },
   { class: 'submit', role: 'button', name: /submit application/i },
-  { class: 'send-verification', role: 'button', name: /(send|resend|email).*(code|verification)/i },
+  // Any element: the resend control can be a link.
+  { class: 'send-verification', name: /(send|resend|email).*(code|verification)/i },
 ];
 
 /** Synthetic placeholders: the real senders are seeded per scope Q6. */
@@ -49,6 +51,8 @@ function missing(ctx: RunContext, blocks: Block[], step: string): FieldStatus[] 
 async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
   const root = ctx.frame ?? ctx.page;
   const main = await scan(root, sections.main);
+  // Without this, markup drift would fill nothing and still reach review.
+  if (main.length === 0) throw new Error('Greenhouse form not recognized: no application fields found');
   const questions = await scan(root, sections.questions);
   const pending: PendingQuestion[] = [];
 
