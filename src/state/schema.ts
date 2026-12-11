@@ -1,0 +1,97 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import type { AtsTarget, FieldStatus, PendingQuestion, RunMode } from '../types.ts';
+
+export const atsName = z.enum(['workday', 'greenhouse', 'ashby', 'jobvite']);
+export const appIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const timestamp = z.iso.datetime();
+const text = z.string().min(1);
+export const jobId = text.regex(/^[\w./%:-]+$/);
+
+export function applicationId(target: Pick<AtsTarget, 'ats' | 'jobId'>): string {
+  return createHash('sha256').update(JSON.stringify([target.ats, target.jobId])).digest('hex');
+}
+
+const targetSchema = z.object({
+  ats: atsName,
+  jobId,
+  tenant: text.optional(),
+  boardToken: text.optional(),
+  applyUrl: z.url({ protocol: /^https?$/ }),
+}) satisfies z.ZodType<AtsTarget>;
+
+const mode = z.enum(['live', 'dry-run']) satisfies z.ZodType<RunMode>;
+const field = z.object({
+  key: text,
+  step: text,
+  status: z.enum(['filled', 'mismatch', 'skipped']),
+}) satisfies z.ZodType<FieldStatus>;
+const question = z.object({
+  key: text,
+  label: text,
+  type: z.enum(['text', 'textarea', 'select', 'multiselect', 'radio', 'checkbox', 'date', 'file']),
+  options: z.array(z.string()).optional(),
+  required: z.boolean(),
+}) satisfies z.ZodType<PendingQuestion>;
+
+function persistedTarget(target: AtsTarget): AtsTarget {
+  const url = new URL(target.applyUrl);
+  const route = new URLSearchParams();
+  for (const key of ['gh_jid', 'p']) {
+    const value = url.searchParams.get(key);
+    // Only known routing parameters with the expected shape survive.
+    if (!value) continue;
+    const routeJobId = key === 'gh_jid'
+      ? (target.ats === 'greenhouse' ? /^(\d+)$/.exec(value)?.[1] : undefined)
+      : (target.ats === 'jobvite' ? /^job\/([\w-]+)\/apply$/.exec(value)?.[1] : undefined);
+    if (routeJobId === undefined) continue;
+    if (routeJobId !== target.jobId) throw new Error('Application URL routes to a different job ID');
+    route.set(key, value);
+  }
+  url.username = '';
+  url.password = '';
+  url.hash = '';
+  url.search = route.toString();
+  return { ...target, applyUrl: url.href };
+}
+
+export const stateSchema = z.object({
+  schemaVersion: z.literal(1),
+  appId: appIdSchema,
+  ats: atsName,
+  target: targetSchema.transform(persistedTarget),
+  mode,
+  profileFingerprint: z.string().regex(/^p2:[a-f0-9]{64}$/),
+  currentStep: text,
+  completedSteps: z.array(text),
+  fields: z.array(field),
+  pendingQuestions: z.array(question),
+  lastResult: z.object({
+    status: z.enum(['review', 'needs-input', 'blocked', 'unsupported', 'error', 'submitted']),
+    step: text,
+  }).nullable(),
+  finished: z.boolean(),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+}).refine((state) => state.ats === state.target.ats &&
+  state.appId === applicationId(state.target) &&
+  new Set(state.completedSteps).size === state.completedSteps.length &&
+  (state.finished || (state.lastResult?.status !== 'submitted' &&
+    !state.completedSteps.includes(state.currentStep))) &&
+  Date.parse(state.updatedAt) >= Date.parse(state.createdAt));
+
+export type ApplicationState = z.infer<typeof stateSchema>;
+
+export function validate<T>(schema: z.ZodType<T>, value: unknown, label: string): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error(`Invalid ${label}`);
+  return parsed.data;
+}
+
+export function parseJson(data: string): unknown {
+  try {
+    return JSON.parse(data) as unknown;
+  } catch {
+    throw new Error('Invalid JSON');
+  }
+}
