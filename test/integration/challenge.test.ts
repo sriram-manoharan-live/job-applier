@@ -43,7 +43,7 @@ describe('challenge and injected responses in Chromium', () => {
     ['<iframe title="reCAPTCHA"></iframe>', 'captcha'],
     ['<h1>Verify that you are human</h1><iframe title="reCAPTCHA"></iframe>', 'captcha'],
     ['<form><input type="password"><button type="submit">Log in</button></form>', 'login-required'],
-    ['<form><input type="password" autocomplete="current-password"><button>Continue</button></form>', 'login-required'],
+    ['<div role="dialog"><form><input type="password" autocomplete="current-password"><button>Continue</button></form></div>', 'login-required'],
     ['<main data-interstitial>Please wait</main>', 'challenge'],
     ['<h1>Verify that you are human</h1>', 'challenge'],
   ] as const)('detects a local interstitial with reason %s', async (body, reason) => {
@@ -58,6 +58,8 @@ describe('challenge and injected responses in Chromium', () => {
     '<input type="password" autocomplete="new-password"><button>Create Account</button>',
     '<input type="password" autocomplete="current-password">' +
       '<input type="password" autocomplete="new-password"><button>Change Password</button>',
+    '<input type="password" autocomplete="current-password"><button>Update account</button>',
+    '<input type="password" hidden><button hidden>Log in</button>',
   ])('does not classify account management as a login wall', async (fields) => {
     const page = await newPage();
     await page.setContent(`<form>${fields}</form>`);

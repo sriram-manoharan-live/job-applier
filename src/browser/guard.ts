@@ -39,6 +39,7 @@ interface BrowserElement {
   closest(selector: string): BrowserElement | null;
   control?: BrowserElement | null;
   getAttribute(name: string): string | null;
+  matches(selector: string): boolean;
   querySelector(selector: string): BrowserElement | null;
   form?: BrowserElement | null;
   isConnected: boolean;
@@ -47,7 +48,9 @@ interface BrowserElement {
   textContent: string | null;
   ownerDocument: {
     getElementById(id: string): BrowserElement | null;
-    defaultView: { HTMLFormElement: { prototype: Record<'submit' | 'requestSubmit', () => void> } };
+    defaultView: Pick<EventTarget, 'addEventListener'> & {
+      HTMLFormElement: { prototype: Record<'submit' | 'requestSubmit', () => void> };
+    };
   };
 }
 
@@ -75,6 +78,7 @@ async function classify(
       .map((id) => control.ownerDocument.getElementById(id)?.textContent?.trim()).join(' ');
     return {
       attached: node.isConnected,
+      focused: node.matches(':focus'),
       hasNestedControl: !!node.querySelector(controls),
       text: control.textContent?.trim(),
       label: control.getAttribute('aria-label'),
@@ -85,13 +89,17 @@ async function classify(
         (native.tagName === 'INPUT' && (native.type === 'submit' || native.type === 'image'))
       ),
       enterMaySubmit: !!form && native.tagName === 'INPUT',
-      matches: selectors.map((selector) => selector === undefined || !!node.closest(selector)),
+      matches: selectors.map((selector) =>
+        selector === undefined || !!node.closest(selector) || !!control.closest(selector)),
     };
   }, matchers.map(({ selector }) => selector));
   const snapshot = await target.ariaSnapshotJSON({ ...actionTimeout, depth: 1 }) as
     { name?: string; role?: string }[];
   const sameElement = await target.evaluate((node, resolved) => node === resolved, element);
   if (!metadata.attached || !sameElement) throw new GuardStop('safe', 'Action target changed');
+  if (action.kind === 'press' && !metadata.focused) {
+    throw new GuardStop('safe', 'Keyboard target could not be focused');
+  }
   if (metadata.hasNestedControl && isPointerActivation(action)) {
     throw new GuardStop('safe', 'Select the actionable control directly');
   }
@@ -143,6 +151,38 @@ async function dispatch(element: ResolvedElement, action: BrowserAction, trial =
   }
 }
 
+async function dispatchWithoutNativeSubmit(element: ResolvedElement, action: BrowserAction) {
+  // Cover native form submission even if a control changes during the real
+  // Playwright action, after the last actionability and classification checks.
+  const release = await element.evaluateHandle((resolved) => {
+    const view = (resolved as BrowserElement).ownerDocument.defaultView;
+    const controller = new AbortController();
+    let blocked = false;
+    view.addEventListener('submit', (event) => {
+      blocked = true;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { capture: true, signal: controller.signal });
+    return () => {
+      controller.abort();
+      return blocked;
+    };
+  });
+  let result: Awaited<ReturnType<typeof dispatch>>;
+  let blocked: PromiseSettledResult<boolean>;
+  try {
+    result = await dispatch(element, action);
+  } finally {
+    // Successful ordinary navigation can destroy the originating document.
+    [blocked] = await Promise.allSettled([release.evaluate((end) => end())]);
+    await Promise.allSettled([release.dispose()]);
+  }
+  if (blocked.status === 'fulfilled' && blocked.value) {
+    throw new GuardStop('submit', 'Submit authorization required');
+  }
+  return result;
+}
+
 export function createActionGuard({
   mode, logger, dangerousActions = [], consumeAuthorization,
 }: GuardOptions) {
@@ -153,6 +193,7 @@ export function createActionGuard({
       let kind: ActionClass;
       try {
         element = await target.elementHandle(actionTimeout);
+        if (action.kind === 'press') await element.focus();
         kind = await classify(target, element, action, dangerousActions);
         if ((kind === 'safe' || (mode === 'live' && kind !== 'submit')) && isPointerActivation(action)) {
           // Playwright can wait for the element to become actionable. Check its
@@ -175,7 +216,8 @@ export function createActionGuard({
           throw new GuardStop(kind, 'Submit authorization required');
         }
       }
-      return await dispatch(element, action);
+      return await (kind !== 'submit' && isPointerActivation(action)
+        ? dispatchWithoutNativeSubmit(element, action) : dispatch(element, action));
     } catch (error) {
       if (error instanceof GuardStop) {
         logger.warn({

@@ -38,11 +38,11 @@ function violations(file: string, contents: string): string[] {
         ts.isCallExpression(node.parent) && node.parent.expression === node) {
       const index = browserScriptArguments.get(member.text);
       const arg = index === undefined ? undefined : node.parent.arguments[index];
-      if (arg && (ts.isStringLiteralLike(arg) || ts.isTemplateExpression(arg))) {
-        report(arg, 'string-form browser script');
+      if (arg && !ts.isArrowFunction(arg) && !ts.isFunctionExpression(arg)) {
+        report(arg, 'browser script must be an inline function');
       }
     }
-    if (ts.isIdentifier(node) && node.text === 'createSubmitAuthority' &&
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'createSubmitAuthority' &&
         ![path.join('src', 'browser', 'authorization.ts'), path.join('src', 'submission', 'gate.ts')].includes(file)) {
       report(node, 'submit authority is reserved for the submission gate');
     }
@@ -68,10 +68,14 @@ it('restricts script strings and submit authority issuance', () => {
     'page.$eval("button", `element => element.click()`);',
     'page.evaluate(() => document.title);',
     'import { createSubmitAuthority as authority } from "./authorization.ts";',
+    'page.evaluate(script);',
+    'auth["createSubmitAuthority"]();',
   ].join('\n'))).toEqual([
-    'src/driver.ts:1 string-form browser script',
-    'src/driver.ts:2 string-form browser script',
+    'src/driver.ts:1 browser script must be an inline function',
+    'src/driver.ts:2 browser script must be an inline function',
     'src/driver.ts:4 submit authority is reserved for the submission gate',
+    'src/driver.ts:5 browser script must be an inline function',
+    'src/driver.ts:6 submit authority is reserved for the submission gate',
   ]);
 });
 

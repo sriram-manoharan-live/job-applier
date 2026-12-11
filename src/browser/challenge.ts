@@ -21,10 +21,10 @@ export async function detectChallenge(
   }).count()) {
     return 'challenge';
   }
-  const loginMarkers = '[data-login-wall], form:not(:has([autocomplete="new-password"])) ' +
-    'input[type="password"][autocomplete="current-password"]';
+  const loginMarkers = '[data-login-wall]:visible, [role="dialog"]:visible ' +
+    'form:not(:has([autocomplete="new-password"])) input[type="password"][autocomplete="current-password"]:visible';
   if (await page.locator(loginMarkers).count() ||
-      await page.locator('form:has(input[type="password"])').getByRole('button', {
+      await page.locator('form:visible:has(input[type="password"]:visible)').getByRole('button', {
         name: /^(?:log[\s-]*in|sign[\s-]*in)$/i,
       }).count()) {
     return 'login-required';

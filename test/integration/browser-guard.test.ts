@@ -71,6 +71,39 @@ it('classifies the activation control when the target is an icon', async () => {
   await expect(guard(page.locator('#wrapper'), { kind: 'click' })).rejects.toThrow('Select the actionable control directly');
 });
 
+it('applies a driver selector to the control associated with an external label', async () => {
+  const page = await newPage();
+  await page.setContent('<label for="finish">Continue</label><button id="finish" type="button">Finish</button>');
+  const guard = createActionGuard({
+    mode: 'dry-run', logger: { warn: vi.fn() }, dangerousActions: [{ selector: '#finish', class: 'submit' }],
+  });
+  await expect(guard(page.locator('label'), { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
+});
+
+it('refuses keyboard input when a different control retains focus', async () => {
+  const { page } = await openFixture('/generic/form.html');
+  await page.locator('#submit').focus();
+  const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() } });
+  await expect(guard(page.getByRole('heading'), { kind: 'press', key: 'Enter' })).rejects.toBeInstanceOf(GuardStop);
+  expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
+});
+
+it('blocks native submission when the control changes after final classification', async () => {
+  const page = await newPage();
+  await page.setContent('<form><button type="button">Next</button></form>');
+  const button = page.getByRole('button');
+  const handle = await button.elementHandle();
+  const originalClick = handle.click.bind(handle);
+  vi.spyOn(button, 'elementHandle').mockResolvedValueOnce(handle);
+  vi.spyOn(handle, 'click').mockImplementation(async (options) => {
+    if (!options?.trial) await button.evaluate((node) => node.setAttribute('type', 'submit'));
+    await originalClick(options);
+  });
+  const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() } });
+  await expect(guard(button, { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
+  expect(await button.textContent()).toBe('Next');
+});
+
 it('rechecks a safe button that becomes a submit button while it becomes actionable', async () => {
   const page = await newPage();
   await page.setContent('<form><button type="button" disabled>Next</button></form>');

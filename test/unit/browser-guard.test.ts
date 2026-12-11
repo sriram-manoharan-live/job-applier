@@ -14,6 +14,7 @@ function fixture(options: {
 } = {}) {
   const submit = vi.fn();
   const requestSubmit = vi.fn();
+  const view = Object.assign(new EventTarget(), { HTMLFormElement: { prototype: { submit, requestSubmit } } });
   const form = options.form ? {} : null;
   const node = {
     isConnected: options.attached ?? true,
@@ -22,17 +23,26 @@ function fixture(options: {
     textContent: options.decorated ? null : 'Next',
     getAttribute: (name: string) => options.decorated && name === 'aria-labelledby' ? 'label blank missing' : null,
     closest: (selector: string) => selector === 'form' ? form : null,
+    matches: (selector: string) => selector === ':focus',
     querySelector: () => null,
     ownerDocument: {
       getElementById: (id: string) => id === 'missing' ? null : { textContent: id === 'label' ? ' Finish ' : null },
-      defaultView: { HTMLFormElement: { prototype: { submit, requestSubmit } } },
+      defaultView: view,
     },
   };
   const handle = {
     evaluate: vi.fn(async (fn: (item: unknown, argument: unknown) => unknown, argument: unknown): Promise<unknown> =>
       fn(node, argument === handle ? node : argument)),
+    evaluateHandle: vi.fn(async (fn: (item: unknown) => () => boolean) => {
+      const value = fn(node);
+      return {
+        evaluate: async (read: (value: () => boolean) => boolean) => read(value),
+        dispose: vi.fn(),
+      };
+    }),
     dispose: vi.fn(),
     click: vi.fn(),
+    focus: vi.fn(),
     press: vi.fn(),
   };
   const locator = {
@@ -40,7 +50,7 @@ function fixture(options: {
     ariaSnapshotJSON: vi.fn().mockResolvedValue([]),
     evaluate: async (fn: (item: unknown, argument: unknown) => unknown) => fn(node, node),
   };
-  return { locator: locator as unknown as Locator, handle, submit, requestSubmit };
+  return { locator: locator as unknown as Locator, handle, submit, requestSubmit, view };
 }
 
 it('classifies native submit controls and refuses detached targets', async () => {
@@ -54,6 +64,16 @@ it('classifies native submit controls and refuses detached targets', async () =>
   expect(checkbox.handle.press).toHaveBeenCalled();
   await expect(guard(fixture({ attached: false }).locator, { kind: 'click' }))
     .rejects.toThrow('Action target changed');
+});
+
+it('cancels an unexpected native submit and removes the temporary listener after the action', async () => {
+  const { locator, handle, view } = fixture();
+  handle.click.mockImplementation(({ trial }: { trial: boolean }) => {
+    if (!trial) expect(view.dispatchEvent(new Event('submit', { cancelable: true }))).toBe(false);
+  });
+  const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() } });
+  await expect(guard(locator, { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
+  expect(view.dispatchEvent(new Event('submit', { cancelable: true }))).toBe(true);
 });
 
 it('uses labelled text with exact driver names and ignores selectors that do not match', async () => {
