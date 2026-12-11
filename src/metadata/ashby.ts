@@ -13,10 +13,12 @@ export function ashbyEndpoint({ boardToken, jobId }: AtsTarget): URL | undefined
 
 export function ashbyHints(payload: unknown, { boardToken, jobId }: AtsTarget): JobHints | undefined {
   const { jobs } = responseSchema.parse(payload);
+  const org = boardToken?.toLowerCase();
   const listed = jobs.some((job) => {
+    if (!job.isListed) return false;
     const posting = parseAtsUrl(job.jobUrl);
-    return posting?.ats === 'ashby' && posting.boardToken?.toLowerCase() === boardToken?.toLowerCase()
-      && posting.jobId === jobId && job.isListed;
+    return posting?.ats === 'ashby' && posting.jobId === jobId
+      && posting.boardToken?.toLowerCase() === org;
   });
   if (listed) return { open: true, expectedQuestions: [] };
 }

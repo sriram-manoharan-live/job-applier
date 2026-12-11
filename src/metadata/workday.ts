@@ -4,6 +4,7 @@ import type { AtsTarget, JobHints } from '../types.ts';
 
 const responseSchema = z.object({
   jobPostingInfo: z.object({
+    jobReqId: z.string(),
     canApply: z.boolean(),
     includeResumeParsing: z.boolean().optional(),
     questionnaireId: z.string().nullish(),
@@ -18,8 +19,9 @@ export function workdayEndpoint({ applyUrl, tenant, jobId }: AtsTarget): URL | u
   return new URL(`https://${url.hostname}/wday/cxs/${posting.tenant}/${posting.site}/job/${posting.jobPath}`);
 }
 
-export function workdayHints(payload: unknown): JobHints {
-  const { canApply, includeResumeParsing, questionnaireId } = responseSchema.parse(payload).jobPostingInfo;
+export function workdayHints(payload: unknown, { jobId }: AtsTarget): JobHints | undefined {
+  const { jobReqId, canApply, includeResumeParsing, questionnaireId } = responseSchema.parse(payload).jobPostingInfo;
+  if (jobReqId !== jobId) return;
   const hints: JobHints = { open: canApply, expectedQuestions: [] };
   if (includeResumeParsing !== undefined) hints.includeResumeParsing = includeResumeParsing;
   if (questionnaireId != null) hints.questionnaireId = questionnaireId;

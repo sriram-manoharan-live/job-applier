@@ -56,7 +56,7 @@ it('keeps compliance and demographic labels in their source groups', async () =>
   const client = mockClient(Response.json({
     id: Number(greenhouse.jobId),
     questions: [],
-    compliance: [{ label: 'Compliance question', required: true }],
+    compliance: [{ type: 'eeoc', questions: [{ label: 'Compliance question', required: true }] }],
     demographic_questions: { questions: [{ label: 'Demographic question', required: false }] },
   }));
   expect(await getJobHints(greenhouse, client)).toEqual({
@@ -94,7 +94,11 @@ it('derives the Workday CXS path and reads optional hints', async () => {
 
 it('reports explicit Workday closure with optional hints absent', async () => {
   const client = mockClient(Response.json({ jobPostingInfo: { canApply: false } }));
-  expect(await getJobHints(workday, client)).toEqual({ open: false, expectedQuestions: [] });
+  const closed = mockClient(Response.json({
+    jobPostingInfo: { jobReqId: workday.jobId, canApply: false },
+  }));
+  expect(await getJobHints(workday, closed)).toEqual({ open: false, expectedQuestions: [] });
+  expect(await getJobHints(workday, client)).toEqual(unavailable);
 });
 
 it('returns unknown for the saved Workday error response', async () => {
@@ -108,7 +112,8 @@ it.each([
   [greenhouse, () => Response.json({ id: Number(greenhouse.jobId), questions: [{ label: 1 }] })],
   [greenhouse, () => Response.json({ id: 123, questions: [] })],
   [ashby, () => Response.json({ jobs: {} })],
-  [workday, () => Response.json({ jobPostingInfo: { canApply: 'false' } })],
+  [workday, () => Response.json({ jobPostingInfo: { jobReqId: workday.jobId, canApply: 'false' } })],
+  [workday, () => Response.json({ jobPostingInfo: { jobReqId: 'OTHER', canApply: false } })],
 ])('returns unknown for malformed or mismatched $0.ats metadata', async (target, reply) => {
   expect(await getJobHints(target, mockClient(reply()))).toEqual(unavailable);
 });

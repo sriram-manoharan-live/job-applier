@@ -6,7 +6,7 @@ const responseSchema = z.object({
   id: z.number().int(),
   questions,
   location_questions: questions.nullish(),
-  compliance: questions.nullish(),
+  compliance: z.array(z.object({ questions })).nullish(),
   demographic_questions: z.object({ questions }).nullish(),
 });
 
@@ -19,15 +19,14 @@ export function greenhouseHints(payload: unknown, { jobId }: AtsTarget): JobHint
   const data = responseSchema.parse(payload);
   if (String(data.id) !== jobId) return;
 
-  const groups = {
-    questions: data.questions,
-    location_questions: data.location_questions ?? [],
-    compliance: data.compliance ?? [],
-    demographic_questions: data.demographic_questions?.questions ?? [],
-  } satisfies Record<ExpectedQuestion['source'], unknown>;
-
-  const expectedQuestions = (Object.keys(groups) as ExpectedQuestion['source'][]).flatMap(
-    (source) => groups[source].map((question) => ({ ...question, source })),
+  const groups: [ExpectedQuestion['source'], z.infer<typeof questions>][] = [
+    ['questions', data.questions],
+    ['location_questions', data.location_questions ?? []],
+    ['compliance', data.compliance?.flatMap((group) => group.questions) ?? []],
+    ['demographic_questions', data.demographic_questions?.questions ?? []],
+  ];
+  const expectedQuestions = groups.flatMap(([source, entries]) =>
+    entries.map((question) => ({ ...question, source })),
   );
   return { open: true, expectedQuestions };
 }
