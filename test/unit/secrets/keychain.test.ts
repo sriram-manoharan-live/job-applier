@@ -4,7 +4,7 @@ import { createTenantKeychain } from '../../../src/secrets/index.ts';
 
 const native = vi.hoisted(() => ({ entry: vi.fn(), get: vi.fn(), set: vi.fn() }));
 vi.mock('@napi-rs/keyring', () => ({
-  Entry: class {
+  AsyncEntry: class {
     constructor(service: string, account: string) { native.entry(service, account); }
     getPassword = native.get;
     setPassword = native.set;
@@ -36,8 +36,8 @@ describe('tenant Keychain', () => {
   it('registers secrets before the backend write and before returning a read', async () => {
     const sink = memorySink();
     const logger = createLogger({ sink });
-    const read = 'Fixture+Read7!';
-    const written = 'Fixture+Write3!';
+    const read = '?Fixture$Read7*';
+    const written = '#Fixture=Write3_&';
     const keychain = createTenantKeychain({
       logger,
       createEntry: () => ({
@@ -48,34 +48,57 @@ describe('tenant Keychain', () => {
     await keychain.setPassword('tenant.example.test', written);
     const password = await keychain.getPassword('tenant.example.test');
     expect(password).toBe(read);
-    logger.info({ step: 'read', msg: `Loaded ${password} from Keychain` });
+    logger.info({ step: 'read', msg: `prefix${password}suffix` });
+    logger.info({ step: 'encoded', msg: `prefix${encodeURIComponent(read)}suffix` });
+    logger.addSecret('');
+    logger.info({ step: 'url', url: `https://example.test/prefix${encodeURIComponent(read)}suffix` });
     expect(sink.lines.map((line) => JSON.parse(line).msg)).toEqual([
-      REDACTED, `Loaded ${REDACTED} from Keychain`,
+      REDACTED, `prefix${REDACTED}suffix`, `prefix${REDACTED}suffix`, undefined,
     ]);
+    expect(JSON.parse(sink.lines[3]!).url).toBe(`https://example.test/prefix${REDACTED}suffix`);
     expect(sink.lines.join('')).not.toContain(read);
     expect(sink.lines.join('')).not.toContain(written);
+  });
+
+  it('redacts the full password when another registered password is its prefix', async () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    const keychain = createTenantKeychain({
+      logger,
+      createEntry: () => ({ getPassword: () => null, setPassword: () => {} }),
+    });
+    const prefix = 'Fixture$Pass7';
+    const rotated = `${prefix}NewTail!`;
+    await keychain.setPassword('tenant.example.test', prefix);
+    await keychain.setPassword('tenant.example.test', rotated);
+    await keychain.setPassword('tenant.example.test', rotated);
+    logger.info({ step: 'rotated', msg: rotated });
+    expect(JSON.parse(sink.lines[0]!).msg).toBe(REDACTED);
   });
 
   it('replaces backend errors with fixed messages and omits the cause', async () => {
     const backendError = new Error('Locked store: Fixture+Private8!');
     const keychain = createTenantKeychain({
       createEntry: () => ({
-        getPassword() { throw backendError; },
-        setPassword() { throw backendError; },
+        async getPassword() { throw backendError; },
+        async setPassword() { throw backendError; },
       }),
     });
     const host = 'tenant.example.test';
-    await expect(keychain.getPassword(host)).rejects.toHaveProperty('message',
+    const read = keychain.getPassword(host);
+    await expect(read).rejects.toHaveProperty('message',
       'Could not read the tenant password from Keychain');
+    await expect(read).rejects.not.toHaveProperty('cause');
     const write = keychain.setPassword(host, 'Fixture+Private8!');
     await expect(write).rejects.toHaveProperty('message',
       'Could not write the tenant password to Keychain');
     await expect(write).rejects.not.toHaveProperty('cause');
   });
 
-  it('uses the native Entry on macOS when a backend is omitted', async () => {
+  it('uses the native AsyncEntry on macOS when a backend is omitted', async () => {
     vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }));
-    native.get.mockReturnValue('Fixture-native');
+    native.get.mockResolvedValue('Fixture-native');
+    native.set.mockResolvedValue(undefined);
     const keychain = createTenantKeychain();
     expect(native.entry).not.toHaveBeenCalled();
     await keychain.setPassword('native.example.test', 'Fixture-native');

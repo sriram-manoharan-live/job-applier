@@ -1,15 +1,15 @@
 import type { Logger } from '../log/index.ts';
 
 export interface KeychainEntry {
-  getPassword(): string | null;
-  setPassword(password: string): void;
+  getPassword(): string | null | Promise<string | null>;
+  setPassword(password: string): void | Promise<void>;
 }
 
 type EntryFactory = (service: string, account: string) => KeychainEntry | Promise<KeychainEntry>;
 
 export interface KeychainOptions {
   createEntry?: EntryFactory;
-  logger?: Pick<Logger, 'addSensitive'>;
+  logger?: Pick<Logger, 'addSecret'>;
 }
 
 export interface TenantKeychain {
@@ -18,8 +18,8 @@ export interface TenantKeychain {
 }
 
 async function nativeEntry(service: string, account: string): Promise<KeychainEntry> {
-  const { Entry } = await import('@napi-rs/keyring');
-  return new Entry(service, account);
+  const { AsyncEntry } = await import('@napi-rs/keyring');
+  return new AsyncEntry(service, account);
 }
 
 /** Expects the canonical hostname from the tenant URL. */
@@ -34,8 +34,8 @@ export function createTenantKeychain({ createEntry, logger }: KeychainOptions = 
     async getPassword(tenantHost) {
       try {
         const entry = await entryFor(tenantHost);
-        const password = entry.getPassword();
-        if (password !== null) logger?.addSensitive(password);
+        const password = await entry.getPassword();
+        if (password !== null) logger?.addSecret(password);
         return password;
       } catch {
         throw new Error('Could not read the tenant password from Keychain');
@@ -43,9 +43,9 @@ export function createTenantKeychain({ createEntry, logger }: KeychainOptions = 
     },
     async setPassword(tenantHost, password) {
       try {
-        logger?.addSensitive(password);
+        logger?.addSecret(password);
         const entry = await entryFor(tenantHost);
-        entry.setPassword(password);
+        await entry.setPassword(password);
       } catch {
         throw new Error('Could not write the tenant password to Keychain');
       }

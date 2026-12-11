@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
 import type { FieldStatus } from "../types.ts";
-import { createRedactor } from "./redact.ts";
+import { createRedactor, escapeRegExp, REDACTED } from "./redact.ts";
 import { safeDecode, sanitizeUrl, sanitizeUrlsInText } from "./url.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -26,8 +26,10 @@ export interface Logger {
   info(event: LogEvent): void;
   warn(event: LogEvent): void;
   error(event: LogEvent): void;
-  /** Scrub values learned after the logger was created (profile, password, verification code). */
+  /** Scrub profile values learned after the logger was created. */
   addSensitive(values: string | Iterable<string>): void;
+  /** Scrub an opaque credential even when embedded in another string. */
+  addSecret(value: string): void;
 }
 
 export interface LoggerOptions {
@@ -59,13 +61,27 @@ export function createLogger(options: LoggerOptions): Logger {
   if (!Object.hasOwn(RANK, level))
     throw new Error(`Unknown log level: ${String(level)}`);
   const redactor = createRedactor(sensitiveValues);
+  const secrets = new Set<string>();
+  let secretPattern: RegExp | undefined;
+  const addSecret = (value: string): void => {
+    if (value.length === 0 || secrets.has(value)) return;
+    secrets.add(value);
+    const alternatives = [...secrets].sort((a, b) => b.length - a.length).map(escapeRegExp);
+    secretPattern = new RegExp(alternatives.join("|"), "g");
+  };
+  const scrubSecrets = (value: string): string =>
+    secretPattern ? value.replace(secretPattern, REDACTED) : value;
   // String() so a wrong-typed field from untyped callers is logged, not thrown.
   // Raw input is bounded before the regexes run, so one huge message cannot stall the event loop.
   const text = (s: unknown): string =>
-    cap(redactor.text(String(s).slice(0, MAX_TEXT_LENGTH * 4)));
-  // Free text: URLs are cleaned before and after decoding, then redacted.
-  const free = (s: unknown): string =>
-    text(sanitizeUrlsInText(safeDecode(sanitizeUrlsInText(String(s)))));
+    cap(redactor.text(scrubSecrets(String(s)).slice(0, MAX_TEXT_LENGTH * 4)));
+  // Scrub credentials before URL cleanup can remove part of the value.
+  const clean = (s: unknown, sanitize: (raw: string) => string): string => {
+    const raw = scrubSecrets(String(s));
+    const decoded = safeDecode(sanitize(raw));
+    return sanitizeUrlsInText(scrubSecrets(decoded));
+  };
+  const free = (s: unknown): string => text(clean(s, sanitizeUrlsInText));
   const path = (s: string): string => cap(redactor.path(s));
   let sinkFailed = false;
 
@@ -88,11 +104,7 @@ export function createLogger(options: LoggerOptions): Logger {
     // Decode before sanitizing too: an encoded nested URL (a redirect target) would otherwise come
     // back with its query once decoded.
     if (event.url !== undefined) {
-      record.url = path(
-        stripQuery(
-          sanitizeUrlsInText(safeDecode(sanitizeUrl(String(event.url)))),
-        ),
-      );
+      record.url = path(stripQuery(clean(event.url, sanitizeUrl)));
     }
     if (event.msg !== undefined) {
       record.msg = free(event.msg);
@@ -120,6 +132,7 @@ export function createLogger(options: LoggerOptions): Logger {
     warn: at("warn"),
     error: at("error"),
     addSensitive: (values) => redactor.add(values),
+    addSecret,
   };
 }
 

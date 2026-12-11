@@ -2,9 +2,9 @@
 
 ## Approach and files
 
-- Add `src/secrets/keychain.ts` and export its public API through `src/secrets/index.ts`. Provide an injectable entry factory behind `getPassword(tenantHost)` and `setPassword(tenantHost, pw)`. Pass exactly `job-applier:<tenant-host>` as the service and use a fixed `job-applier` account label because the contract stores one password per host. Callers supply the canonical hostname from the resolved tenant URL. Use the already pinned `@napi-rs/keyring` 2.1.2 `Entry` for production. [Package API](https://www.npmjs.com/package/@napi-rs/keyring/v/2.1.2)
-- Load the native binding on first use of the production backend and report unsupported platforms with a fixed message. Return `null` for a missing entry. Surface backend failures with fixed operation-specific messages and omit raw error causes, since an injected or native backend could echo its input. Keep credentials out of state, CLI results, and adapter log events.
-- Reuse `Logger.addSensitive` from merged SRI-30 (`9c71edf`). Accept the run logger's `addSensitive` method through the adapter options. Register a password before a write and before returning a successful read. Callers that handle a newly generated password before storing it should register it before logging. Keep account creation and CLI wiring for the downstream ticket.
+- Add `src/secrets/keychain.ts` and export its public API through `src/secrets/index.ts`. Provide an injectable entry factory behind `getPassword(tenantHost)` and `setPassword(tenantHost, pw)`. Pass exactly `job-applier:<tenant-host>` as the service and use a fixed `job-applier` account label because the contract stores one password per host. Callers supply the canonical hostname from the resolved tenant URL. Use the already pinned `@napi-rs/keyring` 2.1.2 `AsyncEntry` in production so Keychain prompts can leave the Node event loop responsive. [Package API](https://www.npmjs.com/package/@napi-rs/keyring/v/2.1.2)
+- Check platform support when creating the production adapter and load the native binding on the first read or write. Return `null` for a missing entry. Surface backend failures with fixed operation-specific messages and omit raw error causes, since an injected or native backend could echo its input. Keep credentials out of state, CLI results, and adapter log events.
+- Extend the logger from SRI-30 (`9c71edf`) with `Logger.addSecret` for literal credential redaction. Register a password before a write and before returning a successful read. Callers that handle a newly generated password before storing it should register it before logging. Keep account creation and CLI wiring for the downstream ticket.
 - Add `src/secrets/password.ts` with `generateTenantPassword()`. Use `crypto.randomInt` for each of 20 characters from an ASCII alphabet of uppercase, lowercase, digits and common symbols. Regenerate any candidate missing a class. This samples uniformly from strings that meet the policy.
 
 ## Verification
@@ -16,4 +16,4 @@
 ## Risks
 
 - A locked or unavailable Keychain can fail independently of a missing entry. Keep those outcomes distinct and exercise both via the fake. The opt-in smoke test may require access to the login Keychain.
-- The existing logger's redactor applies word boundaries and URL cleanup. Treat registration as a backstop and keep secrets out of event construction, errors, state, and results. Use synthetic credentials throughout the tests.
+- Treat logger registration as a backstop and keep secrets out of event construction, errors, state, and results. Use synthetic credentials throughout the tests.
