@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
 import { appendFile, chmod, link, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as atomicFiles from '../../../src/home/atomic.ts';
 import { ensureHome } from '../../../src/home/layout.ts';
 import type { HomePaths } from '../../../src/home/layout.ts';
 import { applicationProfileFingerprint } from '../../../src/profile/fingerprint.ts';
@@ -23,12 +23,16 @@ let home: HomePaths;
 let store: ApplicationStore;
 
 beforeEach(async () => {
-  home = await ensureHome(await mkdtemp(path.join(tmpdir(), 'ja-store-')));
+  const root = await mkdtemp(path.join(tmpdir(), 'ja-store-'));
+  // Run locks live under the user's home directory: point it at the temp tree.
+  vi.stubEnv('HOME', root);
+  home = await ensureHome(path.join(root, '.job-applier'));
   store = new ApplicationStore(home, { now: () => now });
 });
 afterEach(async () => {
   vi.restoreAllMocks();
-  await rm(home.root, { recursive: true, force: true });
+  vi.unstubAllEnvs();
+  await rm(path.dirname(home.root), { recursive: true, force: true });
 });
 
 it('creates, updates, and reloads private versioned state with value-free field and result records', async () => {
@@ -261,7 +265,7 @@ it('appends only approved audit keys and prunes only old finished evidence outsi
   await writeFile(store.paths('b'.repeat(64)).state, 'invalid', { mode: 0o600 });
   await mkdir(store.paths('c'.repeat(64)).directory, { mode: 0o700 });
   await symlink(paths.state, store.paths('c'.repeat(64)).state);
-  const release = await acquireApplicationLock(home, 'jobs.example.test', 'dry-run');
+  const release = await acquireApplicationLock('jobs.example.test', 'dry-run');
   try {
     expect(await store.prune(cutoff)).toEqual([]);
   } finally {
@@ -301,6 +305,14 @@ it('removes a short audit write and keeps earlier records', async () => {
   await expect(appendAudit(home, audit)).rejects.toThrow('Incomplete audit log append');
   expect(log?.fd).toBe(-1);
   expect(await readFile(auditPath, 'utf8')).toBe(first);
+});
+
+it('syncs the directory of a new audit log without failing the append', async () => {
+  const sync = vi.spyOn(atomicFiles, 'syncDir').mockRejectedValueOnce(new Error('unsupported'));
+  const audit = { appId, ats: target.ats, jobId: target.jobId, timestamp: now.toISOString(), outcome: 'error' } as const;
+  await appendAudit(home, audit);
+  await appendAudit(home, audit);
+  expect(sync).toHaveBeenCalledExactlyOnceWith(home.root);
 });
 
 it('drops a partial record left by a crash and serializes concurrent appends', async () => {
@@ -343,17 +355,18 @@ it('propagates unexpected prune read and locking failures', async () => {
   await expect(store.prune(cutoff)).rejects.toThrow('private application directory');
 });
 
-it('preserves evidence on a host with an invalid owner record while pruning other hosts', async () => {
+it('preserves evidence on a locked host while pruning other hosts', async () => {
   await store.create(input);
   await store.update(appId, { finished: true });
   const other = await store.create({ ...input, target: {
     ...target, jobId: '801', applyUrl: 'https://other.example.test/',
   } });
   await store.update(other.appId, { finished: true });
-  const host = new URL(target.applyUrl).hostname;
-  await (await acquireApplicationLock(home, host, 'dry-run'))();
-  const key = createHash('sha256').update(host).digest('hex');
-  await writeFile(path.join(home.root, 'locks', `host-${key}.lock`), '{', { mode: 0o600 });
-  expect(await store.prune(new Date('2026-01-03T00:00:00Z'))).toEqual([other.appId]);
+  const release = await acquireApplicationLock(new URL(target.applyUrl).hostname, 'dry-run');
+  try {
+    expect(await store.prune(new Date('2026-01-03T00:00:00Z'))).toEqual([other.appId]);
+  } finally {
+    await release();
+  }
   expect((await store.load(appId))?.finished).toBe(true);
 });

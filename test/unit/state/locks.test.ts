@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ensureHome, homePaths } from '../../../src/home/layout.ts';
+import { ensureHome } from '../../../src/home/layout.ts';
 import type { HomePaths } from '../../../src/home/layout.ts';
 import { acquireApplicationLock, ApplicationLockBusy } from '../../../src/state/index.ts';
 import type { RunMode } from '../../../src/types.ts';
@@ -13,7 +13,6 @@ import type { RunMode } from '../../../src/types.ts';
 const run = promisify(execFile);
 const moduleRoot = new URL('../../../src/', import.meta.url);
 const lockUrl = new URL('state/index.ts', moduleRoot).href;
-const homeUrl = new URL('home/layout.ts', moduleRoot).href;
 const firstHost = 'first.example.test';
 const secondHost = 'second.example.test';
 let home: HomePaths;
@@ -35,10 +34,9 @@ async function otherProcess(hostname: string, mode: RunMode, contenderFinished =
     import { existsSync, writeFileSync } from 'node:fs';
     import { setTimeout } from 'node:timers/promises';
     import { acquireApplicationLock, ApplicationLockBusy } from ${JSON.stringify(lockUrl)};
-    import { homePaths } from ${JSON.stringify(homeUrl)};
-    const [root, hostname, mode, contenderFinished] = process.argv.slice(1);
+    const [hostname, mode, contenderFinished] = process.argv.slice(1);
     try {
-      await acquireApplicationLock(homePaths(root), hostname, mode);
+      await acquireApplicationLock(hostname, mode);
       while (contenderFinished && !existsSync(contenderFinished)) await setTimeout(10);
       console.log(process.pid);
       process.exit(0);
@@ -47,56 +45,46 @@ async function otherProcess(hostname: string, mode: RunMode, contenderFinished =
       if (contenderFinished) writeFileSync(contenderFinished, '', { mode: 0o600 });
       console.log('busy');
     }
-  `, '--', home.root, hostname, mode, contenderFinished], { cwd: fileURLToPath(moduleRoot), timeout: 10_000 });
+  `, '--', hostname, mode, contenderFinished], { cwd: fileURLToPath(moduleRoot), timeout: 10_000 });
   return stdout.trim();
 }
 
 it('excludes a second process on the same host and allows dry runs on other hosts', async () => {
-  const release = await acquireApplicationLock(home, 'FIRST.EXAMPLE.TEST.', 'dry-run');
+  const release = await acquireApplicationLock('FIRST.EXAMPLE.TEST.', 'dry-run');
   try {
     expect(await otherProcess(firstHost, 'dry-run')).toBe('busy');
-    const unrelated = await acquireApplicationLock(home, secondHost, 'dry-run');
+    const unrelated = await acquireApplicationLock(secondHost, 'dry-run');
     await unrelated();
-    await expect(acquireApplicationLock(home, firstHost, 'dry-run')).rejects.toBeInstanceOf(ApplicationLockBusy);
+    await expect(acquireApplicationLock(firstHost, 'dry-run')).rejects.toBeInstanceOf(ApplicationLockBusy);
   } finally {
     await release();
   }
-  const next = await acquireApplicationLock(home, firstHost, 'dry-run');
+  const next = await acquireApplicationLock(firstHost, 'dry-run');
   await release();
-  await expect(acquireApplicationLock(home, firstHost, 'dry-run')).rejects.toBeInstanceOf(ApplicationLockBusy);
+  await expect(acquireApplicationLock(firstHost, 'dry-run')).rejects.toBeInstanceOf(ApplicationLockBusy);
   await next();
 });
 
 it('refuses live runs across hosts and releases the global lock if the host claim fails', async () => {
   const livePath = path.join(home.root, 'locks', 'live.lock');
-  const release = await acquireApplicationLock(home, firstHost, 'live');
+  const release = await acquireApplicationLock(firstHost, 'live');
   try {
     expect(JSON.parse(await readFile(livePath, 'utf8'))).toEqual({ pid: process.pid });
     expect((await stat(livePath)).mode & 0o777).toBe(0o600);
     expect(await otherProcess(secondHost, 'live')).toBe('busy');
-    const dry = await acquireApplicationLock(home, secondHost, 'dry-run');
+    const dry = await acquireApplicationLock(secondHost, 'dry-run');
     await dry();
   } finally {
     await release();
   }
   await expect(stat(livePath)).rejects.toMatchObject({ code: 'ENOENT' });
-  const dry = await acquireApplicationLock(home, firstHost, 'dry-run');
+  const dry = await acquireApplicationLock(firstHost, 'dry-run');
   try {
-    await expect(acquireApplicationLock(home, firstHost, 'live')).rejects.toBeInstanceOf(ApplicationLockBusy);
-    const live = await acquireApplicationLock(home, secondHost, 'live');
+    await expect(acquireApplicationLock(firstHost, 'live')).rejects.toBeInstanceOf(ApplicationLockBusy);
+    const live = await acquireApplicationLock(secondHost, 'live');
     await live();
   } finally {
     await dry();
-  }
-});
-
-it('refuses a second live run that uses a different state directory', async () => {
-  const other = await ensureHome(path.join(path.dirname(home.root), 'other'));
-  const release = await acquireApplicationLock(other, firstHost, 'live');
-  try {
-    expect(await otherProcess(secondHost, 'live')).toBe('busy');
-  } finally {
-    await release();
   }
 });
 
@@ -112,8 +100,8 @@ it('reclaims a dead process owner and grants only one concurrent stale claim', a
   expect(Number(children.find((result) => result !== 'busy'))).toBeGreaterThan(0);
 
   const contenders = await Promise.allSettled([
-    acquireApplicationLock(home, firstHost, 'live'),
-    acquireApplicationLock(home, firstHost, 'live'),
+    acquireApplicationLock(firstHost, 'live'),
+    acquireApplicationLock(firstHost, 'live'),
   ]);
   expect(contenders.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
   for (const candidate of contenders) {
@@ -124,23 +112,26 @@ it('reclaims a dead process owner and grants only one concurrent stale claim', a
   }
 });
 
-it('fails closed for unreadable records and live or unprobeable PIDs', async () => {
-  await expect(acquireApplicationLock(homePaths(path.join(home.root, 'missing')), firstHost, 'live'))
-    .rejects.toMatchObject({ code: 'ENOENT' });
+it('lets the kernel guard decide ownership, whatever a leftover record says', async () => {
   const livePath = path.join(home.root, 'locks', 'live.lock');
-  const release = await acquireApplicationLock(home, firstHost, 'live');
-  await release();
-  await writeFile(livePath, '{"pid":0}', { mode: 0o600 });
-  await expect(acquireApplicationLock(home, firstHost, 'live')).rejects.toThrow('Invalid application lock owner');
-  await writeFile(livePath, JSON.stringify({ pid: process.pid }));
-  await (await acquireApplicationLock(home, firstHost, 'live'))();
-  await writeFile(livePath, JSON.stringify({ pid: process.ppid }), { mode: 0o600 });
-  await expect(acquireApplicationLock(home, firstHost, 'live')).rejects.toThrow('owner is still alive');
-  const probe = vi.spyOn(process, 'kill');
-  probe.mockImplementationOnce(() => { throw Object.assign(new Error('denied'), { code: 'EPERM' }); });
-  await expect(acquireApplicationLock(home, firstHost, 'live')).rejects.toThrow('owner is still alive');
-  probe.mockImplementationOnce(() => { throw Object.assign(new Error('probe failed'), { code: 'EINVAL' }); });
-  await expect(acquireApplicationLock(home, firstHost, 'live')).rejects.toThrow('probe failed');
-  await expect(acquireApplicationLock(home, 'bad/host', 'dry-run')).rejects.toThrow('Invalid application hostname');
-  await expect(acquireApplicationLock(home, '', 'dry-run')).rejects.toThrow('Invalid application hostname');
+  await (await acquireApplicationLock(firstHost, 'live'))();
+  for (const record of ['{', JSON.stringify({ pid: process.ppid })]) {
+    await writeFile(livePath, record, { mode: 0o600 });
+    const release = await acquireApplicationLock(firstHost, 'live');
+    expect(JSON.parse(await readFile(livePath, 'utf8'))).toEqual({ pid: process.pid });
+    await release();
+  }
+});
+
+it('releases the guard when the record cannot be written, and rejects invalid hosts', async () => {
+  await (await acquireApplicationLock(firstHost, 'live'))();
+  const livePath = path.join(home.root, 'locks', 'live.lock');
+  await mkdir(livePath);
+  await expect(acquireApplicationLock(firstHost, 'live')).rejects.toMatchObject({ code: expect.stringMatching(/^E/) });
+  await rm(livePath, { recursive: true });
+  await (await acquireApplicationLock(firstHost, 'live'))();
+  vi.stubEnv('HOME', path.join(home.root, 'missing'));
+  await expect(acquireApplicationLock(firstHost, 'live')).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(acquireApplicationLock('bad/host', 'dry-run')).rejects.toThrow('Invalid application hostname');
+  await expect(acquireApplicationLock('', 'dry-run')).rejects.toThrow('Invalid application hostname');
 });

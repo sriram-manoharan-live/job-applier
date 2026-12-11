@@ -12,7 +12,7 @@ export interface AtomicDeps {
   syncDir: (dir: string) => Promise<void>;
 }
 
-async function syncDir(dir: string): Promise<void> {
+export async function syncDir(dir: string): Promise<void> {
   const dirHandle = await open(dir, 'r');
   try {
     await dirHandle.sync();

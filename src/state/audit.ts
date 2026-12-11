@@ -4,6 +4,7 @@ import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { tryLock } from 'fs-native-extensions';
 import { z } from 'zod';
+import { syncDir } from '../home/atomic.ts';
 import type { HomePaths } from '../home/layout.ts';
 import { openPrivateFile } from './files.ts';
 import { appIdSchema, applicationId, atsName, jobId, timestamp, validate } from './schema.ts';
@@ -44,6 +45,8 @@ export async function appendAudit(home: HomePaths, entry: AuditEntry): Promise<v
         throw new Error('Incomplete audit log append');
       }
       await file.sync();
+      // A new log also needs its directory entry on disk; best-effort, as for atomic writes.
+      if (end === 0) await syncDir(home.root).catch(() => undefined);
     } finally {
       await file.close();
     }

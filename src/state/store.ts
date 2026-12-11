@@ -198,7 +198,7 @@ export class ApplicationStore {
       const state = await this.loadForPrune(appId);
       if (!isPrunable(state, cutoff)) continue;
       const hostname = new URL(state.target.applyUrl).hostname;
-      const release = await acquireApplicationLock(this.home, hostname, 'dry-run').catch((error: unknown) => {
+      const release = await acquireApplicationLock(hostname, 'dry-run').catch((error: unknown) => {
         if (error instanceof ApplicationLockBusy) return undefined;
         throw error;
       });
