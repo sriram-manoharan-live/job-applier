@@ -3,13 +3,10 @@ import { matchOption, type MatchOptionSettings } from '../../fill/match/index.ts
 import { attempt, matchReason, normalize, settles, skipped, timeoutOf, verified, type FillContext } from '../../fill/primitives/core.ts';
 import { fillCheckbox, fillCombobox, fillRadio, fillSplitDate } from '../../fill/primitives/index.ts';
 import type { FieldStatus } from '../../types.ts';
-import { byId, common, locate, type Root, type Selector } from './selectors.ts';
+import { byId, common, locate, within, type Root } from './selectors.ts';
 
 /** Workday's controls, on the generic primitives. A `container` is the field's `formField-*` element. */
 const dateParts = { month: byId('dateSectionMonth-input'), year: byId('dateSectionYear-input') } as const;
-
-const within = (container: Locator, { automationId }: Selector): Locator =>
-  container.locator(`[data-automation-id="${automationId}"]`).first();
 
 export interface PromptField extends MatchOptionSettings {
   key: string;

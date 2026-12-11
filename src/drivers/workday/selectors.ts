@@ -27,6 +27,10 @@ export function locate(root: Root, { automationId, role, name }: Selector): Loca
   return found.or(fallback).first();
 }
 
+/** The first element with the automation id inside a field's container. */
+export const within = (container: Locator, { automationId }: Selector): Locator =>
+  container.locator(`[data-automation-id="${automationId}"]`).first();
+
 /** Every element with the automation id (the error messages of a page). */
 export const locateAll = (root: Root, { automationId }: Selector): Locator =>
   root.locator(`[data-automation-id="${automationId}"]`);
@@ -42,5 +46,5 @@ export const common = {
 } as const satisfies Record<string, Selector>;
 
 /** Every field sits in a `formField-<id>` container next to its label and error. */
-export const fieldContainer = (id: string): Selector => byId(`formField-${id}`);
 export const containerPrefix = 'formField-';
+export const fieldContainer = (id: string): Selector => byId(containerPrefix + id);

@@ -30,8 +30,8 @@ export async function currentStep(
 ): Promise<WorkdayStep> {
   let visible: WorkdayStep[] = [];
   await settles(ctx, async () => {
-    visible = [];
-    for (const step of steps) if (await locate(root, step.marker).isVisible()) visible.push(step);
+    const shown = await Promise.all(steps.map((step) => locate(root, step.marker).isVisible()));
+    visible = steps.filter((_, at) => shown[at]);
     return visible.length > 0;
   });
   const [only, ...others] = visible;
@@ -124,9 +124,11 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
       return;
     }
     const context: StepContext = { root, fill: { guard: ctx.guard, step: step.name }, profile };
-    let result = await step.fill(context);
+    // The page may answer Next with errors: fill again (filling is idempotent) and give it one more go.
+    let fields: FieldStatus[] | undefined;
     let outcome: Advance | undefined;
-    for (let attempt = 0; attempt < 2 && outcome?.kind !== 'advanced'; attempt++) {
+    for (let attempt = 0; outcome?.kind !== 'advanced' && attempt < 2; attempt++) {
+      const result = await step.fill(context);
       if ('questions' in result) {
         yield { kind: 'needs-input', step: step.name, questions: result.questions };
         return;
@@ -135,13 +137,12 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
         yield { kind: 'blocked', ...result.blocked };
         return;
       }
-      yield { kind: 'filled', step: step.name, fields: result.fields };
+      fields = result.fields;
+      yield { kind: 'filled', step: step.name, fields };
       outcome = await advance(root, step, navigation);
-      if (outcome.kind === 'errors' && attempt === 0) result = await step.fill(context);
     }
     if (outcome?.kind === 'errors') {
-      const { fields } = result as { fields: FieldStatus[] };
-      yield { kind: 'filled', step: step.name, fields: withErrors(fields, outcome.errors, step.name) };
+      yield { kind: 'filled', step: step.name, fields: withErrors(fields!, outcome.errors, step.name) };
       yield { kind: 'review', step: step.name };
       return;
     }

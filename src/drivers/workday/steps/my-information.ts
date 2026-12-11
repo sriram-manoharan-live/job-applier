@@ -3,7 +3,7 @@ import type { OptionDomain } from '../../../fill/match/index.ts';
 import { fillText } from '../../../fill/primitives/index.ts';
 import { normalizeQuestionKey, type Profile } from '../../../profile/index.ts';
 import type { FieldStatus, PendingQuestion } from '../../../types.ts';
-import { byId, common, fieldContainer, locate, type Selector } from '../selectors.ts';
+import { byId, common, fieldContainer, locate, within, type Selector } from '../selectors.ts';
 import { fillChoice, fillDropdown, fillPrompt } from '../widgets.ts';
 import type { StepContext, StepFill, WorkdayStep } from './types.ts';
 
@@ -76,7 +76,7 @@ async function fillField(
   const { key, domain } = field;
   const status = field.kind === 'text' ? await fillText(fill, { key, input: control, value: value as string })
     : field.kind === 'prompt' ? await fillPrompt(fill, root, {
-      key, trigger: control, selected: container.locator(`[data-automation-id="${common.selectedItem.automationId}"]`).first(), value: value as string,
+      key, trigger: control, selected: within(container, common.selectedItem), value: value as string,
     })
     : field.kind === 'dropdown' ? await fillDropdown(fill, root, { key, button: control, value, domain })
     : await fillChoice(fill, { key, container, value });
