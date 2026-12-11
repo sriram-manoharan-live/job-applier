@@ -1,5 +1,6 @@
 import type { Frame, Locator, Page } from 'playwright';
 import { getProfileValue, matchQuestion, mergeSynonyms, defaultTables } from '../../fill/match/index.ts';
+import { normalize } from '../../fill/primitives/core.ts';
 import { normalizeQuestionKey } from '../../profile/normalize.ts';
 import type { Profile } from '../../profile/index.ts';
 import type { PendingQuestion } from '../../types.ts';
@@ -28,7 +29,6 @@ export interface Entry {
 
 const tables = mergeSynonyms(defaultTables, synonymData);
 
-const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** Ashby shows one "Name" field; the profile keeps the two halves. */
 const fullNameKeys = new Set(['name', 'full name']);
@@ -49,7 +49,7 @@ const optionSelectors: Partial<Record<Kind, string>> = {
 
 async function optionsOf(node: Locator, kind: Kind): Promise<string[]> {
   const selector = optionSelectors[kind];
-  return selector ? (await node.locator(selector).allInnerTexts()).map(squash) : [];
+  return selector ? (await node.locator(selector).allInnerTexts()).map(normalize) : [];
 }
 
 /** The resume is a file path, from the profile or from a saved answer to a "Resume" question. */
@@ -79,7 +79,7 @@ export async function scan(root: Root, profile: Profile): Promise<Entry[]> {
     const title = node.locator(selectors.title);
     // A section heading or note can share the entry class; only a titled entry is a question.
     if (await title.count() === 0) continue;
-    const label = squash(await title.first().innerText());
+    const label = normalize(await title.first().innerText());
     const kind = await kindOf(node);
     entries.push({
       index, label, key: normalizeQuestionKey(label), kind,

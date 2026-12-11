@@ -33,6 +33,8 @@ export function createAshbyDriver(
     settleMs = 500, refills = 3,
   }: AshbyOptions = {},
 ): AtsDriver {
+  const nodeOf = (root: Root, entry: Entry): Locator => root.locator(selectors.entry).nth(entry.index);
+
   /**
    * One pass over the questions in `entries` order, filling each from the profile. Each
    * question's state is taken right after its own fill, so a write that lands later shows.
@@ -42,7 +44,7 @@ export function createAshbyDriver(
     const statuses: FieldStatus[] = [];
     const prints: string[] = [];
     for (const entry of entries) {
-      const node = root.locator(selectors.entry).nth(entry.index);
+      const node = nodeOf(root, entry);
       statuses.push(await fillEntry(fillContext, node, entry));
       prints.push(await fingerprintOf(node));
     }
@@ -58,7 +60,7 @@ export function createAshbyDriver(
     const { statuses, prints: expected } = await pass(ctx, root, entries);
     for (let round = 0; ; round++) {
       await root.waitForTimeout(settleMs);
-      const now = await Promise.all(entries.map((entry) => fingerprintOf(root.locator(selectors.entry).nth(entry.index))));
+      const now = await Promise.all(entries.map((entry) => fingerprintOf(nodeOf(root, entry))));
       const changed = entries.flatMap((_, index) => now[index] === expected[index] ? [] : [index]);
       if (changed.length === 0) return statuses;
       if (round === refills) {

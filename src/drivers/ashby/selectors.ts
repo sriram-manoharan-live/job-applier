@@ -1,5 +1,6 @@
 // Every selector the Ashby driver depends on, in one place: a refresh against the live page
 // (SRI-57) edits only this file. They describe the rendered DOM, which the server never sends (Q7).
+const yesNo = '.ashby-application-form-boolean';
 export const selectors = {
   /** The entry of one question; the first visible one is the driver's render signal. */
   entry: '.ashby-application-form-field-entry',
@@ -7,8 +8,8 @@ export const selectors = {
   /** The title of a required question carries this class. */
   requiredTitle: '.ashby-application-form-question-title._required',
   /** The yes/no pair: two buttons, the chosen one has `aria-pressed="true"`. */
-  yesNo: '.ashby-application-form-boolean',
-  yesNoButton: '.ashby-application-form-boolean button',
+  yesNo,
+  yesNoButton: `${yesNo} button`,
   /** Where the accepted resume's file name shows. */
   fileName: '.ashby-application-form-file-name',
   /** Where the chosen place shows (the location input itself is cleared on commit). */
