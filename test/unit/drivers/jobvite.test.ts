@@ -13,7 +13,7 @@ describe('Jobvite driver', () => {
   it('recognizes hosted Jobvite URLs only', () => {
     expect(jobvite.ats).toBe('jobvite');
     expect(jobvite.matches(new URL('https://jobs.jobvite.com/opentrons/job/abc/apply'))).toBe(true);
-    expect(jobvite.matches(new URL('https://example.com/?p=job/abc/apply'))).toBe(false);
+    expect(jobvite.matches(new URL('https://careers.example.org/?p=job/abc/apply'))).toBe(false);
   });
 
   it('declares the send control as a submit action', () => {

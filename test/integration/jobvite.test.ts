@@ -213,9 +213,70 @@ describe('the Jobvite driver', () => {
     expect(run).toMatchObject({ kind: 'review', step: 'review' });
     expect(found).toHaveReturnedWith(expect.any(Promise));
     expect(await found.mock.results[0]!.value).toMatchObject({ kind: 'detected', ats: 'jobvite', via: 'frame' });
-    expect((await statuses())['first name']).toBe('filled');
-    expect((await statuses()).resume).toBe('filled');
+    // Every field the hosted page fills is read and filled through the frame, under the same keys.
+    const hostedStatuses = await statuses();
+    await apply(engineDeps());
+    expect(hostedStatuses).toEqual(await statuses());
+    expect(Object.values(hostedStatuses).filter((status) => status === 'filled')).toHaveLength(21);
     expect(posts()).toEqual([]);
+  });
+
+  it('writes the values into the iframe, not the company page', async () => {
+    const page = await newPage();
+    await page.goto(server().url('/jobvite/embed.html?p=job/job1/apply'));
+    const frame = await (await page.waitForSelector('iframe')).contentFrame();
+    await frame!.waitForSelector('form.jv-form');
+    const guard = createActionGuard({ mode: 'dry-run', logger: { warn: () => undefined }, dangerousActions: jobvite.dangerousActions });
+    const context: RunContext = {
+      page, frame: frame!, guard, target: target(), mode: 'dry-run', appId, profile: parseProfile(profileData(), profilePath()),
+    };
+    const results = [];
+    for await (const result of jobvite.steps(context)) results.push(result.kind);
+    expect(results).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(page.frames()).toContain(frame);
+    expect(await frame!.locator('#first').inputValue()).toBe('Zebulon');
+    expect(await frame!.locator('#sponsor').inputValue()).toBe('no');
+    expect(await frame!.getByTestId('resume-name').textContent()).toBe('resume.pdf');
+  });
+
+  it('asks for a required field the profile leaves empty, then fills it from the saved answer', async () => {
+    const html = await readFile(new URL('../fixtures/jobvite/apply.html', import.meta.url), 'utf8');
+    server().route('GET', '/jobvite/website.html', (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        .end(html.replace('<label for="website">Website</label>', '<label for="website">Website <span class="jv-required">*</span></label>'));
+    });
+    const stepsWith = async (data: Record<string, unknown>) => {
+      const page = await newPage();
+      await page.goto(server().url('/jobvite/website.html'));
+      const guard = createActionGuard({ mode: 'dry-run', logger: { warn: () => undefined } });
+      const context: RunContext = { page, guard, target: target(), mode: 'dry-run', appId, profile: parseProfile(data, profilePath()) };
+      const results = [];
+      for await (const result of jobvite.steps(context)) results.push(result);
+      return { page, results };
+    };
+
+    const links = { linkedin: 'https://linkedin.example.com/in/zq' };
+    const missing = await stepsWith(profileData({ links }));
+    expect(missing.results.map(({ kind }) => kind)).toEqual(['filled', 'needs-input']);
+    expect(missing.results[1]).toMatchObject({
+      step: 'questions', questions: [{ key: 'website', label: 'Website', type: 'text', required: true }],
+    });
+
+    const answered = await stepsWith(profileData({ links, answers: { website: 'https://zq.example.com' } }));
+    expect(answered.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(await answered.page.locator('#website').inputValue()).toBe('https://zq.example.com');
+  });
+
+  it('asks again for a required question whose saved answer fits none of its options', async () => {
+    const page = await newPage();
+    await page.goto(hostedUrl('?unknown=1'));
+    const guard = createActionGuard({ mode: 'dry-run', logger: { warn: () => undefined } });
+    const data = profileData({ answers: { 'how did you hear about this job': 'Billboard' } });
+    const context: RunContext = { page, guard, target: target(), mode: 'dry-run', appId, profile: parseProfile(data, profilePath()) };
+    const results = [];
+    for await (const result of jobvite.steps(context)) results.push(result);
+    expect(results.map(({ kind }) => kind)).toEqual(['filled', 'needs-input']);
+    expect(results[1]).toMatchObject({ questions: [{ key: 'how did you hear about this job', required: true }] });
   });
 
   it('resolves the company-site embed to the hosted page and fills it to review', async () => {
