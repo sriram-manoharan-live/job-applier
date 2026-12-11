@@ -1,26 +1,130 @@
 import { parseArgs } from 'node:util';
+import { isDryRun, loadProfile, defaultProfilePath } from '../profile/index.ts';
+import type { Profile } from '../profile/index.ts';
+import { stringLeaves } from '../log/index.ts';
+import { createRedactor } from '../log/redact.ts';
 import { formatVersion } from '../version.ts';
+import { startHome } from '../home/startup.ts';
+import { commandRegistry } from './commands/index.ts';
+import type { CommandContext, CommandHandler, CommandOutcome } from './commands/types.ts';
+import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
+import type { CliResult } from './result.ts';
 
-const USAGE = 'usage: apply [--version]\n';
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application\n  capture <url>          Capture a job page\n  prune --older-than <d> Remove old captures\n\nOptions: --profile <path> --json --live --version --help\n`;
+const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
+const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture']);
 
-type Sink = { write(s: string): unknown };
+export interface MainDependencies {
+  start?: () => Promise<unknown>;
+  load?: (profilePath: string) => Promise<Profile>;
+  registry?: Partial<Record<keyof typeof commandRegistry, CommandHandler>>;
+  version?: () => string;
+}
+
+function parse(argv: string[]) {
+  return parseArgs({
+    args: argv,
+    options: {
+      help: { type: 'boolean' },
+      version: { type: 'boolean' },
+      json: { type: 'boolean' },
+      live: { type: 'boolean' },
+      profile: { type: 'string' },
+      'older-than': { type: 'string' },
+    },
+    allowPositionals: true,
+    strict: true,
+  });
+}
+
+function selectCommand(positionals: string[]): { name: keyof typeof commandRegistry; args: string[] } {
+  if (!positionals.length) throw new Error('a command or URL is required');
+  const first = positionals[0]!;
+  if (COMMANDS.has(first)) {
+    return { name: first as keyof typeof commandRegistry, args: positionals.slice(1) };
+  }
+  // The executable itself is `apply`, so a bare first positional is the URL shorthand.
+  return { name: 'apply', args: positionals };
+}
+
+function validateCommand(name: keyof typeof commandRegistry, args: string[], olderThan: string | undefined): void {
+  if (REQUIRED_ONE.has(name) && args.length !== 1) throw new Error(`${name} requires exactly one URL or appId`);
+  if (name === 'apply') {
+    if (args.length !== 1) throw new Error('apply requires exactly one http(s) URL');
+    if (!/^https?:\/\//i.test(args[0]!)) throw new Error('apply requires exactly one http(s) URL');
+  }
+  if (name === 'capture' && !/^https?:\/\//i.test(args[0]!))
+    throw new Error('capture requires exactly one http(s) URL');
+  if (name === 'status' && args.length > 1) throw new Error('status accepts at most one appId');
+  if (name === 'prune') {
+    if (args.length) throw new Error('prune does not accept positional arguments');
+    if (olderThan === undefined || !/^\d+(?:\.\d+)?$/.test(olderThan))
+      throw new Error('prune requires --older-than <d>');
+  } else if (olderThan !== undefined) throw new Error('--older-than is only valid with prune');
+}
+
+function resultFor(outcome: CommandOutcome, mode: CommandContext['mode']): CliResult {
+  const result: CliResult = {
+    appId: outcome.appId ?? null,
+    status: outcome.kind,
+    mode,
+    step: outcome.step,
+    exitCode: OUTCOME_EXIT_CODE[outcome.kind],
+    screenshotDir: outcome.screenshotDir ?? null,
+  };
+  if (outcome.pendingQuestions !== undefined) result.pendingQuestions = outcome.pendingQuestions;
+  if (outcome.blocked !== undefined) result.blocked = outcome.blocked;
+  return result;
+}
 
 export async function main(
   argv: string[],
-  out: Sink = process.stdout,
-  err: Sink = process.stderr,
+  out: { write(s: string): unknown } = process.stdout,
+  err: { write(s: string): unknown } = process.stderr,
+  deps: MainDependencies = {},
 ): Promise<number> {
-  let values;
+  let redactor = createRedactor();
+  let sensitiveValues: string[] = [];
+  let mode: CommandContext['mode'] = 'dry-run';
+  let json = argv.includes('--json');
   try {
-    ({ values } = parseArgs({ args: argv, options: { version: { type: 'boolean' } } }));
-  } catch (e) {
-    err.write(`${(e as Error).message}\n${USAGE}`);
+    await (deps.start ?? (() => startHome()))();
+    const parsed = parse(argv);
+    json = parsed.values.json === true;
+    if (parsed.values.help) { out.write(USAGE); return 0; }
+    if (parsed.values.version) { out.write(`${(deps.version ?? formatVersion)()}\n`); return 0; }
+
+    const selected = selectCommand(parsed.positionals);
+    validateCommand(selected.name, selected.args, parsed.values['older-than']);
+    const profilePath = parsed.values.profile ?? defaultProfilePath();
+    sensitiveValues = [profilePath];
+    redactor = createRedactor(sensitiveValues);
+    const profile = await (deps.load ?? loadProfile)(profilePath);
+    sensitiveValues.push(...stringLeaves(profile));
+    redactor = createRedactor(sensitiveValues);
+    // A dummy profile is unconditionally dry-run, including when --live is supplied.
+    mode = isDryRun(profile) ? 'dry-run' : parsed.values.live ? 'live' : 'dry-run';
+    const handler = deps.registry?.[selected.name] ?? commandRegistry[selected.name];
+    const context: CommandContext = {
+      command: selected.name,
+      args: selected.args,
+      options: { ...parsed.values, 'older-than': parsed.values['older-than'] },
+      mode,
+      profilePath,
+    };
+    const outcome = await handler(context);
+    const result = redactResult(resultFor(outcome, mode), redactor.text, sensitiveValues);
+    if (json) out.write(`${JSON.stringify(result)}\n`);
+    if (outcome.message) err.write(`${redactText(outcome.message, redactor.text, sensitiveValues)}\n`);
+    return result.exitCode;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'unexpected CLI error';
+    const safeMessage = redactText(message, redactor.text, sensitiveValues);
+    if (json) {
+      const result: CliResult = { appId: null, status: 'error', mode, step: 'cli', exitCode: 1, screenshotDir: null };
+      out.write(`${JSON.stringify(result)}\n`);
+    }
+    err.write(`${safeMessage}\n${json ? '' : USAGE}`);
     return 1;
   }
-  if (values.version) {
-    out.write(`${formatVersion()}\n`);
-    return 0;
-  }
-  err.write(USAGE);
-  return 1;
 }
