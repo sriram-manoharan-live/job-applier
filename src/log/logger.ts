@@ -62,20 +62,30 @@ export function createLogger(options: LoggerOptions): Logger {
     throw new Error(`Unknown log level: ${String(level)}`);
   const redactor = createRedactor(sensitiveValues);
   const secrets = new Set<string>();
+  const encodedSecrets = new Set<string>();
   const addSecret = (value: string): void => {
-    if (value.length > 0) secrets.add(value.normalize("NFC"));
+    if (value.length === 0) return;
+    const normalized = value.normalize("NFC");
+    secrets.add(normalized);
+    encodedSecrets.add(encodeURIComponent(normalized.toWellFormed()));
   };
   const containsSecret = (value: string): boolean => {
     const normalized = value.normalize("NFC");
     for (const secret of secrets) {
       if (normalized.includes(secret)) return true;
     }
+    const encoded = normalized.replace(/%[\da-f]{2}/gi, (escape) => escape.toUpperCase());
+    for (const secret of encodedSecrets) {
+      if (encoded.includes(secret)) return true;
+    }
     return false;
   };
+  const checkSerialized = (value: string): string =>
+    containsSecret(JSON.stringify(value).slice(1, -1)) ? REDACTED : value;
   // String() so a wrong-typed field from untyped callers is logged, not thrown.
   // Raw input is bounded before the regexes run, so one huge message cannot stall the event loop.
   const text = (s: string): string =>
-    containsSecret(s) ? REDACTED : cap(redactor.text(s.slice(0, MAX_TEXT_LENGTH * 4)));
+    containsSecret(s) ? REDACTED : checkSerialized(cap(redactor.text(s.slice(0, MAX_TEXT_LENGTH * 4))));
   // Drop credential-bearing fields before sanitization can reinterpret delimiters.
   const clean = (s: unknown, sanitize: (raw: string) => string): string => {
     const raw = String(s);
@@ -84,7 +94,7 @@ export function createLogger(options: LoggerOptions): Logger {
     return containsSecret(decoded) ? REDACTED : sanitizeUrlsInText(decoded);
   };
   const free = (s: unknown): string => text(clean(s, sanitizeUrlsInText));
-  const path = (s: string): string => containsSecret(s) ? REDACTED : cap(redactor.path(s));
+  const path = (s: string): string => containsSecret(s) ? REDACTED : checkSerialized(cap(redactor.path(s)));
   let sinkFailed = false;
 
   const emit = (lvl: LogLevel, event: LogEvent): void => {

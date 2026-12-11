@@ -178,6 +178,17 @@ describe("redaction in context", () => {
     expect(JSON.parse(sink.lines[0]!)).toMatchObject({ url: REDACTED, msg: REDACTED });
   });
 
+  it("redacts encoded credentials adjacent to invalid bytes and credentials formed by JSON escaping", () => {
+    const sink = memorySink();
+    const logger = createLogger({ sink });
+    logger.addSecret("FixturePassword9#");
+    logger.addSecret("Fixture\\nPassword9!");
+    logger.info({ step: "open", msg: "FixturePassword9%23%FF" });
+    logger.info({ step: "open", msg: "Fixture\nPassword9!" });
+    expect(sink.lines.map((line) => JSON.parse(line).msg)).toEqual([REDACTED, REDACTED]);
+    expect(sink.lines.join("")).not.toContain("Fixture");
+  });
+
   it("cleans URLs and encodings in step and fieldKey too", () => {
     const sink = memorySink();
     createLogger({ sink }).info({
