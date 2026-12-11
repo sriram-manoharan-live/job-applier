@@ -16,7 +16,7 @@
   { "kind": "gender", "members": ["Female", "Woman"] },
 
   { "kind": "country", "members": ["United States", "US", "USA", "United States of America"] },
-  { "kind": "country", "members": ["United Kingdom", "GB", "GBR", "UK", "Great Britain"] },
+  { "kind": "country", "members": ["United Kingdom", "GB", "GBR", "UK"] },
   { "kind": "country", "members": ["Canada", "CA", "CAN"] },
   { "kind": "country", "members": ["Mexico", "MX", "MEX"] },
   { "kind": "country", "members": ["Brazil", "BR", "BRA"] },

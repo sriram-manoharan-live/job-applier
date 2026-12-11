@@ -35,7 +35,7 @@ export function matchOption(
   const classes = holding.filter((c) => kinds.includes(c.kind));
   const folded = (k: string) => classes.some((c) => c.members.has(k));
   // In a domain, a code that is also a word (NO) can't settle between "No" and "Norway": keep both.
-  const isWordToo = holding.some((c) => !kinds.includes(c.kind));
+  const isWordToo = holding.some((c) => !kinds.includes(c.kind) && (c.kind === 'boolean' || c.kind === 'gender'));
   const exact = pick((k) => k === key || (isWordToo && folded(k)));
   return exact.kind === 'none' ? pick(folded) : exact;
 }

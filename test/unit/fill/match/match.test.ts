@@ -72,10 +72,20 @@ describe('matchOption', () => {
   });
 
   it.each([
-    ['C++', 'C'], ['C#', 'C'], ['1.5 years', '15 years'], ['.5', '5'], ['<1 year', '1 year'], ['<5', '>5'],
+    ['C++', 'C'], ['C#', 'C'], ['1.5 years', '15 years'], ['.5', '5'], ['<1 year', '1 year'], ['<5', '>5'], ['>=5 years', '>5 years'],
+    ['\u22655', '>5'], ['-5', '5'], ['\uff0b1', '1'],
   ])('does not read %j as %j', (value, option) => {
     expect(matchOption(value, [option])).toEqual({ kind: 'none' });
     expect(matchOption(value, [option, value])).toMatchObject({ index: 1 });
+  });
+
+  it.each(['country', 'state'] as const)('keeps exact precedence for a shared code in the %s domain', (domain) => {
+    const name = domain === 'country' ? 'Canada' : 'California';
+    expect(matchOption('CA', ['CA', name], { domain })).toMatchObject({ index: 0 });
+  });
+
+  it('does not treat Great Britain as the United Kingdom', () => {
+    expect(matchOption('UK', ['Great Britain'], { domain: 'country' })).toEqual({ kind: 'none' });
   });
 
   it('never reads a yes/no answer as a country or state', () => {
@@ -158,8 +168,19 @@ describe('matchOption', () => {
   it.each(['Mobile number', 'Mobile phone number'])('only gives a mobile to %j', (label) => {
     expect(matchQuestion(label, profileWith({ phoneType: 'Landline' }))).toEqual({ kind: 'unknown' });
     expect(matchQuestion(label, profileWith({ phoneType: 'Cell' }))).toMatchObject({ path: 'contact.phone' });
-    expect(matchQuestion(label, profileWith())).toMatchObject({ path: 'contact.phone' });
+    for (const phoneType of [undefined, '', 'Non-mobile']) {
+      expect(matchQuestion(label, profileWith({ phoneType }))).toEqual({ kind: 'unknown' });
+    }
     expect(matchQuestion('Phone number', profileWith({ phoneType: 'Home' }))).toMatchObject({ kind: 'path' });
+  });
+
+  it('lets a driver map an extra work-authorization field', () => {
+    const path = 'workAuthorization.authorizedIndia';
+    const tables = mergeSynonyms(defaultTables, [{ path, labels: ['Authorized in India?'] }]);
+    const profile = profileWith({
+      workAuthorization: { authorizedUS: true, requiresSponsorship: false, authorizedIndia: false },
+    });
+    expect(matchQuestion('Authorized in India?', profile, tables)).toEqual({ kind: 'path', path });
   });
 
   it('leaves a bare "Address" label to needs-input', () => {

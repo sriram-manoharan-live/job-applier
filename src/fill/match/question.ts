@@ -40,11 +40,11 @@ function matchAnswer(key: string, answers: Profile['answers']): QuestionMatch {
   return { kind: 'answer', answerKey: first };
 }
 
-/** A "mobile number" field must not get a number the profile says is something else. */
+/** A "mobile number" field only gets a number the profile says is a mobile. */
 const wrongPhone = (key: string, path: string, profile: Profile): boolean =>
   path === 'contact.phone' &&
   /\b(mobile|cell)\b/.test(key) &&
-  !/\b(mobile|cell)/i.test(profile.phoneType?.trim() || 'mobile');
+  !/^(mobile|cell)( ?phone)?$/i.test(profile.phoneType?.trim() ?? '');
 
 /** Exact normalized label matching only: no substrings, no scoring, never a best effort. */
 export function matchQuestion(label: string, profile: Profile, tables: MatchTables = defaultTables): QuestionMatch {

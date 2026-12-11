@@ -8,6 +8,11 @@ import synonymData from './data/synonyms.json' with { type: 'json' };
 export const optionKey = (text: string): string =>
   normalizeQuestionKey(
     text
+      .normalize('NFKD') // first, so that full-width signs are seen below
+      .replace(/(?<![\p{L}\p{N}])[-\u2212](?=\p{N})/gu, ' minus ')
+      .replace(/\u2265/g, ' over equal ')
+      .replace(/\u2264/g, ' under equal ')
+      .replace(/=/g, ' equal ')
       .replace(/(?<!\p{L})\.(?=\p{N})/gu, ' point ')
       .replace(/\+/g, ' plus ')
       .replace(/#/g, ' sharp ')
@@ -21,12 +26,16 @@ function isProfilePath(path: string): boolean {
   let schema: z.core.$ZodType = ProfileSchema;
   for (const segment of path.split('.')) {
     while (schema instanceof z.ZodOptional || schema instanceof z.ZodDefault) schema = schema.unwrap();
-    if (!(schema instanceof z.ZodObject) || !Object.hasOwn(schema.shape, segment)) return false;
-    schema = (schema.shape as Record<string, z.core.$ZodType>)[segment] as z.core.$ZodType;
+    if (!(schema instanceof z.ZodObject)) return false;
+    const shape = schema.shape as Record<string, z.core.$ZodType>;
+    // `workAuthorization` takes extra fields (e.g. `authorizedIndia`) through its catchall.
+    const next = Object.hasOwn(shape, segment) ? shape[segment] : schema.def.catchall;
+    if (next === undefined) return false;
+    schema = next;
   }
   while (schema instanceof z.ZodOptional || schema instanceof z.ZodDefault) schema = schema.unwrap();
   // Only single values can fill a field; a section such as `person` or `answers` cannot.
-  return ['string', 'boolean', 'number'].includes(schema._zod.def.type);
+  return ['string', 'boolean', 'number', 'union'].includes(schema._zod.def.type);
 }
 const SynonymsSchema = z.array(
   z.object({ path: z.string().refine(isProfilePath, 'not a profile path'), labels: z.array(Text).min(1) }),
