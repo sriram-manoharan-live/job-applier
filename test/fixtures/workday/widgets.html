@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Workday style widgets (fixture)</title>
+  <style>[hidden] { display: none; }</style>
+</head>
+<body>
+  <div data-automation-id="applyFlowPage">
+    <div data-automation-id="formField-source" data-widget="prompt" data-name="source" data-options="Job board|Company website|Other">
+      <label id="source-label">How Did You Hear About Us?</label>
+      <button type="button" data-automation-id="source" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="source-label">Search</button>
+      <div data-automation-id="selectedItem"></div>
+    </div>
+
+    <div data-automation-id="formField-level" data-widget="dropdown" data-name="level" data-options="Bachelor's Degree|Master's Degree|Doctorate">
+      <label id="level-label">Degree</label>
+      <button type="button" data-automation-id="level" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="level-label">Select One</button>
+    </div>
+    <div data-automation-id="formField-twin" data-widget="dropdown" data-name="twin" data-options="Senior Engineer|Senior Engineer">
+      <label id="twin-label">Role</label>
+      <button type="button" data-automation-id="twin" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="twin-label">Select One</button>
+    </div>
+    <div data-automation-id="formField-labelled" data-widget="dropdown" data-name="labelled" data-options="Select One|Full time|Part time" data-aria-suffix=", option">
+      <label id="labelled-label">Schedule</label>
+      <button type="button" data-automation-id="labelled" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="labelled-label">Select One</button>
+    </div>
+    <div data-automation-id="formField-empty" data-widget="dropdown" data-name="empty" data-options="">
+      <label id="empty-label">Nothing here</label>
+      <button type="button" data-automation-id="empty" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="empty-label">Select One</button>
+    </div>
+
+    <div data-automation-id="formField-from" data-widget="date" data-name="from">
+      <label>From</label>
+      <input data-automation-id="dateSectionMonth-input" aria-label="Month" type="text">
+      <input data-automation-id="dateSectionYear-input" aria-label="Year" type="text">
+    </div>
+
+    <div data-automation-id="formField-current" data-widget="checkbox" data-name="current">
+      <label><input type="checkbox" data-automation-id="current"> I currently work here</label>
+    </div>
+
+    <div data-automation-id="formField-remote" data-widget="radio" data-name="remote">
+      <label id="remote-label">Open to remote?</label>
+      <div role="radiogroup" aria-labelledby="remote-label">
+        <label><input type="radio" name="remote" value="yes"> Yes</label>
+        <label><input type="radio" name="remote" value="no"> No</label>
+      </div>
+    </div>
+  </div>
+  <script src="../generic/shims/model.js"></script>
+  <script src="shims/workday.js"></script>
+  <script>window.__workday.wire(document);</script>
+</body>
+</html>
