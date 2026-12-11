@@ -1,0 +1,139 @@
+import type { Frame, Page } from 'playwright';
+import { describe, expect, it } from 'vitest';
+import { atsFromUrl, confirmAts, detect, markers, urlMatches } from '../../../src/detect/index.ts';
+import type { Clock } from '../../../src/net/clock.ts';
+import type { AtsName, AtsTarget } from '../../../src/types.ts';
+
+const greenhouseUrl = 'https://job-boards.greenhouse.io/acme/jobs/123';
+const careersUrl = 'https://careers.example.test/apply';
+const target: AtsTarget = { ats: 'greenhouse', boardToken: 'acme', jobId: '123', applyUrl: greenhouseUrl };
+
+/** Which marker selectors a frame currently matches; may change with the clock. */
+type Dom = () => string[];
+const app = (ats: AtsName) => markers[ats].selectors[0]!;
+const slot = markers.greenhouse.embed![0]!;
+
+function fakeClock(): Clock {
+  let time = 0;
+  return { now: () => time, sleep: async (ms) => { time += ms; } };
+}
+
+interface FrameOptions {
+  url?: string;
+  dom?: Dom;
+  error?: Error;
+  detached?: boolean;
+  closed?: boolean;
+}
+
+function fakeFrame({ url = careersUrl, dom = () => [], error, detached = false, closed = false }: FrameOptions): Frame {
+  return {
+    url: () => url,
+    isDetached: () => detached,
+    page: () => ({ isClosed: () => closed }),
+    locator: (query: string) => ({
+      count: async () => {
+        if (error) throw error;
+        return dom().filter((selector) => query.split(', ').includes(selector)).length;
+      },
+    }),
+  } as unknown as Frame;
+}
+
+function fakePage(url: string, ...frames: Frame[]): Page {
+  return {
+    url: () => url,
+    frames: () => frames,
+    mainFrame: () => frames[0],
+    waitForLoadState: async () => {},
+  } as unknown as Page;
+}
+
+const run = (page: Page, expected?: AtsTarget) =>
+  detect(page, { expected, timeoutMs: 1000, clock: fakeClock() });
+
+describe('URL rule', () => {
+  it('shares the resolver patterns', () => {
+    expect(atsFromUrl(greenhouseUrl)).toBe('greenhouse');
+    expect(atsFromUrl(careersUrl)).toBeUndefined();
+    expect(urlMatches('greenhouse', new URL(greenhouseUrl))).toBe(true);
+    expect(urlMatches('ashby', new URL(greenhouseUrl))).toBe(false);
+  });
+
+  it('has one marker per ATS, keyed by its own name', () => {
+    for (const [name, marker] of Object.entries(markers)) expect(marker.ats).toBe(name);
+  });
+});
+
+describe('detect verdicts', () => {
+  it('falls back to the resolved target when the page URL matches no rule', async () => {
+    const page = fakePage(careersUrl, fakeFrame({ dom: () => [app('ashby')] }));
+
+    expect(await run(page, target)).toMatchObject({ kind: 'mismatch', urlAts: 'greenhouse', domAts: ['ashby'] });
+  });
+
+  it('waits for the expected root when another ATS renders first', async () => {
+    let scans = 0;
+    const page = fakePage(greenhouseUrl, fakeFrame({
+      dom: () => (++scans > 10 ? [app('ashby'), app('greenhouse')] : [app('ashby')]),
+    }));
+
+    expect(await run(page)).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'page' });
+  });
+
+  it('prefers the application in a frame over one in the page', async () => {
+    const frameUrl = 'https://boards.example.test/embed';
+    const page = fakePage(
+      careersUrl,
+      fakeFrame({ dom: () => [app('greenhouse')] }),
+      fakeFrame({ url: frameUrl, dom: () => [app('greenhouse')] }),
+      fakeFrame({ dom: () => [slot] }),
+    );
+
+    expect(await run(page)).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'frame', frameUrl });
+  });
+
+  it('accepts a lone embed slot only at the deadline', async () => {
+    const clock = fakeClock();
+    const page = fakePage(careersUrl, fakeFrame({ dom: () => [slot] }));
+
+    expect(await detect(page, { timeoutMs: 1000, clock })).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'page' });
+    expect(clock.now()).toBe(1000);
+  });
+
+  it('refuses to choose between two ATSes when no URL rule applies', async () => {
+    const page = fakePage(careersUrl, fakeFrame({}), fakeFrame({ dom: () => [app('ashby'), app('jobvite')] }));
+
+    expect(await run(page)).toEqual({
+      kind: 'mismatch', domAts: ['ashby', 'jobvite'], detail: expect.stringContaining('Ashby, Jobvite'),
+    });
+  });
+
+  it('is unsupported once the deadline passes with no marker', async () => {
+    expect(await run(fakePage(careersUrl, fakeFrame({})))).toMatchObject({ kind: 'unsupported' });
+  });
+
+  it('defaults to the system clock', async () => {
+    const page = fakePage(greenhouseUrl, fakeFrame({ dom: () => [app('greenhouse')] }));
+
+    expect(await detect(page)).toMatchObject({ kind: 'detected' });
+  });
+});
+
+describe('frame failures', () => {
+  it.each([
+    ['a detached frame', { error: new Error('boom'), detached: true }],
+    ['a navigating frame', { error: new Error('Execution context was destroyed') }],
+  ])('skips %s', async (_label, options) => {
+    const page = fakePage(careersUrl, fakeFrame({}), fakeFrame(options));
+
+    expect(await confirmAts(page, 'ashby')).toBe(false);
+  });
+
+  it.each([
+    ['an unrelated error', { error: new Error('boom') }],
+    ['a closed page', { error: new Error('Target closed'), detached: true, closed: true }],
+  ])('rethrows %s', async (_label, options) => {
+    await expect(confirmAts(fakePage(careersUrl, fakeFrame(options)), 'ashby')).rejects.toThrow(options.error);
+  });
+});

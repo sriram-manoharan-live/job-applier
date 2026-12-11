@@ -1,0 +1,77 @@
+import { readFile } from 'node:fs/promises';
+import type { Page } from 'playwright';
+import { describe, expect, it } from 'vitest';
+import { confirmAts, detect } from '../../src/detect/index.ts';
+import type { AtsName } from '../../src/types.ts';
+import { useFixtureBrowser } from '../support/browser.ts';
+import { useFixtureServer } from '../support/use-fixture-server.ts';
+
+const urls: Record<AtsName, string> = {
+  workday: 'https://acme.wd5.myworkdayjobs.com/en-US/External/job/Remote/Engineer_R1/apply',
+  greenhouse: 'https://job-boards.greenhouse.io/acme/jobs/123',
+  ashby: 'https://jobs.ashbyhq.com/acme/11111111-2222-3333-4444-555555555555/application',
+  jobvite: 'https://jobs.jobvite.com/acme/job/oAbc1/apply',
+};
+const allAts = Object.keys(urls) as AtsName[];
+
+const server = useFixtureServer();
+const browser = useFixtureBrowser(server);
+
+/** Serves a fixture under a real ATS URL, entirely offline. */
+async function openAs(url: string, fixture: string): Promise<Page> {
+  const page = await browser.newPage();
+  const body = await readFile(new URL(`../fixtures/detect/${fixture}.html`, import.meta.url), 'utf8');
+  await page.context().route('**/*', (route) =>
+    route.request().url() === url ? route.fulfill({ contentType: 'text/html', body }) : route.abort());
+  await page.goto(url);
+  return page;
+}
+
+describe('detect', () => {
+  it.each(allAts)('detects the %s fixture from its marker', async (ats) => {
+    const page = await openAs(urls[ats], ats);
+
+    expect(await detect(page)).toEqual({ kind: 'detected', ats, via: 'page' });
+    for (const other of allAts) expect(await confirmAts(page, other)).toBe(other === ats);
+  });
+
+  it.each([
+    ['third-party-greenhouse', 'greenhouse'],
+    ['third-party-jobvite', 'jobvite'],
+    ['grnhse-embed', 'greenhouse'],
+    ['nested-frame', 'jobvite'],
+  ] as const)('detects the cross-origin frame in %s', async (fixture, ats) => {
+    const { page } = await browser.openFixture(`/detect/${fixture}.html`);
+
+    expect(await detect(page)).toEqual({
+      kind: 'detected', ats, via: 'frame', frameUrl: server().altUrl(`/detect/${ats}.html`),
+    });
+    expect(new URL(page.url()).origin).not.toBe(server().altOrigin);
+    expect(await confirmAts(page, ats)).toBe(true);
+  });
+
+  it('stops with an explanation when a Greenhouse URL serves Ashby markers', async () => {
+    const page = await openAs(urls.greenhouse, 'ashby');
+
+    expect(await detect(page, { timeoutMs: 1500 })).toEqual({
+      kind: 'mismatch',
+      urlAts: 'greenhouse',
+      domAts: ['ashby'],
+      detail: expect.stringMatching(/Greenhouse job \(job-boards\.greenhouse\.io\).*Ashby markers/),
+    });
+  });
+
+  it('reports a page without markers as unsupported', async () => {
+    const { page } = await browser.openFixture('/detect/plain.html');
+
+    expect(await detect(page, { timeoutMs: 500 })).toMatchObject({ kind: 'unsupported' });
+  });
+
+  it('does not trust an ATS URL that shows no marker', async () => {
+    const page = await openAs(urls.greenhouse, 'plain');
+
+    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+      kind: 'unsupported', detail: expect.stringContaining('Greenhouse'),
+    });
+  });
+});
