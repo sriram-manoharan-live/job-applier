@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { domainToASCII } from 'node:url';
 import { tryLock } from 'fs-native-extensions';
@@ -84,7 +85,12 @@ export async function acquireApplicationLock(
   await privateDirectory(dir, true);
   if (mode === 'dry-run') return claim(hostFile);
 
-  const releaseLive = await claim(path.join(dir, 'live.lock'));
+  // JOB_APPLIER_HOME may point at a different state store in each process.
+  const defaultHome = path.join(homedir(), '.job-applier');
+  await privateDirectory(defaultHome, true);
+  const sharedLocks = path.join(defaultHome, 'locks');
+  await privateDirectory(sharedLocks, true);
+  const releaseLive = await claim(path.join(sharedLocks, 'live.lock'));
   try {
     const releaseHost = await claim(hostFile);
     return () => releaseHost().finally(releaseLive);

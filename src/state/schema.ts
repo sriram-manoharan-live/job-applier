@@ -40,9 +40,13 @@ function persistedTarget(target: AtsTarget): AtsTarget {
   for (const key of ['gh_jid', 'p']) {
     const value = url.searchParams.get(key);
     // Only known routing parameters with the expected shape survive.
-    if (value && (key === 'gh_jid'
-      ? target.ats === 'greenhouse' && /^\d+$/.test(value)
-      : target.ats === 'jobvite' && /^job\/[\w-]+\/apply$/.test(value))) route.set(key, value);
+    if (!value) continue;
+    const routeJobId = key === 'gh_jid'
+      ? (target.ats === 'greenhouse' ? /^(\d+)$/.exec(value)?.[1] : undefined)
+      : (target.ats === 'jobvite' ? /^job\/([\w-]+)\/apply$/.exec(value)?.[1] : undefined);
+    if (routeJobId === undefined) continue;
+    if (routeJobId !== target.jobId) throw new Error('Application URL routes to a different job ID');
+    route.set(key, value);
   }
   url.username = '';
   url.password = '';
@@ -57,7 +61,7 @@ export const stateSchema = z.object({
   ats: atsName,
   target: targetSchema.transform(persistedTarget),
   mode,
-  profileFingerprint: z.string().regex(/^p1:[a-f0-9]{16}$/),
+  profileFingerprint: z.string().regex(/^p2:[a-f0-9]{64}$/),
   currentStep: text,
   completedSteps: z.array(text),
   fields: z.array(field),

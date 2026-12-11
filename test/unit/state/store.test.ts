@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
-import { chmod, link, mkdir, mkdtemp, open, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, link, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ensureHome } from '../../../src/home/layout.ts';
 import type { HomePaths } from '../../../src/home/layout.ts';
-import { profileFingerprint } from '../../../src/profile/fingerprint.ts';
-import { ProfileSchema } from '../../../src/profile/schema.ts';
+import { applicationProfileFingerprint } from '../../../src/profile/fingerprint.ts';
+import { parseProfile } from '../../../src/profile/load.ts';
 import * as stateFiles from '../../../src/state/files.ts';
 import {
   acquireApplicationLock, appendAudit, applicationId, ApplicationLockBusy, ApplicationStore, resumePoint,
@@ -14,7 +15,7 @@ import {
 import { syntheticProfile } from '../profile/fixture.ts';
 
 const now = new Date('2026-01-01T00:00:00Z');
-const fingerprint = 'p1:0000000000000001';
+const fingerprint = `p2:${'1'.repeat(64)}`;
 const target = { ats: 'greenhouse', jobId: '101', boardToken: 'fixture', applyUrl: 'https://jobs.example.test/apply' } as const;
 const input = { target, mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'fill' } as const;
 const appId = applicationId(target);
@@ -77,7 +78,7 @@ it('keeps the active checkpoint through a crash and records step completion once
   expect(complete.completedSteps).toEqual(['fill']);
   expect(complete.fields).toEqual([initialFields[1], ...fields]);
   expect(resumePoint(complete, fingerprint, 'dry-run')).toBe('review');
-  expect(() => resumePoint(state, 'p1:0000000000000002', 'dry-run')).toThrow('profile changed');
+  expect(() => resumePoint(state, `p2:${'2'.repeat(64)}`, 'dry-run')).toThrow('profile changed');
   expect(() => resumePoint(state, fingerprint, 'live')).toThrow('run mode changed');
   await expect(store.update(appId, { currentStep: 'fill' })).rejects.toThrow('Invalid application state');
   await expect(store.update(appId, { lastResult: { status: 'submitted', step: 'review' } }))
@@ -89,11 +90,19 @@ it('keeps the active checkpoint through a crash and records step completion once
   await expect(store.completeStep(appId, { ...completion, step: 'review' })).rejects.toThrow('Invalid completed step');
 });
 
-it('can resume after learning an answer, while rejecting a material profile change', async () => {
-  const profile = ProfileSchema.parse(syntheticProfile());
-  const state = await store.create({ ...input, profileFingerprint: profileFingerprint(profile) });
-  expect(resumePoint(state, profileFingerprint({ ...profile, answers: { choice: 'a' } }), 'dry-run')).toBe('fill');
-  expect(() => resumePoint(state, profileFingerprint({ ...profile, skills: ['changed'] }), 'dry-run')).toThrow('profile changed');
+it('resumes after learning an answer, but not after a profile or résumé change', async () => {
+  const profile = parseProfile(syntheticProfile(), path.join(home.root, 'profile.json'));
+  await expect(applicationProfileFingerprint(profile)).rejects.toThrow('Cannot read résumé');
+  await writeFile(profile.resumePath, 'first');
+  const original = await applicationProfileFingerprint(profile);
+  const state = await store.create({ ...input, profileFingerprint: original });
+  const learned = await applicationProfileFingerprint({ ...profile, answers: { choice: 'a' } });
+  expect(resumePoint(state, learned, 'dry-run')).toBe('fill');
+  const changed = await applicationProfileFingerprint({ ...profile, skills: ['changed'] });
+  expect(() => resumePoint(state, changed, 'dry-run')).toThrow('profile changed');
+  await writeFile(profile.resumePath, 'second');
+  const replaced = await applicationProfileFingerprint(profile);
+  expect(() => resumePoint(state, replaced, 'dry-run')).toThrow('profile changed');
 });
 
 it('can retry creation when the first state rename was interrupted', async () => {
@@ -170,8 +179,14 @@ it('preserves only ATS routing parameters on stored apply URLs', async () => {
     ['jobvite', 'https://jobs.example.test/jobs?p=redirect&gh_jid=103', ''],
   ] as const;
   for (const [index, [ats, applyUrl, query]] of cases.entries()) {
-    const next = await store.create({ ...input, target: { ats, applyUrl, jobId: String(index) } });
+    const jobId = ['103', 'a', '2', '3'][index]!;
+    const next = await store.create({ ...input, target: { ats, applyUrl, jobId } });
     expect(next.target.applyUrl).toBe(`https://jobs.example.test/jobs${query}`);
+  }
+  for (const [ats, query] of [['greenhouse', 'gh_jid=103'], ['jobvite', 'p=job/a/apply']] as const) {
+    const applyUrl = `https://jobs.example.test/jobs?${query}`;
+    await expect(store.create({ ...input, target: { ats, applyUrl, jobId: 'other' } }))
+      .rejects.toThrow('different job ID');
   }
   await expect(store.create({ ...input, target: { ...target, applyUrl: 'file:///tmp/x' } })).rejects.toThrow('Invalid application state');
 });
@@ -181,6 +196,10 @@ it('refuses unsafe application, screenshot, state, and audit paths', async () =>
   await symlink(home.root, paths.directory);
   await expect(store.create(input)).rejects.toThrow('private application directory');
   await rm(paths.directory);
+  await mkdir(paths.directory);
+  await chmod(paths.directory, 0o755);
+  await expect(store.create(input)).rejects.toThrow('private application directory');
+  await rm(paths.directory, { recursive: true });
   await store.create(input);
   await rm(paths.screenshots, { recursive: true });
   await symlink(home.root, paths.screenshots);
@@ -215,6 +234,8 @@ it('appends only approved audit keys and prunes only old finished evidence outsi
   await store.update(appId, { lastResult: { status: 'submitted', step: 'review' }, finished: true });
   const paths = store.paths(appId);
   await store.saveScreenshot(appId, '01-fill.png', Buffer.alloc(0));
+  const orphan = path.join(paths.directory, '.state.json.123.0123456789ab.tmp');
+  await writeFile(orphan, 'orphaned snapshot', { mode: 0o600 });
   const audit = { appId, ats: target.ats, jobId: target.jobId, timestamp: now.toISOString(), outcome: 'submitted' } as const;
   const auditPath = path.join(home.root, 'audit.log');
   const extra = { ...audit, detail: 'private' };
@@ -251,6 +272,7 @@ it('appends only approved audit keys and prunes only old finished evidence outsi
   expect(await store.load(appId)).toBeUndefined();
   await expect(stat(paths.screenshots)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await readFile(paths.stepsLog, 'utf8')).toBe('');
+  await expect(stat(orphan)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await readFile(auditPath, 'utf8')).toBe(log);
   expect(await store.load(unfinished.appId)).toBeDefined();
   expect(await store.load(recent.appId)).toBeDefined();
@@ -258,14 +280,39 @@ it('appends only approved audit keys and prunes only old finished evidence outsi
   expect(await store.create(input)).toMatchObject({ appId, finished: false });
 });
 
-it('reports a short audit append as an error and closes the file', async () => {
-  const file = await open(path.join(home.root, 'audit.log'), 'a', 0o600);
-  vi.spyOn(stateFiles, 'openPrivateFile').mockResolvedValueOnce(file);
-  vi.spyOn(file, 'write').mockResolvedValueOnce({ bytesWritten: 0, buffer: '' });
-  await expect(appendAudit(home, {
-    appId, ats: target.ats, jobId: target.jobId, timestamp: now.toISOString(), outcome: 'error',
-  })).rejects.toThrow('Incomplete audit log append');
-  expect(file.fd).toBe(-1);
+it('removes a short audit write and keeps earlier records', async () => {
+  const audit = { appId, ats: target.ats, jobId: target.jobId, timestamp: now.toISOString(), outcome: 'error' } as const;
+  const auditPath = path.join(home.root, 'audit.log');
+  await appendAudit(home, audit);
+  const first = await readFile(auditPath, 'utf8');
+  const openFile = stateFiles.openPrivateFile;
+  let log: FileHandle | undefined;
+  vi.spyOn(stateFiles, 'openPrivateFile').mockImplementation(async (file, flags) => {
+    const handle = await openFile(file, flags);
+    if (file === auditPath) {
+      log = handle;
+      vi.spyOn(handle, 'write').mockImplementationOnce(async () => {
+        await appendFile(auditPath, '{"appId');
+        return { bytesWritten: 7, buffer: '' };
+      });
+    }
+    return handle;
+  });
+  await expect(appendAudit(home, audit)).rejects.toThrow('Incomplete audit log append');
+  expect(log?.fd).toBe(-1);
+  expect(await readFile(auditPath, 'utf8')).toBe(first);
+});
+
+it('drops a partial record left by a crash and serializes concurrent appends', async () => {
+  const audit = { appId, ats: target.ats, jobId: target.jobId, timestamp: now.toISOString(), outcome: 'error' } as const;
+  const auditPath = path.join(home.root, 'audit.log');
+  const line = `${JSON.stringify(audit)}\n`;
+  await writeFile(auditPath, '{"appId', { mode: 0o600 });
+  await appendAudit(home, audit);
+  expect(await readFile(auditPath, 'utf8')).toBe(line);
+  await appendFile(auditPath, '{"appId');
+  await Promise.all(Array.from({ length: 8 }, () => appendAudit(home, audit)));
+  expect(await readFile(auditPath, 'utf8')).toBe(line.repeat(9));
 });
 
 it('rechecks prune eligibility and hostname after the lock is acquired', async () => {

@@ -209,6 +209,11 @@ export class ApplicationStore {
           new URL(current.target.applyUrl).hostname !== hostname) continue;
         const paths = this.paths(appId);
         await rm(paths.screenshots, { recursive: true, force: true });
+        for (const name of await readdir(paths.directory)) {
+          if (/^\.state\.json\.\d+\.[a-f0-9]{12}\.tmp$/.test(name)) {
+            await rm(path.join(paths.directory, name), { force: true });
+          }
+        }
         await rm(paths.state, { force: true });
         removed.push(appId);
       } finally {

@@ -1,5 +1,8 @@
 import { constants } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+import { tryLock } from 'fs-native-extensions';
 import { z } from 'zod';
 import type { HomePaths } from '../home/layout.ts';
 import { openPrivateFile } from './files.ts';
@@ -15,19 +18,36 @@ const auditSchema = z.object({
 
 export type AuditEntry = z.infer<typeof auditSchema>;
 
+/** Size of the log up to its last complete record; a crash can leave a partial one behind. */
+async function completeLength(file: FileHandle): Promise<number> {
+  const { size } = await file.stat();
+  if (size === 0) return 0;
+  const last = Buffer.alloc(1);
+  await file.read(last, 0, 1, size - 1);
+  if (last.toString() === '\n') return size;
+  return (await file.readFile()).lastIndexOf('\n') + 1;
+}
+
 export async function appendAudit(home: HomePaths, entry: AuditEntry): Promise<void> {
   const data = Buffer.from(JSON.stringify(validate(auditSchema, entry, 'audit entry')) + '\n');
-  const file = await openPrivateFile(
-    path.join(home.root, 'audit.log'),
-    constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT,
-  );
+  const logPath = path.join(home.root, 'audit.log');
+  const guard = await openPrivateFile(`${logPath}.guard`, constants.O_CREAT | constants.O_RDWR);
   try {
-    // Write the entire line in one append so concurrent records cannot interleave.
-    if ((await file.write(data)).bytesWritten !== data.byteLength) {
-      throw new Error('Incomplete audit log append');
+    // Poll: a blocking lock wait would occupy the threadpool the holder needs for its I/O.
+    while (!tryLock(guard.fd)) await setTimeout(10);
+    const file = await openPrivateFile(logPath, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT);
+    try {
+      const end = await completeLength(file);
+      await file.truncate(end);
+      if ((await file.write(data)).bytesWritten !== data.byteLength) {
+        await file.truncate(end);
+        throw new Error('Incomplete audit log append');
+      }
+      await file.sync();
+    } finally {
+      await file.close();
     }
-    await file.sync();
   } finally {
-    await file.close();
+    await guard.close();
   }
 }

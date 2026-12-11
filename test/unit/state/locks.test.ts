@@ -19,11 +19,15 @@ const secondHost = 'second.example.test';
 let home: HomePaths;
 
 beforeEach(async () => {
-  home = await ensureHome(await mkdtemp(path.join(tmpdir(), 'ja-lock-')));
+  const root = await mkdtemp(path.join(tmpdir(), 'ja-lock-'));
+  // The live lock lives under the user's home directory: point it at the temp tree.
+  vi.stubEnv('HOME', root);
+  home = await ensureHome(path.join(root, '.job-applier'));
 });
 afterEach(async () => {
   vi.restoreAllMocks();
-  await rm(home.root, { recursive: true, force: true });
+  vi.unstubAllEnvs();
+  await rm(path.dirname(home.root), { recursive: true, force: true });
 });
 
 async function otherProcess(hostname: string, mode: RunMode, contenderFinished = '') {
@@ -83,6 +87,16 @@ it('refuses live runs across hosts and releases the global lock if the host clai
     await live();
   } finally {
     await dry();
+  }
+});
+
+it('refuses a second live run that uses a different state directory', async () => {
+  const other = await ensureHome(path.join(path.dirname(home.root), 'other'));
+  const release = await acquireApplicationLock(other, firstHost, 'live');
+  try {
+    expect(await otherProcess(secondHost, 'live')).toBe('busy');
+  } finally {
+    await release();
   }
 });
 
