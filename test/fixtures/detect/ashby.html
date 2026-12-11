@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ashby application (fixture)</title>
+</head>
+<body>
+  <div id="root"></div>
+  <template id="app"><div class="ashby-application-form-container"><label for="name">Name</label><input id="name" name="_systemfield_name"></div></template>
+  <script>
+    setTimeout(() => {
+      document.getElementById("root").append(document.getElementById("app").content.cloneNode(true));
+    }, 300);
+  </script>
+</body>
+</html>
