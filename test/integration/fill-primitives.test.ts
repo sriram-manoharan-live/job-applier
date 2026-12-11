@@ -203,6 +203,22 @@ describe('field primitives on the generic form', () => {
       .toMatchObject({ status: 'skipped', reason: 'file name already shown' });
   });
 
+  it('selects by label when the options reorder before the selection', async () => {
+    const page = await open();
+    const ctx = context();
+    const reorder: FillContext['guard'] = async (target, action) => {
+      await page.locator('#country').evaluate((select) => {
+        const list = select as unknown as { prepend(node: unknown): void; lastElementChild: unknown };
+        list.prepend(list.lastElementChild);
+      });
+      return ctx.guard(target, action);
+    };
+    expect(await fillSelect({ ...ctx, guard: reorder }, {
+      key: 'country', select: page.locator('#country'), value: 'USA', domain: 'country',
+    })).toEqual(filled('country'));
+    expect((await model(page)).country).toBe('us');
+  });
+
   it('reports mismatch when a control rejects the value', async () => {
     const page = await open('rejecting');
     const ctx = context(2_000);

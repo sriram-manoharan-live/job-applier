@@ -9,23 +9,25 @@ export interface SelectField extends MatchOptionSettings {
   value: string | boolean;
 }
 
-const optionLabel = async (ctx: FillContext, option: Locator): Promise<string> =>
-  // An empty label attribute falls back to the text, as the browser shows it.
-  await option.getAttribute('label', timeoutOf(ctx)) || normalize(await option.textContent(timeoutOf(ctx)) as string);
+/** An empty label attribute falls back to the text, as the browser shows it. */
+const optionLabel = (label: string | null, text: string | null): string => label || normalize(text as string);
 
 export function fillSelect(ctx: FillContext, { key, select, value, ...settings }: SelectField): Promise<FieldStatus> {
   return attempt(ctx, key, async () => {
     await select.waitFor({ state: 'attached', ...timeoutOf(ctx) });
-    const options = select.locator('option');
+    // Handles, not positions: options reordered after this cannot change which one is selected.
+    const options = await select.locator('option').elementHandles();
     const labels: string[] = [];
-    for (const option of await options.all()) {
-      // A disabled option keeps its index but is blanked, so it can never match.
-      labels.push(await option.isDisabled(timeoutOf(ctx)) ? '' : await optionLabel(ctx, option));
+    for (const option of options) {
+      // A disabled option keeps its place but is blanked, so it can never match.
+      labels.push(await option.isDisabled() ? '' : optionLabel(await option.getAttribute('label'), await option.textContent()));
     }
     const match = matchOption(value, labels, settings);
     if (match.kind !== 'option') return skipped(ctx, key, matchReason(match));
-    await ctx.guard(select, { kind: 'selectOption', value: { index: match.index } });
-    return verified(ctx, key, await settles(ctx, async () =>
-      normalize(await optionLabel(ctx, select.locator('option:checked'))) === normalize(match.option)));
+    await ctx.guard(select, { kind: 'selectOption', value: options[match.index]! });
+    const checked = select.locator('option:checked');
+    return verified(ctx, key, await settles(ctx, async () => normalize(optionLabel(
+      await checked.getAttribute('label', timeoutOf(ctx)), await checked.textContent(timeoutOf(ctx)),
+    )) === normalize(match.option)));
   });
 }
