@@ -1,0 +1,7 @@
+- [medium] src/fill/match/option.ts:21 — Option matching erases meaningful punctuation, so `C++` selects `C` and `1.5 years` selects `15 years` when those are the only options — Use option-specific normalization that preserves meaningful symbols and decimal separators, and add regressions for both false matches.
+- [medium] src/fill/match/option.ts:20 — Boolean `false` selects `Norway` in the country domain because it becomes `no` before the domain guard runs — Reject boolean inputs in geographic domains before converting them to text, and test `false` against `['Norway']`.
+- [medium] src/fill/match/option.ts:32 — The exact tier bypasses domain disambiguation, so country code `NO` selects the literal label `No` ahead of `Norway` in a mixed option list — Treat collisions between geographic codes and ordinary words as ambiguous when the labels cannot establish the intended meaning.
+- [medium] src/fill/match/data/synonyms.json:7 — `Mobile number` matches any `contact.phone`, including a number the profile identifies as a landline — Remove the mobile-specific aliases or require a mobile `phoneType` before matching them, and test a landline profile.
+- [medium] src/fill/match/tables.ts:16 — Synonym validation accepts containers such as `answers` and `person`, so a driver extension can return an entire record as the answer to a question — Validate that the terminal schema describes a fillable value and test that container paths are rejected.
+
+VERDICT: CHANGES

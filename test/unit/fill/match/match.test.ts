@@ -71,6 +71,24 @@ describe('matchOption', () => {
     expect(matchOption('Male', ['Man', 'Male'])).toMatchObject({ index: 1 });
   });
 
+  it.each([
+    ['C++', 'C'], ['C#', 'C'], ['1.5 years', '15 years'], ['.5', '5'], ['<1 year', '1 year'], ['<5', '>5'],
+  ])('does not read %j as %j', (value, option) => {
+    expect(matchOption(value, [option])).toEqual({ kind: 'none' });
+    expect(matchOption(value, [option, value])).toMatchObject({ index: 1 });
+  });
+
+  it('never reads a yes/no answer as a country or state', () => {
+    expect(matchOption(false, ['Norway'], { domain: 'country' })).toEqual({ kind: 'none' });
+    expect(matchOption(true, ['Yes'], { domain: 'state' })).toEqual({ kind: 'none' });
+  });
+
+  it('is ambiguous when a code that is also a word has both readings on offer', () => {
+    expect(matchOption('NO', ['No', 'Norway'], { domain: 'country' })).toMatchObject({ kind: 'ambiguous' });
+    expect(matchOption('NO', ['Yes', 'Norway'], { domain: 'country' })).toMatchObject({ index: 1 });
+    expect(matchOption('NO', ['No'], { domain: 'country' })).toMatchObject({ index: 0 });
+  });
+
   it('is ambiguous when two options are equally good', () => {
     const declines = ['Prefer not to say', "I don't wish to answer"];
     expect(matchOption('Decline to self-identify', declines)).toEqual({
@@ -113,7 +131,7 @@ describe('matchOption', () => {
     expect(() => buildSynonymIndex([{ path: 'gpa', labels: ['?'] }])).toThrow();
   });
 
-  it.each(['', 'links.linkedIn', 'gpa.value', 'address.nope', 'toString'])('rejects synonym path %j', (path) => {
+  it.each(['', 'links.linkedIn', 'gpa.value', 'address.nope', 'toString', 'answers', 'person', 'links', 'skills'])('rejects synonym path %j', (path) => {
     expect(() => mergeSynonyms(defaultTables, [{ path, labels: ['Some label'] }])).toThrow(/not a profile path/);
   });
 
@@ -135,6 +153,13 @@ describe('matchOption', () => {
     expect(optionDomainFor('address.country')).toBe('country');
     expect(optionDomainFor('address.state')).toBe('state');
     expect(optionDomainFor('voluntary.gender')).toBeUndefined();
+  });
+
+  it.each(['Mobile number', 'Mobile phone number'])('only gives a mobile to %j', (label) => {
+    expect(matchQuestion(label, profileWith({ phoneType: 'Landline' }))).toEqual({ kind: 'unknown' });
+    expect(matchQuestion(label, profileWith({ phoneType: 'Cell' }))).toMatchObject({ path: 'contact.phone' });
+    expect(matchQuestion(label, profileWith())).toMatchObject({ path: 'contact.phone' });
+    expect(matchQuestion('Phone number', profileWith({ phoneType: 'Home' }))).toMatchObject({ kind: 'path' });
   });
 
   it('leaves a bare "Address" label to needs-input', () => {

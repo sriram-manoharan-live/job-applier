@@ -4,6 +4,17 @@ import { ProfileSchema } from '../../profile/schema.ts';
 import optionClassData from './data/option-classes.json' with { type: 'json' };
 import synonymData from './data/synonyms.json' with { type: 'json' };
 
+/** `normalizeQuestionKey` for option wordings, keeping symbols that change an answer: "C++", "1.5", "<1". */
+export const optionKey = (text: string): string =>
+  normalizeQuestionKey(
+    text
+      .replace(/(?<!\p{L})\.(?=\p{N})/gu, ' point ')
+      .replace(/\+/g, ' plus ')
+      .replace(/#/g, ' sharp ')
+      .replace(/</g, ' under ')
+      .replace(/>/g, ' over '),
+  );
+
 const Text = z.string().refine((s) => normalizeQuestionKey(s) !== '', 'empty after normalization');
 /** True when `path` names a field of the profile schema, e.g. `address.city`. */
 function isProfilePath(path: string): boolean {
@@ -13,7 +24,9 @@ function isProfilePath(path: string): boolean {
     if (!(schema instanceof z.ZodObject) || !Object.hasOwn(schema.shape, segment)) return false;
     schema = (schema.shape as Record<string, z.core.$ZodType>)[segment] as z.core.$ZodType;
   }
-  return true;
+  while (schema instanceof z.ZodOptional || schema instanceof z.ZodDefault) schema = schema.unwrap();
+  // Only single values can fill a field; a section such as `person` or `answers` cannot.
+  return ['string', 'boolean', 'number'].includes(schema._zod.def.type);
 }
 const SynonymsSchema = z.array(
   z.object({ path: z.string().refine(isProfilePath, 'not a profile path'), labels: z.array(Text).min(1) }),
@@ -77,7 +90,7 @@ export function optionDomainFor(path: string): OptionDomain | undefined {
 export function buildOptionClasses(entries: unknown, base: readonly OptionClass[] = []): readonly OptionClass[] {
   const classes = [...base];
   for (const { kind, members } of OptionClassesSchema.parse(entries)) {
-    const keys = members.map(normalizeQuestionKey);
+    const keys = members.map(optionKey);
     const overlapping = classes.filter((c) => c.kind === kind && keys.some((k) => c.members.has(k)));
     if (overlapping.length > 1) throw new Error(`option class would join separate ${kind} classes`);
     const clash = classes.find(

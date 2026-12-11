@@ -1,5 +1,4 @@
-import { normalizeQuestionKey } from '../../profile/normalize.ts';
-import { activeKinds, defaultTables, type MatchTables, type OptionDomain } from './tables.ts';
+import { activeKinds, defaultTables, optionKey, type MatchTables, type OptionDomain } from './tables.ts';
 
 export type OptionMatch =
   | { kind: 'option'; option: string; index: number }
@@ -17,10 +16,12 @@ export function matchOption(
   options: readonly string[],
   { domain, tables = defaultTables }: MatchOptionSettings = {},
 ): OptionMatch {
+  // A yes/no answer is never a country or state; "no" would otherwise read as Norway.
+  if (domain && typeof value === 'boolean') return { kind: 'none' };
   const text = typeof value === 'boolean' ? (value ? 'yes' : 'no') : value;
-  const key = normalizeQuestionKey(text);
+  const key = optionKey(text);
   if (!key) return { kind: 'none' };
-  const entries = options.map((option, index) => ({ option, index, key: normalizeQuestionKey(option) }));
+  const entries = options.map((option, index) => ({ option, index, key: optionKey(option) }));
   const pick = (accept: (optionKey: string) => boolean): OptionMatch => {
     const hits = entries.filter((entry) => accept(entry.key));
     const [first] = hits;
@@ -29,10 +30,12 @@ export function matchOption(
     return { kind: 'option', option: first.option, index: first.index };
   };
 
-  const exact = pick((k) => k === key);
-  if (exact.kind !== 'none') return exact;
-
   const kinds = activeKinds(domain);
-  const classes = tables.optionClasses.filter((c) => kinds.includes(c.kind) && c.members.has(key));
-  return pick((k) => classes.some((c) => c.members.has(k)));
+  const holding = tables.optionClasses.filter((c) => c.members.has(key));
+  const classes = holding.filter((c) => kinds.includes(c.kind));
+  const folded = (k: string) => classes.some((c) => c.members.has(k));
+  // In a domain, a code that is also a word (NO) can't settle between "No" and "Norway": keep both.
+  const isWordToo = holding.some((c) => !kinds.includes(c.kind));
+  const exact = pick((k) => k === key || (isWordToo && folded(k)));
+  return exact.kind === 'none' ? pick(folded) : exact;
 }
