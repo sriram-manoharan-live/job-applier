@@ -53,9 +53,9 @@ describe('tenant Keychain', () => {
     logger.addSecret('');
     logger.info({ step: 'url', url: `https://example.test/prefix${encodeURIComponent(read)}suffix` });
     expect(sink.lines.map((line) => JSON.parse(line).msg)).toEqual([
-      REDACTED, `prefix${REDACTED}suffix`, `prefix${REDACTED}suffix`, undefined,
+      REDACTED, REDACTED, REDACTED, undefined,
     ]);
-    expect(JSON.parse(sink.lines[3]!).url).toBe(`https://example.test/prefix${REDACTED}suffix`);
+    expect(JSON.parse(sink.lines[3]!).url).toBe(REDACTED);
     expect(sink.lines.join('')).not.toContain(read);
     expect(sink.lines.join('')).not.toContain(written);
   });

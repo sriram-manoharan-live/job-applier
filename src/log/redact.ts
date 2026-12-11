@@ -25,7 +25,7 @@ export function stringLeaves(value: unknown): string[] {
   return out;
 }
 
-export const escapeRegExp = (s: string): string =>
+const escapeRegExp = (s: string): string =>
   s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Every pattern is anchored by a lookbehind so a long run without a match is scanned once,

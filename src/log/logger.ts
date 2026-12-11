@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs";
 import type { FieldStatus } from "../types.ts";
-import { createRedactor, escapeRegExp, REDACTED } from "./redact.ts";
+import { createRedactor, REDACTED } from "./redact.ts";
 import { safeDecode, sanitizeUrl, sanitizeUrlsInText } from "./url.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -62,24 +62,26 @@ export function createLogger(options: LoggerOptions): Logger {
     throw new Error(`Unknown log level: ${String(level)}`);
   const redactor = createRedactor(sensitiveValues);
   const secrets = new Set<string>();
-  let secretPattern: RegExp | undefined;
   const addSecret = (value: string): void => {
-    if (value.length === 0 || secrets.has(value)) return;
-    secrets.add(value);
-    const alternatives = [...secrets].sort((a, b) => b.length - a.length).map(escapeRegExp);
-    secretPattern = new RegExp(alternatives.join("|"), "g");
+    if (value.length > 0) secrets.add(value.normalize("NFC"));
   };
-  const scrubSecrets = (value: string): string =>
-    secretPattern ? value.replace(secretPattern, REDACTED) : value;
+  const containsSecret = (value: string): boolean => {
+    const normalized = value.normalize("NFC");
+    for (const secret of secrets) {
+      if (normalized.includes(secret)) return true;
+    }
+    return false;
+  };
   // String() so a wrong-typed field from untyped callers is logged, not thrown.
   // Raw input is bounded before the regexes run, so one huge message cannot stall the event loop.
-  const text = (s: unknown): string =>
-    cap(redactor.text(scrubSecrets(String(s)).slice(0, MAX_TEXT_LENGTH * 4)));
-  // Scrub credentials before URL cleanup can remove part of the value.
+  const text = (s: string): string =>
+    containsSecret(s) ? REDACTED : cap(redactor.text(s.slice(0, MAX_TEXT_LENGTH * 4)));
+  // Drop credential-bearing fields before sanitization can reinterpret delimiters.
   const clean = (s: unknown, sanitize: (raw: string) => string): string => {
-    const raw = scrubSecrets(String(s));
+    const raw = String(s);
+    if (containsSecret(raw)) return REDACTED;
     const decoded = safeDecode(sanitize(raw));
-    return sanitizeUrlsInText(scrubSecrets(decoded));
+    return containsSecret(decoded) ? REDACTED : sanitizeUrlsInText(decoded);
   };
   const free = (s: unknown): string => text(clean(s, sanitizeUrlsInText));
   const path = (s: string): string => cap(redactor.path(s));
