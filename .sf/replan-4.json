@@ -1,0 +1,22 @@
+{
+ "projectId": "local-job-applier",
+ "summary": "Replan 4 (2026-12-12): candidate asked that the tool pass through multiple pages of any job portal. Adds a shared multi-page walker and multi-page fixtures for every ATS; live dry runs and the mock ATS wait on it.",
+ "tickets": [
+  {
+   "key": "multipage-walker",
+   "title": "Multi-page application walker for every ATS: next/continue, validation, page tracking, resume",
+   "description": "Adds R47. Any job portal flow must pass through all of its pages, not just Workday's known steps.\n\n- Shared `PageWalker` in the pipeline engine, used by every driver (Workday, Greenhouse, Ashby, Jobvite and the mock ATS). Per page, it:\n  1. identifies the current page from the step indicator, heading, URL or hash, and data-automation-id or ARIA markers;\n  2. fills every field on it;\n  3. takes a screenshot (`NN-<page>.png`);\n  4. saves state;\n  5. advances through the guarded action layer.\n- Advance buttons: the walker classifies Next, Continue, Save and Continue, Proceed, Review and similar as **advance**. Submit, Submit Application, Apply, Send, Finish and Complete are classified as **final**, and the dry-run guard refuses them (R15). The final page is detected from its markers (review summary, step N of N, a submit-only button set), never from button text alone. Any ambiguous button stops the run with a question to the candidate, never a click.\n- After each advance it waits for a real page change: a URL or hash change, a step-indicator change, or the previous page's fields detaching. The wait has a timeout, with spinner and network-idle handling and SPA transitions.\n- Validation: after Next, it collects error messages (inline, banners, aria-invalid, Workday `errorMessage`). It fixes errors it can map, otherwise stops with needs-input listing the failing fields. No blind retries.\n- Loop and drift protection: if it is still on the same page after an advance with no error, retry once, then stop. Hard cap of 25 pages per application. Detect a redirect to sign-in or a session timeout mid-flow, and pause per R18/R20.\n- Back navigation: it can go back to an earlier page to correct a field that a later page's validation reports, then return.\n- Resume: `apply resume` restores the page index. If the ATS restarts at page 1 after a browser restart, it re-walks the filled pages verifying values (read-back) before continuing. It never duplicates repeater entries (R13).\n- Optional and conditional pages: it handles pages that appear only for some answers (for example sponsorship follow-ups or country-specific EEO), and pages with zero required fields.\n- Fixtures: a multi-page variant for each ATS. These are Jobvite multi-step, Workday 7-step with a conditional page, a Greenhouse or Ashby flow with an extra questions page, and a generic 4-page SPA with hash routing and validation-after-Next. They are added to the mock ATS (SRI-63) as well.\n- Tests: unit tests for page identification, button classification (advance, final and ambiguous tables, including multilingual variants such as Weiter or Suivant), the change-wait logic, loop detection, the page cap and resume reconciliation. Chromium integration tests walk every multi-page fixture to review in dry-run; inject validation errors on page 2 and a conditional page; kill and resume mid-flow; and assert final buttons are never clicked. 100% coverage; tag tests [R47].\n\nRefs: scope R10, R13, R14, R15, R18, R23, R47 (addendum).",
+   "acceptance": [
+    "Every multi-page fixture (Workday, Jobvite, Greenhouse/Ashby extra page, generic SPA) is walked to review in dry-run with a screenshot per page",
+    "Validation errors after Next are fixed or reported as needs-input; same-page loops and the 25-page cap stop cleanly",
+    "Final or submit buttons are never clicked in dry-run; ambiguous buttons stop with a question",
+    "Kill-and-resume mid-flow continues at the right page with no duplicated entries; unit and integration tests at 100%"
+   ],
+   "estimate": 5,
+   "labels": [],
+   "dependsOn": [
+    "SRI-56"
+   ]
+  }
+ ]
+}
