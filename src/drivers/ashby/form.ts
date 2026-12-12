@@ -2,7 +2,7 @@ import type { Frame, Locator, Page } from 'playwright';
 import { getProfileValue, matchQuestion, mergeSynonyms, defaultTables } from '../../fill/match/index.ts';
 import { normalize } from '../../fill/primitives/core.ts';
 import { normalizeQuestionKey } from '../../profile/normalize.ts';
-import type { Profile } from '../../profile/index.ts';
+import type { LoadedProfile, Profile } from '../../profile/index.ts';
 import type { PendingQuestion } from '../../types.ts';
 import synonymData from './synonyms.json' with { type: 'json' };
 import { controlKinds, selectors } from './selectors.ts';
@@ -52,11 +52,23 @@ async function optionsOf(node: Locator, kind: Kind): Promise<string[]> {
   return selector ? (await node.locator(selector).allInnerTexts()).map(normalize) : [];
 }
 
-/** The resume is a file path, from the profile or from a saved answer to a "Resume" question. */
-const resumeOf = (profile: Profile): Value | undefined => profile.resume ?? profile.answers['resume'];
+/** A file question that wants the resume, not some other attachment (a cover letter, a portfolio). */
+const resumeKey = /\b(resume|cv)\b/;
+
+/**
+ * A file question's path. The resume comes from the loader's resolved `resumePath` (relative to the
+ * profile, defaulting to resume.pdf there), then the raw profile value; any file question, the resume
+ * included, can also be answered through `apply resume --answers` under its own key.
+ */
+function fileFor(key: string, profile: Profile): Value | undefined {
+  const resume = resumeKey.test(key)
+    ? (profile as Partial<LoadedProfile>).resumePath ?? profile.resume
+    : undefined;
+  return resume ?? profile.answers[key];
+}
 
 function answerFor(label: string, kind: Kind, profile: Profile): Pick<Entry, 'step' | 'value'> {
-  if (kind === 'file') return { step: 'resume', value: resumeOf(profile) };
+  if (kind === 'file') return { step: 'resume', value: fileFor(normalizeQuestionKey(label), profile) };
   if (fullNameKeys.has(normalizeQuestionKey(label))) {
     return { step: 'application', value: `${profile.person.firstName} ${profile.person.lastName}` };
   }
@@ -109,7 +121,7 @@ interface Shown { type?: string; checked?: boolean; value?: string; textContent:
 interface Question { querySelectorAll(selector: string): ArrayLike<Shown> }
 
 /** A question's state as one string: what the page holds, whatever wrote it. */
-export function fingerprintOf(node: Locator): Promise<string> {
+export function fingerprintOf(node: Locator, timeout?: number): Promise<string> {
   return node.evaluate((element, locationValue) => {
     const all = (selector: string) => Array.from((element as unknown as Question).querySelectorAll(selector));
     return JSON.stringify([
@@ -118,5 +130,5 @@ export function fingerprintOf(node: Locator): Promise<string> {
       all('[aria-pressed]').map((button) => button.getAttribute('aria-pressed')),
       all(locationValue).map((shown) => shown.textContent),
     ]);
-  }, selectors.locationValue);
+  }, selectors.locationValue, { timeout });
 }

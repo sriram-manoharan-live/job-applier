@@ -80,6 +80,16 @@ describe('reading the rendered form', () => {
     const entries = await scan(page, profile({ resume: '/tmp/a.pdf', answers: { resume: '/tmp/b.pdf' }, links: { website: 'https://zebulon.example' } }));
     expect(entries.map((found) => found.value)).toEqual(['/tmp/a.pdf', 'https://zebulon.example']);
   });
+
+  it('uploads the resolved resume only to a resume question, and other files only from their own answer', async () => {
+    const page = await pageWith(entry('Resume/CV', '<input type="file">', true) + entry('Cover Letter', '<input type="file">')
+      + entry('Portfolio PDF', '<input type="file">'));
+    const loaded = { ...profile({ resume: 'a.pdf', answers: { 'portfolio pdf': '/tmp/p.pdf' } }), resumePath: '/home/me/a.pdf' };
+    expect((await scan(page, loaded)).map((found) => found.value)).toEqual(['/home/me/a.pdf', undefined, '/tmp/p.pdf']);
+    // With no resume in the profile, the answer given under the question's own key is found.
+    expect((await scan(page, profile({ answers: { 'resume cv': '/tmp/cv.pdf' } }))).map((found) => found.value))
+      .toEqual(['/tmp/cv.pdf', undefined, undefined]);
+  });
 });
 
 describe('filling the awkward questions', () => {
@@ -132,6 +142,18 @@ describe('filling the awkward questions', () => {
     expect(await page.getByRole('checkbox').evaluateAll((all) => all.map((box) => (box as unknown as { checked: boolean }).checked)))
       .toEqual([false, true, false, false]);
   });
+
+  it('pairs each box with its own label, and sets a lone consent box from a yes/no answer', async () => {
+    const { page, statuses } = await fill(
+      entry('Languages', '<input type="checkbox" class="all"><label><input type="checkbox"> Python</label>'
+        + '<label><input type="checkbox"> Other <input type="text"></label>')
+      + entry('I acknowledge the privacy notice', '<label><input type="checkbox"> I agree</label>'),
+      { answers: { languages: ['Python'], 'i acknowledge the privacy notice': true } },
+    );
+    expect(statuses.map(({ status }) => status)).toEqual(['filled', 'filled']);
+    expect(await page.getByRole('checkbox').evaluateAll((all) => all.map((box) => (box as unknown as { checked: boolean }).checked)))
+      .toEqual([false, true, false, true]);
+  });
 });
 
 describe('the driver on a page that misbehaves', () => {
@@ -182,6 +204,43 @@ describe('the driver on a page that misbehaves', () => {
       { key: 'fax', status: 'mismatch', reason: 'the page keeps changing it' },
     ] });
     expect(await page.locator('input').first().inputValue()).toBe('+1 555-0142');
+  });
+
+  /** "Play chess?" reveals a required "Which opening?" right after it, shifting the questions below. */
+  const conditional = () => pageWith(
+    entry('Do you play chess', '<div class="ashby-application-form-boolean"><button aria-pressed="false">Yes</button>'
+      + '<button aria-pressed="false">No</button></div>')
+    + entry('Phone', '<input>')
+    + `<script>document.querySelector('button').addEventListener('click', (event) => {
+        event.target.setAttribute('aria-pressed', 'true');
+        event.target.closest('.ashby-application-form-field-entry').insertAdjacentHTML('afterend', '${entry('Which opening', '<input>', true)}');
+      });</script>`,
+  );
+
+  it('fills a follow-up question an answer reveals, and the ones it shifts', async () => {
+    const page = await conditional();
+    const results = await run(createAshbyDriver({ settleMs: 50 }), page, { answers: { 'do you play chess': 'Yes', 'which opening': 'Sicilian' } });
+    expect(results[1]).toMatchObject({ step: 'application', fields: [
+      { key: 'do you play chess', status: 'filled' }, { key: 'which opening', status: 'filled' }, { key: 'phone', status: 'filled' },
+    ] });
+    expect(await page.locator('input').evaluateAll((all) => all.map((input) => (input as unknown as { value: string }).value)))
+      .toEqual(['Sicilian', '+1 555-0142']);
+    expect(results.at(-1)).toEqual({ kind: 'review', step: 'review' });
+  });
+
+  it('asks for a required follow-up question an answer reveals', async () => {
+    const page = await conditional();
+    const results = await run(createAshbyDriver({ settleMs: 50 }), page, { answers: { 'do you play chess': 'Yes' } });
+    expect(results.map((result) => result.kind)).toEqual(['filled', 'needs-input']);
+    expect(results[1]).toMatchObject({ questions: [{ key: 'which opening', required: true }] });
+  });
+
+  it('carries on when the page removes a question it has filled', async () => {
+    const page = await pageWith(entry('Email', '<input>')
+      + entry('Phone', '<input oninput="setTimeout(() => this.closest(\'.ashby-application-form-field-entry\').remove(), 100)">'));
+    const results = await run(createAshbyDriver({ settleMs: 300, fillTimeoutMs: 500 }), page);
+    expect(results[1]).toMatchObject({ fields: [{ key: 'email', status: 'filled' }] });
+    expect(results.at(-1)).toEqual({ kind: 'review', step: 'review' });
   });
 
   it('works inside a frame, and with a form that has no resume question', async () => {

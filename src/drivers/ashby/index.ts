@@ -22,6 +22,9 @@ export interface AshbyOptions {
   refills?: number;
 }
 
+const sameQuestions = (a: readonly Entry[], b: readonly Entry[]): boolean =>
+  a.length === b.length && a.every((entry, index) => entry.label === b[index]!.label);
+
 /** Waits for a state, and says whether it came instead of throwing when it did not. */
 async function reaches(locator: Locator, state: 'attached' | 'detached', timeout: number): Promise<boolean> {
   return locator.waitFor({ state, timeout }).then(() => true, () => false);
@@ -34,6 +37,9 @@ export function createAshbyDriver(
   }: AshbyOptions = {},
 ): AtsDriver {
   const nodeOf = (root: Root, entry: Entry): Locator => root.locator(selectors.entry).nth(entry.index);
+  /** A question's state; one the page has removed or replaced reads as changed, not as a crash. */
+  const printOf = (node: Locator): Promise<string> =>
+    fingerprintOf(node, fillTimeoutMs ?? 5_000).catch(() => 'gone');
 
   /**
    * One pass over the questions in `entries` order, filling each from the profile. Each
@@ -46,7 +52,7 @@ export function createAshbyDriver(
     for (const entry of entries) {
       const node = nodeOf(root, entry);
       statuses.push(await fillEntry(fillContext, node, entry));
-      prints.push(await fingerprintOf(node));
+      prints.push(await printOf(node));
     }
     return { statuses, prints };
   }
@@ -60,7 +66,7 @@ export function createAshbyDriver(
     const { statuses, prints: expected } = await pass(ctx, root, entries);
     for (let round = 0; ; round++) {
       await root.waitForTimeout(settleMs);
-      const now = await Promise.all(entries.map((entry) => fingerprintOf(nodeOf(root, entry))));
+      const now = await Promise.all(entries.map((entry) => printOf(nodeOf(root, entry))));
       const changed = entries.flatMap((_, index) => now[index] === expected[index] ? [] : [index]);
       if (changed.length === 0) return statuses;
       if (round === refills) {
@@ -108,7 +114,21 @@ export function createAshbyDriver(
       yield { kind: 'needs-input', step: 'application', questions: late };
       return;
     }
-    const final = await reconcile(ctx, root, parsed.filter((entry) => entry.kind !== 'file'));
+    // An answer can reveal or hide a follow-up question, shifting the ones after it: read the form
+    // again after each fill and, while it keeps changing, fill the new form from the top.
+    let current = parsed;
+    let final: FieldStatus[];
+    for (let round = 0; ; round++) {
+      final = await reconcile(ctx, root, current.filter((entry) => entry.kind !== 'file'));
+      const after = await scan(root, ctx.profile as Profile);
+      const revealed = pendingQuestions(after);
+      if (revealed.length > 0) {
+        yield { kind: 'needs-input', step: 'application', questions: revealed };
+        return;
+      }
+      if (round === refills || sameQuestions(after, current)) break;
+      current = after;
+    }
     for (const step of ['application', 'voluntary'] as const) {
       yield {
         kind: 'filled', step,

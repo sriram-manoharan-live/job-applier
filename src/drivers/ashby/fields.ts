@@ -26,20 +26,28 @@ function fillYesNo(ctx: FillContext, key: string, node: Locator, value: string |
   });
 }
 
-/** A group of checkboxes holds a list: each box is checked iff its label is in the answer. */
-function fillCheckboxGroup(ctx: FillContext, key: string, node: Locator, values: string[]): Promise<FieldStatus> {
+/**
+ * A group of checkboxes holds a list: each box is checked iff its label is in the answer. A lone
+ * box (a consent or acknowledgement) takes a yes/no answer as it is. Each box is taken from inside
+ * its own label, so a label wrapping another input, or a box with no label, cannot shift the pairing.
+ */
+function fillCheckboxGroup(ctx: FillContext, key: string, node: Locator, value: Value): Promise<FieldStatus> {
   return attempt(ctx, key, async () => {
-    const labels = await node.locator(selectors.groupOption).allInnerTexts();
+    const options = node.locator(selectors.groupOption);
+    const labels = await options.allInnerTexts();
+    const boxOf = (index: number) => options.nth(index).locator('input[type="checkbox"]');
+    if (typeof value === 'boolean' && labels.length === 1) {
+      return fillCheckbox(ctx, { key, checkbox: boxOf(0), value });
+    }
     const chosen = new Set<number>();
-    for (const value of values) {
-      const match = matchOption(value, labels);
+    for (const wanted of asList(value)) {
+      const match = matchOption(wanted, labels);
       if (match.kind !== 'option') return skipped(ctx, key, matchReason(match));
       chosen.add(match.index);
     }
-    const boxes = node.getByRole('checkbox');
     const statuses: FieldStatus[] = [];
     for (let index = 0; index < labels.length; index++) {
-      statuses.push(await fillCheckbox(ctx, { key, checkbox: boxes.nth(index), value: chosen.has(index) }));
+      statuses.push(await fillCheckbox(ctx, { key, checkbox: boxOf(index), value: chosen.has(index) }));
     }
     return statuses.find((status) => status.status !== 'filled') ?? verified(ctx, key, true);
   });
@@ -67,7 +75,7 @@ export async function fillEntry(ctx: FillContext, node: Locator, entry: Entry): 
       case 'radio':
         return fillRadio(step, { key, radios: node.getByRole('radio'), value: asChoice(value) });
       case 'checkbox':
-        return fillCheckboxGroup(step, key, node, asList(value));
+        return fillCheckboxGroup(step, key, node, value);
       case 'select':
         return fillSelect(step, { key, select: node.locator('select'), value: asChoice(value) });
       default:
