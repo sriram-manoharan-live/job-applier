@@ -4,9 +4,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { Locator } from 'playwright';
 import { attempt, normalize, readText, settles, skipped, timeoutOf, verified, type FillContext } from '../../../fill/primitives/core.ts';
 import { fillFile, fillMultiselect, fillText } from '../../../fill/primitives/index.ts';
+import { matchOption } from '../../../fill/match/option.ts';
 import type { Profile } from '../../../profile/index.ts';
 import type { FieldStatus } from '../../../types.ts';
-import { byId, common, fieldContainer, locate, within, type Root, type Selector } from '../selectors.ts';
+import { byId, common, fieldContainer, locate, locateAll, within, type Root, type Selector } from '../selectors.ts';
 import { fillCheck, fillDate, fillDropdown } from '../widgets.ts';
 import type { StepContext, StepFill, WorkdayStep } from './types.ts';
 
@@ -32,8 +33,12 @@ const marker = byId('applyFlowMyExpPage');
 const startMs = 2_000;
 /** How long the entries must stay unchanged before the parse counts as finished. */
 const quietMs = 1_000;
+/** How long the parser may run when the caller set no timeout: longer than one action's. */
+const parseMs = 30_000;
 
 const same = (text: string): string => normalize(text).toLowerCase();
+/** The page's choice is the profile's value the way the option pickers read it. */
+const picks = (wanted: string, shown: string): boolean => matchOption(wanted, [shown]).kind === 'option';
 
 export interface Plan {
   /** For each wanted entry, the page entry that will hold it; none means a new entry is added. */
@@ -49,11 +54,13 @@ export interface Plan {
  * reusing one would keep whatever fields the profile does not overwrite. Wanted entries without a
  * home get a fresh entry.
  */
-export function plan(found: readonly string[], wanted: readonly string[]): Plan {
+export function plan(
+  found: readonly string[], wanted: readonly string[], equal: (page: string, wanted: string) => boolean = (a, b) => a === b,
+): Plan {
   const assign: (number | undefined)[] = wanted.map(() => undefined);
   const taken = new Set<number>();
   wanted.forEach((identity, at) => {
-    const home = found.findIndex((other, position) => other === identity && !taken.has(position));
+    const home = found.findIndex((other, position) => equal(other, identity) && !taken.has(position));
     if (home >= 0) {
       assign[at] = home;
       taken.add(home);
@@ -72,6 +79,8 @@ interface Repeater<E> {
   /** What tells an entry on the page apart, and the same for one from the profile. */
   onPage(ctx: FillContext, panel: Locator): Promise<string>;
   wanted(entry: E): string;
+  /** Whether a page identity holds a wanted one; exact by default. */
+  equal?(page: string, wanted: string): boolean;
   fillPanel(ctx: FillContext, root: Root, panel: Locator, entry: E, index: number): Promise<FieldStatus[]>;
 }
 
@@ -84,13 +93,13 @@ async function reconcile<E>(context: StepContext, repeater: Repeater<E>): Promis
     // A tenant may leave a section out; say so when the profile had something for it.
     return entries.length > 0 ? [skipped(fill, key, 'section not found')] : [];
   }
-  const panels = section.locator(`[data-automation-id^="${repeater.prefix}"]`);
+  const panels = section.locator(entriesOf(repeater.prefix));
   const add = section.locator('[data-automation-id="add-button"]').or(section.getByRole('button', { name: /^\s*add( another)?\s*$/i })).first();
   let positions: number[] = [];
   const structure = await attempt(fill, key, async () => {
     const found: string[] = [];
     for (const panel of await panels.all()) found.push(await repeater.onPage(fill, panel));
-    const { assign, remove } = plan(found, entries.map(repeater.wanted));
+    const { assign, remove } = plan(found, entries.map(repeater.wanted), repeater.equal);
     let count = found.length;
     for (const at of remove) {
       await fill.guard(within(panels.nth(at), selectors.remove), { kind: 'click' });
@@ -119,16 +128,24 @@ async function reconcile<E>(context: StepContext, repeater: Repeater<E>): Promis
 }
 
 /**
- * A text control of an entry. An optional one missing (a tenant's choice) has nothing to fill; a
+ * A control of an entry. An optional one missing (a tenant's choice) has nothing to fill; a
  * required one missing means the ids are wrong, and the parsed value it holds would stay.
  */
-async function text(
-  ctx: FillContext, panel: Locator, id: string, key: string, value: string, required = false,
+async function control(
+  ctx: FillContext, target: Locator, key: string, required: boolean, fill: () => Promise<FieldStatus>,
 ): Promise<FieldStatus[]> {
-  const input = within(panel, byId(id));
-  if (await input.count() === 0) return required ? [verified(ctx, key, false, 'field not found')] : [];
-  return [await fillText(ctx, { key, input, value })];
+  if (await target.count() === 0) return required ? [verified(ctx, key, false, 'field not found')] : [];
+  return [await fill()];
 }
+
+const text = (ctx: FillContext, panel: Locator, id: string, key: string, value: string, required = false) => {
+  const input = within(panel, byId(id));
+  return control(ctx, input, key, required, () => fillText(ctx, { key, input, value }));
+};
+
+/** An entry's own panel: its id starts with the prefix, and it is not inside another such panel. */
+const entriesOf = (prefix: string): string =>
+  `[data-automation-id^="${prefix}"]:not([data-automation-id^="${prefix}"] *)`;
 
 /** Workday's dropdown placeholder; it means no value. */
 const placeholder = /^select one$/i;
@@ -149,20 +166,32 @@ const experience: (entries: readonly Experience[]) => Repeater<Experience> = (en
     const key = (field: string) => `experience[${index}].${field}`;
     // Missing end date with no flag means the job is still held.
     const current = entry.current ?? !entry.end;
+    const date = (field: 'start' | 'end', id: string, value: string) => {
+      const container = within(panel, fieldContainer(id));
+      return control(ctx, container, key(field), true, () => fillDate(ctx, { key: key(field), container, value }));
+    };
+    const check = within(panel, fieldContainer('currentlyWorkHere'));
     const fields = [
       ...await text(ctx, panel, 'jobTitle', key('title'), entry.title, true),
       ...await text(ctx, panel, 'company', key('company'), entry.company, true),
       ...await text(ctx, panel, 'location', key('location'), entry.location ?? ''),
       // Before the end date: Workday hides it for a current job.
-      await fillCheck(ctx, { key: key('current'), container: within(panel, fieldContainer('currentlyWorkHere')), value: current }),
-      await fillDate(ctx, { key: key('start'), container: within(panel, fieldContainer('startDate')), value: entry.start }),
+      ...await control(ctx, check, key('current'), false, () => fillCheck(ctx, { key: key('current'), container: check, value: current })),
+      ...await date('start', 'startDate', entry.start),
     ];
-    if (!current && entry.end) {
-      fields.push(await fillDate(ctx, { key: key('end'), container: within(panel, fieldContainer('endDate')), value: entry.end }));
+    if (!current) {
+      // A past job without an end date: whatever the parser put there would stay unchecked.
+      fields.push(...entry.end ? await date('end', 'endDate', entry.end) : [skipped(ctx, key('end'), 'no end date in profile')]);
     }
     return [...fields, ...await text(ctx, panel, 'roleDescription', key('description'), entry.description ?? '')];
   },
 });
+
+/** School and degree; the degree is after the last separator. */
+const split = (identity: string): [string, string] => {
+  const at = identity.lastIndexOf('|');
+  return [identity.slice(0, at), identity.slice(at + 1)];
+};
 
 const yearOf = (date: string | undefined): string => /\d{4}/.exec(date ?? '')?.[0] ?? '';
 
@@ -173,6 +202,12 @@ const education: (entries: readonly Education[]) => Repeater<Education> = (entri
   entries,
   onPage: async (ctx, panel) => same(`${await valueOf(ctx, panel, 'school')}|${await valueOf(ctx, panel, 'degree')}`),
   wanted: (entry) => same(`${entry.school}|${entry.degree ?? ''}`),
+  // The degree dropdown picks its option loosely; a degree it picked must still match next pass.
+  equal(page, wanted) {
+    const [shownSchool, shownDegree] = split(page);
+    const [school, degree] = split(wanted);
+    return shownSchool === school && (shownDegree === degree || (degree !== '' && picks(degree, shownDegree)));
+  },
   async fillPanel(ctx, root, panel, entry, index) {
     const key = (field: string) => `education[${index}].${field}`;
     const degree = entry.degree
@@ -196,7 +231,7 @@ const website: (entries: readonly string[]) => Repeater<string> = (entries) => (
   entries,
   onPage: async (ctx, panel) => same(await valueOf(ctx, panel, 'url')).replace(/\/$/, ''),
   wanted: (url) => same(url).replace(/\/$/, ''),
-  fillPanel: (ctx, _root, panel, url, index) => text(ctx, panel, 'url', `websites[${index}].url`, url),
+  fillPanel: (ctx, _root, panel, url, index) => text(ctx, panel, 'url', `websites[${index}].url`, url, true),
 });
 
 /** The resume file, if it exists: the loader's `resumePath`, else `resume` as given. */
@@ -211,7 +246,8 @@ async function resumeFile(profile: Profile & { resumePath?: string }): Promise<s
  * longer busy and the number of entries held still), so nothing is filled that it can overwrite.
  * False when it did not stop in time.
  */
-async function parsed(ctx: FillContext, root: Root, entries: Locator, before: number): Promise<boolean> {
+async function parsed(context: FillContext, root: Root, entries: Locator, before: number): Promise<boolean> {
+  const ctx = { ...context, timeoutMs: context.timeoutMs ?? parseMs };
   const page = locate(root, marker);
   const busy = async () => await page.getAttribute('aria-busy') === 'true';
   // A parser that finds nothing may never show it ran: then this simply runs out.
@@ -230,10 +266,10 @@ async function parsed(ctx: FillContext, root: Root, entries: Locator, before: nu
 
 async function uploadResume({ root, fill, profile }: StepContext): Promise<FieldStatus[]> {
   const input = locate(root, selectors.resumeInput);
-  if (await input.count() === 0) return [];
   const file = await resumeFile(profile);
+  if (await input.count() === 0) return file ? [skipped(fill, 'resume', 'upload field not found')] : [];
   if (!file) return [skipped(fill, 'resume', 'no resume file')];
-  const entries = locate(root, marker).locator('[data-automation-id^="workExperience-"], [data-automation-id^="education-"]');
+  const entries = locate(root, marker).locator(`${entriesOf('workExperience-')}, ${entriesOf('education-')}`);
   const before = await entries.count();
   const status = await fillFile(fill, { key: 'resume', input, file, confirmation: locate(root, selectors.resumeShown) });
   // An unconfirmed upload still set the file, so the parser may still run.
@@ -247,20 +283,25 @@ async function uploadResume({ root, fill, profile }: StepContext): Promise<Field
 /** A chosen skill's name: the chip's text without its remove control. */
 async function label(ctx: FillContext, chip: Locator): Promise<string> {
   let text = await chip.textContent(timeoutOf(ctx)) as string;
-  for (const control of await chip.locator('button, [role="button"]').allTextContents()) text = text.replace(control, '');
+  for (const control of await chip.locator('button, [role="button"]').allTextContents()) {
+    // Remove controls follow the label, so strip from the end: the label may contain the same text.
+    const at = text.lastIndexOf(control);
+    text = text.slice(0, at) + text.slice(at + control.length);
+  }
   return same(text);
 }
 
 /** Each skill is its own field: the ones the option list has are filled, the rest are reported skipped. */
 async function fillSkills({ root, fill, profile }: StepContext): Promise<FieldStatus[]> {
   const section = locate(root, selectors.skillsSection);
-  if (await section.count() === 0) return [];
+  if (await section.count() === 0) return profile.skills.length > 0 ? [skipped(fill, 'skills', 'section not found')] : [];
   const chips = section.locator(`[data-automation-id="${common.selectedItem.automationId}"]`);
-  const wanted = profile.skills.map(same);
   const stale = async (): Promise<number[]> => {
     const found: number[] = [];
     for (const [at, chip] of (await chips.all()).entries()) {
-      if (!wanted.includes(await label(fill, chip))) found.push(at);
+      const shown = await label(fill, chip);
+      // As loose as the multiselect: a skill it picked is not stale.
+      if (!profile.skills.some((skill) => picks(skill, shown))) found.push(at);
     }
     return found.reverse();
   };
@@ -278,7 +319,7 @@ async function fillSkills({ root, fill, profile }: StepContext): Promise<FieldSt
       key: `skills[${index}]`,
       input: within(section, selectors.skillsInput),
       // Workday renders the prompt's popup outside the section.
-      listbox: locate(root, common.popupOptions).filter({ visible: true }),
+      listbox: locateAll(root, common.popupOptions).filter({ visible: true }).first(),
       chips,
       values: [skill],
     }));

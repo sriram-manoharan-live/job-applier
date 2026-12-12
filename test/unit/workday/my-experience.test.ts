@@ -26,6 +26,11 @@ describe('plan: what to keep, delete and add', () => {
   it('gives a wanted identity listed twice one entry each', () => {
     expect(plan(['a', 'a'], ['a', 'a'])).toEqual({ assign: [0, 1], remove: [] });
   });
+
+  it('matches with the comparison it is given', () => {
+    const loose = (page: string, wanted: string) => page.toLowerCase() === wanted.toLowerCase();
+    expect(plan(['A', 'x'], ['a'], loose)).toEqual({ assign: [0], remove: [1] });
+  });
 });
 
 describe('the My Experience step', () => {

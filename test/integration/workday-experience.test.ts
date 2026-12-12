@@ -187,6 +187,31 @@ describe('My Experience: skills', () => {
     expect(statusOf(fields, 'skills[0]')).toBe('filled');
     expect((await panels(page)).skills).toEqual(['TypeScript']);
   });
+
+  it('keeps a skill the profile names loosely, as the multiselect would match it', async () => {
+    const page = await open('?parsed=1');
+    const fields = await fillStep(page, { skills: ['TypeScript.'] });
+    expect(statusOf(fields, 'skills[0]')).toBe('filled');
+    expect((await panels(page)).skills).toEqual(['TypeScript']);
+  });
+
+  it('reads a chip whose name contains its remove control\'s text', async () => {
+    const page = await open('?noparse=1');
+    // A chip the page drew itself; its remove control does nothing, so deleting it would show.
+    await page.evaluate(`document.querySelector('[data-pills]').insertAdjacentHTML('beforeend',
+      '<div data-automation-id="selectedItem"><span>×Ray</span><button type="button" data-automation-id="delete-pill">×</button></div>')`);
+    const fields = await fillStep(page, { skills: ['×Ray'] }, 600);
+    expect(fields.map((field) => field.key)).not.toContain('skills');
+    expect(statusOf(fields, 'skills[0]')).toBe('filled');
+  });
+
+  it('finds the visible option list when a hidden one comes first on the page', async () => {
+    const page = await open('?noparse=1');
+    await page.evaluate(`document.body.insertAdjacentHTML('afterbegin', '<ul role="listbox" data-automation-id="promptOptions" hidden></ul>')`);
+    const fields = await fillStep(page);
+    expect(statusOf(fields, 'skills[0]')).toBe('filled');
+    expect(statusOf(fields, 'skills[1]')).toBe('filled');
+  });
 });
 
 describe('My Experience: resume and a tenant\'s own form', () => {
@@ -221,12 +246,61 @@ describe('My Experience: resume and a tenant\'s own form', () => {
       document.querySelector('[data-automation-id="' + id + '"]')?.remove();
     }`);
     const fields = await fillStep(page);
-    expect(fields.map((field) => field.key)).not.toContain('resume');
+    expect(fields.find((field) => field.key === 'resume')).toMatchObject({ status: 'skipped', reason: 'upload field not found' });
     expect(fields.find((field) => field.key === 'websites')).toMatchObject({ status: 'skipped', reason: 'section not found' });
-    expect(fields.some((field) => field.key.startsWith('skills'))).toBe(false);
+    expect(fields.find((field) => field.key === 'skills')).toMatchObject({ status: 'skipped', reason: 'section not found' });
     // With nothing in the profile for it, a missing section is not worth a status.
-    const again = await fillStep(page, { links: undefined });
-    expect(again.map((field) => field.key)).not.toContain('websites');
+    const step = context(page, { links: undefined, skills: [] });
+    (step.profile as { resumePath?: string }).resumePath = path.join(directory, 'missing.pdf');
+    const { fields: again } = await myExperience.fill(step) as { fields: FieldStatus[] };
+    expect(statusOf(again, 'experience')).toBe('filled');
+    for (const key of ['resume', 'websites', 'skills']) expect(again.map((field) => field.key)).not.toContain(key);
+  });
+
+  it('counts only whole entries, not controls inside them whose ids share the prefix', async () => {
+    const page = await open('?parsed=1');
+    await page.evaluate(`for (const panel of document.querySelectorAll('[data-panel]')) {
+      const inner = document.createElement('span');
+      inner.setAttribute('data-automation-id', panel.getAttribute('data-automation-id') + '-header');
+      panel.append(inner);
+    }`);
+    const fields = await fillStep(page);
+    expect(statusOf(fields, 'experience')).toBe('filled');
+    expect(sorted((await panels(page)).experience, 'title')).toEqual(expectedExperience);
+  });
+
+  it('leaves out a "currently work here" box the tenant does not have, and reports a missing start date', async () => {
+    let page = await open('?noparse=1&hide=currentlyWorkHere');
+    let fields = await fillStep(page, {}, 600);
+    expect(fields.some((field) => field.key.endsWith('.current'))).toBe(false);
+    expect(statusOf(fields, 'experience[0].start')).toBe('filled');
+    page = await open('?noparse=1&hide=startDate');
+    fields = await fillStep(page, {}, 600);
+    expect(fields.find((field) => field.key === 'experience[0].start')).toMatchObject({ status: 'mismatch', reason: 'field not found' });
+  });
+
+  it('reports a past job without an end date, since a parsed end date would stay', async () => {
+    const page = await open('?noparse=1');
+    const fields = await fillStep(page, { experience: [{ title: 'Engineer', company: 'Sample Inc', start: '2021-07', current: false }] });
+    expect(fields.find((field) => field.key === 'experience[0].end')).toMatchObject({ status: 'skipped', reason: 'no end date in profile' });
+  });
+
+  it('reports a website entry without its URL field', async () => {
+    const page = await open('?noparse=1&hide=url');
+    const fields = await fillStep(page);
+    expect(fields.find((field) => field.key === 'websites[0].url')).toMatchObject({ status: 'mismatch', reason: 'field not found' });
+  });
+
+  it('keeps a degree the dropdown picked loosely: a second pass deletes and adds nothing', async () => {
+    const page = await open('?parsed=1');
+    const overrides = { education: [{ school: 'Example University', degree: 'Bachelor-of-Science' }], links: undefined };
+    await fillStep(page, overrides);
+    expect((await panels(page)).education).toEqual([
+      { school: 'Example University', degree: 'Bachelor of Science', field: '', gpa: '', startYear: '', endYear: '' },
+    ]);
+    const before = (await clicks(page)).length;
+    await fillStep(page, overrides);
+    expect((await clicks(page)).length).toBe(before);
   });
 
   it('reports the entry count as a mismatch and fills nothing when an entry cannot be deleted', async () => {
