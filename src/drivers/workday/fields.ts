@@ -47,8 +47,19 @@ export async function kindOf(container: Locator): Promise<Kind> {
   return await container.locator(textControl).count() > 0 ? 'text' : 'unsupported';
 }
 
-const labelsOf = async (container: Locator, input: 'radio' | 'checkbox'): Promise<string[]> =>
-  (await container.locator(`label:has(input[type="${input}"])`).allInnerTexts()).map(normalize);
+/** A control's own name: the label around it, the label for it, else its aria-label. */
+async function nameOf(container: Locator, control: Locator): Promise<string> {
+  const around = control.locator('xpath=ancestor::label[1]');
+  if (await around.count() > 0) return normalize(await around.innerText());
+  const id = await control.getAttribute('id');
+  const forIt = id ? container.locator(`label[for="${id.replace(/["\\]/g, '\\$&')}"]`) : undefined;
+  if (forIt && await forIt.count() > 0) return normalize(await forIt.first().innerText());
+  return normalize(await control.getAttribute('aria-label') ?? '');
+}
+
+// Each name is read from its own control, so a name and the control it names never come apart.
+const labelsOf = async (container: Locator, role: 'radio' | 'checkbox'): Promise<string[]> =>
+  await Promise.all((await container.getByRole(role).all()).map((control) => nameOf(container, control)));
 
 /** What the candidate can pick from, read from the widget itself. */
 async function optionsOf({ root, fill }: StepContext, kind: Kind, container: Locator): Promise<string[]> {
@@ -56,8 +67,8 @@ async function optionsOf({ root, fill }: StepContext, kind: Kind, container: Loc
   switch (kind) {
     case 'dropdown': return await dropdownOptions(fill, root, button);
     case 'prompt': return await promptOptions(fill, root, button);
-    case 'radio': return await labelsOf(container, 'radio');
-    default: return await labelsOf(container, 'checkbox');
+    case 'radio': return (await labelsOf(container, 'radio')).filter(Boolean);
+    default: return (await labelsOf(container, 'checkbox')).filter(Boolean);
   }
 }
 
@@ -155,9 +166,11 @@ export async function fillOne(context: StepContext, spec: FieldSpec): Promise<Fi
     return { key: questionKey, label, required: true, type: pendingTypes[kind], ...(options.length > 0 && { options }) };
   }
   let status = await fillAs(context, kind, container, key, value);
-  if (status.status === 'skipped' && typeof value === 'string') {
-    const adapted = chooseOption(value, await optionsOf(context, kind, container));
-    if (adapted !== value) status = await fillAs(context, kind, container, key, adapted);
+  if (status.status === 'skipped') {
+    // A yes or no from the profile is worded as the page words it ("Yes, I am legally authorized…").
+    const text = asText(value);
+    const adapted = chooseOption(text, await optionsOf(context, kind, container));
+    if (adapted !== text) status = await fillAs(context, kind, container, key, adapted);
   }
   return { ...status, label };
 }

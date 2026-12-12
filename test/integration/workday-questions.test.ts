@@ -284,6 +284,63 @@ describe('the field helpers on their own', () => {
       type: 'select', options: ['One', 'Two'],
     });
   });
+
+  it('names each box by its own label, however the page attaches it, and ticks the one named', async () => {
+    const { page, context } = await contextFor(`
+      <div data-automation-id="formField-mixed"><legend>Mixed *</legend>
+        <input type="checkbox" id="m1" checked><label for="m1">One</label>
+        <label><input type="checkbox"> Two</label>
+        <input type="checkbox" id="m3" aria-label="Three">
+        <input type="checkbox"></div>`);
+    expect(await fillOne(context, { container: field(page, 'mixed'), ...give(undefined) })).toMatchObject({
+      type: 'select', options: ['One', 'Two', 'Three'],
+    });
+    expect(await fillOne(context, { container: field(page, 'mixed'), ...give('Three') })).toMatchObject({ status: 'filled' });
+    expect(await Promise.all((await page.getByRole('checkbox').all()).map((box) => box.isChecked())))
+      .toEqual([false, false, true, false]);
+  });
+
+  it('answers a yes or no from the profile in the form’s long words', async () => {
+    const { page, context } = await contextFor(`
+      <div data-automation-id="formField-auth"><legend>Are you legally authorized to work here? *</legend>
+        <label><input type="radio" name="a"> Yes, I am legally authorized</label>
+        <label><input type="radio" name="a"> No, I am not</label></div>`);
+    expect(await fillOne(context, { container: field(page, 'auth'), ...give(true) })).toMatchObject({ status: 'filled' });
+    expect(await page.getByRole('radio').first().isChecked()).toBe(true);
+  });
+});
+
+describe('Voluntary Disclosures as tenants vary it', () => {
+  const tenantPage = async (extra = '') => {
+    const page = await open('voluntary-disclosures');
+    await page.locator('[data-automation-id="formField-gender"]').waitFor();
+    await page.evaluate(`(() => {
+      document.querySelector('[data-automation-id="formField-ethnicityDropdown"]')
+        .setAttribute('data-automation-id', 'formField-ethnicityMultiselect');
+      document.querySelector('[data-automation-id="applyFlowVoluntaryDisclosuresPage"]')
+        .insertAdjacentHTML('beforeend', ${JSON.stringify(extra)});
+    })()`);
+    return page;
+  };
+
+  it('fills race from the profile when the tenant names the field ethnicityMultiselect', async () => {
+    const page = await tenantPage();
+    const { results, error } = await drive(driver, runContext(page, { profile: voluntary({ race: 'Asian' }) }));
+    expect(error).toBeUndefined();
+    expect(statuses(filled(results, 'voluntary-disclosures'))).toMatchObject({ race: 'filled' });
+    expect(await model(page)).toMatchObject({ ethnicityDropdown: 'Asian (Not Hispanic or Latino) (United States of America)' });
+  });
+
+  it('asks for a required field the tenant adds that the profile cannot answer', async () => {
+    const page = await tenantPage(`<div data-automation-id="formField-pronouns">
+      <label for="pr">Preferred pronouns *</label><input id="pr" type="text"></div>`);
+    const { results } = await drive(driver, runContext(page));
+    expect(results).toEqual([{
+      kind: 'needs-input', step: 'voluntary-disclosures',
+      questions: [{ key: normalizeQuestionKey('Preferred pronouns'), label: 'Preferred pronouns', required: true, type: 'text' }],
+    }]);
+    expect(await clicks(page)).toEqual([]);
+  });
 });
 
 describe('Self Identify', () => {
