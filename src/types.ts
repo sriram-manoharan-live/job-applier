@@ -3,6 +3,8 @@
 import type { Frame, Locator, Page } from 'playwright';
 import type { SubmitAuthorization } from './browser/authorization.ts';
 import type { ActionGuard } from './browser/guard.ts';
+import type { EmailCodeResult } from './email/index.ts';
+import type { TenantKeychain } from './secrets/index.ts';
 
 export type AtsName = 'workday' | 'greenhouse' | 'ashby' | 'jobvite';
 
@@ -55,7 +57,7 @@ export interface PendingQuestion {
   required: boolean;
 }
 
-export type ActionClass = 'submit' | 'create-account' | 'send-verification' | 'sign-up' | 'safe';
+export type ActionClass = 'submit' | 'create-account' | 'sign-in' | 'send-verification' | 'sign-up' | 'safe';
 
 /** A driver's explicit description of a dangerous control (feeds the guard, R15). */
 export interface ActionMatcher {
@@ -66,6 +68,19 @@ export interface ActionMatcher {
 }
 
 export type RunMode = 'dry-run' | 'live';
+
+/**
+ * What a driver needs to get past an ATS account wall. Only a live run with the real profile has it:
+ * a dry run never reads the Keychain, creates an account or reads the candidate's email (R20).
+ */
+export interface AccountServices {
+  /** The per-tenant password store; it throws where no Keychain exists. */
+  keychain(): TenantKeychain;
+  /** The candidate's explicit yes to creating an account for `email` on this tenant, accepting its terms. */
+  confirmCreate(tenantHost: string, email: string): Promise<boolean>;
+  /** The ATS's account verification mail sent after `since` (R21, Q5). */
+  verificationEmail(since: Date): Promise<EmailCodeResult>;
+}
 
 export interface RunContext {
   page: Page;
@@ -88,6 +103,8 @@ export interface RunContext {
    * completed step (`after:<step>`), not the step that was interrupted.
    */
   resume?: { step: string; completedSteps: readonly string[] };
+  /** Live runs only: sign in or create the tenant account. */
+  account?: AccountServices;
 }
 
 /** What a driver gets when the candidate has confirmed a submission (R17). */

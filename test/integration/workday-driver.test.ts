@@ -125,7 +125,7 @@ describe('a tenant with a smaller form', () => {
     await page.setContent(`<div data-automation-id="formField-addressSection_city">
       <input data-automation-id="addressSection_city" type="text"></div>`);
     const mine = (await loadSteps()).find((step) => step.name === 'my-information')!;
-    const result = await mine.fill({ root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile() });
+    const result = await mine.fill({ root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile(), mode: 'dry-run', tenantHost: 'fixture.test', answerTimeoutMs: 1_000 });
     expect(result).toEqual({ fields: [{ key: 'city', step: 'my-information', status: 'filled', label: 'City' }] });
     expect(await locate(page, byId('addressSection_city')).inputValue()).toBe('Springfield');
   });
@@ -134,7 +134,7 @@ describe('a tenant with a smaller form', () => {
 describe('reading the page', () => {
   const mine = async () => (await loadSteps()).find((step) => step.name === 'my-information')!;
   const fillOn = async (page: Page, overrides: Record<string, unknown>) => (await mine()).fill({
-    root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile(overrides),
+    root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile(overrides), mode: 'dry-run', tenantHost: 'fixture.test', answerTimeoutMs: 1_000,
   });
 
   it('types only the national number, keeping digits when the country code is not certain', async () => {
@@ -380,7 +380,7 @@ describe('the navigator on its own', () => {
     const page = await newPage();
     await page.setContent(`<section data-automation-id="applyFlowMyInfoPage">x</section>
       <button data-automation-id="bottom-navigation-next-button">Save and Continue</button>
-      <button data-automation-id="ownNext" onclick="document.querySelector('section').remove()">Sign In</button>`);
+      <button data-automation-id="ownNext" onclick="document.querySelector('section').remove()">Continue</button>`);
     const step = { ...fakeStep(async () => ({ fields: [] })), next: byId('ownNext') };
     expect(await advance(page, step, ctx())).toEqual({ kind: 'advanced' });
   });
