@@ -46,8 +46,10 @@ export function createSubmitCommand(deps: SubmitDeps = {}): CommandHandler {
     try {
       const ask = asker?.ask ?? (async () => undefined);
       const confirmed = await confirmation(context, state, ask);
-      if (typeof confirmed === 'string') return { kind: 'error', appId, step: 'submit', message: confirmed };
-      const outcome = await requestSubmit(socketPath(paths.root, appId), confirmed, ask);
+      if (typeof confirmed === 'string') return refuse(confirmed);
+      const outcome = await requestSubmit(
+        socketPath(paths.root, appId), { ...confirmed, ...(state.session && { sessionId: state.session.id }) }, ask,
+      );
       // Nothing listening: the window that reached review is gone.
       if (!outcome) return refuse('No review session is open for this application. Run it again and submit from its review window.');
       return { ...outcome, appId };

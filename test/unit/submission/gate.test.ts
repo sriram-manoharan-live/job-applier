@@ -7,7 +7,7 @@ import { stored, target } from './support.ts';
 const alive = () => true;
 const base = (overrides: Partial<Submission> = {}): Submission => ({
   profile: {}, mode: 'live', state: stored(), isAlive: alive,
-  confirmation: { company: 'acme corp', jobId: '4012' }, ...overrides,
+  confirmation: { company: 'Acme-Corp', jobId: '4012' }, ...overrides,
 });
 
 describe('company and job ID confirmation', () => {
@@ -17,10 +17,33 @@ describe('company and job ID confirmation', () => {
     expect(expectedCompany({ ...target, boardToken: undefined })).toBe('boards');
   });
 
-  it('ignores case, spacing, dashes and underscores in the name, but not the job ID', () => {
-    expect(confirms(target, { company: ' ACME_corp ', jobId: ' 4012 ' })).toBe(true);
-    expect(confirms(target, { company: 'acme', jobId: '4012' })).toBe(false);
-    expect(confirms(target, { company: 'acmecorp', jobId: '4013' })).toBe(false);
+  it('compares both exactly: no case, spacing, punctuation or surrounding whitespace is forgiven', () => {
+    expect(confirms(target, { company: 'Acme-Corp', jobId: '4012' })).toBe(true);
+    for (const company of ['acme-corp', 'ACME_corp', 'acmecorp', ' Acme-Corp', 'Acme-Corp ', 'Acme Corp']) {
+      expect(confirms(target, { company, jobId: '4012' })).toBe(false);
+    }
+    for (const jobId of [' 4012', '4012 ', '4013', '']) {
+      expect(confirms(target, { company: 'Acme-Corp', jobId })).toBe(false);
+    }
+  });
+});
+
+describe('refusal, review time and session', () => {
+  const session = stored().session!;
+  const withReview = (reviewReachedAt: string | null) => base({ state: stored({ session: { ...session, reviewReachedAt } }) });
+
+  it('counts review only when it happened inside this session, and not in the future', () => {
+    const notReached = /not been reached/;
+    expect(refusal(withReview('2026-11-30T10:00:00.000Z'))).toMatch(notReached);
+    expect(refusal(withReview('2999-01-01T00:00:00.000Z'))).toMatch(notReached);
+    expect(refusal(withReview('not a date'))).toMatch(notReached);
+    expect(refusal(withReview(null))).toMatch(notReached);
+  });
+
+  it('refuses a confirmation that was shown for a different session', () => {
+    const confirmation = { company: 'Acme-Corp', jobId: '4012' };
+    expect(refusal(base({ confirmation: { ...confirmation, sessionId: session.id } }))).toBeUndefined();
+    expect(refusal(base({ confirmation: { ...confirmation, sessionId: 'another' } }))).toMatch(/No review session is open/);
   });
 });
 
@@ -55,7 +78,7 @@ describe('refusal', () => {
     const session = stored().session!;
     expect(refusal(base({ state: stored({ session: { ...session, reviewReachedAt: null } }) }))).toMatch(/Review has not been reached/);
     expect(refusal(base({ confirmation: { company: 'other', jobId: '4012' } }))).toMatch(/do not match/);
-    expect(refusal(base({ confirmation: { company: 'acme corp', jobId: '1' } }))).toMatch(/do not match/);
+    expect(refusal(base({ confirmation: { company: 'Acme-Corp', jobId: '1' } }))).toMatch(/do not match/);
   });
 
   it('skips the confirmation while only deciding whether to ask for one', () => {

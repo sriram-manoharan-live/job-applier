@@ -126,15 +126,15 @@ describe('a real profile', () => {
 
   it('submits only with the exact company name and job ID, once, and writes one audit entry', async () => {
     const held = await holding({ behavior: 'done' });
-    for (const [company, jobId] of [['other', '1'], ['acme', '2'], ['', '']] as const) {
+    for (const [company, jobId] of [['other', '1'], ['acme', '2'], ['', ''], [' ACME ', '1'], ['Acme', '1'], ['acme', ' 1 ']] as const) {
       const wrong = await applySubmit(...confirm(company, jobId));
       expect(wrong.code).toBe(20);
       expect(wrong.stderr).toContain('do not match');
     }
     expect(submitClicks()).toBe(0);
-    expect((await audit()).map((entry) => entry['outcome'])).toEqual(['blocked', 'blocked', 'blocked']);
+    expect((await audit()).map((entry) => entry['outcome'])).toEqual(Array(6).fill('blocked'));
 
-    const submitted = await applySubmit(...confirm(' ACME ', ' 1 '));
+    const submitted = await applySubmit(...confirm('acme', '1'));
     expect(submitted.code).toBe(0);
     expect(submitted.result).toMatchObject({ status: 'review', step: 'submitted', appId });
     expect(submitClicks()).toBe(1);
@@ -246,7 +246,7 @@ describe('a real profile', () => {
     await edit((session) => { session['pid'] = process.pid; session['reviewReachedAt'] = null; });
     expect((await applySubmit(...confirm())).stderr).toContain('Review has not been reached');
     // Alive and reached review, but nothing listens: the session that owned the window is gone.
-    await edit((session) => { session['reviewReachedAt'] = '2026-12-09T11:30:00.000Z'; });
+    await edit((session) => { session['reviewReachedAt'] = session['startedAt']; });
     expect((await applySubmit(...confirm())).stderr).toContain('No review session is open');
 
     expect(submitClicks()).toBe(0);

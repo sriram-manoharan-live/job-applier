@@ -51,12 +51,13 @@ async function refuse(live: LiveSession, message: string): Promise<Reported> {
 }
 
 /** A token that can be asked for once. */
-function singleUse(live: LiveSession): SubmitContext['authorize'] {
+function singleUse(live: LiveSession, onIssue?: () => void): SubmitContext['authorize'] {
   let used = false;
   return async (target: Locator, operation = 'click'): Promise<SubmitAuthorization> => {
     if (used) throw new Error('A submission authorization can only be requested once');
     used = true;
     live.spent = true;
+    onIssue?.();
     return live.authority.issue(target, operation);
   };
 }
@@ -81,11 +82,12 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
     }
     const { driver } = live;
     if (!driver.submitApplication) return await refuse(live, 'This application system has no automatic submit: click Submit in the open window.');
-    // Mail only counts if it arrived after the click.
-    const trigger = live.now();
+    // Mail only counts if it arrived after the click: the clock is read when the token is handed out, the
+    // last moment before it, not when the driver starts looking for the button.
+    let trigger = live.now();
     let result: SubmitResult;
     try {
-      result = await driver.submitApplication({ ...live.context, authorize: singleUse(live) });
+      result = await driver.submitApplication({ ...live.context, authorize: singleUse(live, () => { trigger = live.now(); }) });
     } catch (error) {
       await audit(live, error instanceof GuardStop ? 'blocked' : 'error');
       return failed(errorMessage(error));

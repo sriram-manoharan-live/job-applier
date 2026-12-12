@@ -13,7 +13,7 @@ import type { AtsDriver, RunContext, SubmitContext, SubmitResult } from '../../.
 import { appId, target } from './support.ts';
 
 const sessionId = '33333333-3333-4333-8333-333333333333';
-const right = { company: 'acme corp', jobId: '4012' };
+const right = { company: 'Acme-Corp', jobId: '4012' };
 const noAnswer = async () => undefined;
 const locator = {} as Locator;
 
@@ -91,7 +91,7 @@ describe('attemptSubmit', () => {
     const submit = vi.fn(async (): Promise<SubmitResult> => ({ kind: 'submitted' }));
     const { live } = liveWith(submit);
     expect(await attemptSubmit(live, { company: 'other', jobId: '4012' }, noAnswer)).toMatchObject({ kind: 'blocked', message: expect.stringContaining('do not match') });
-    expect(await attemptSubmit(live, { company: 'acme corp', jobId: '1' }, noAnswer)).toMatchObject({ kind: 'blocked' });
+    expect(await attemptSubmit(live, { company: 'Acme-Corp', jobId: '1' }, noAnswer)).toMatchObject({ kind: 'blocked' });
     live.busy = true;
     expect(await attemptSubmit(live, right, noAnswer)).toMatchObject({ kind: 'blocked', message: expect.stringContaining('in progress') });
     expect(live.busy).toBe(true);
@@ -156,6 +156,21 @@ describe('attemptSubmit', () => {
     const other = liveWith(async () => ({ kind: 'submitted' }));
     vi.spyOn(store, 'load').mockRejectedValueOnce('not an error');
     expect(await attemptSubmit(other.live, right, noAnswer)).toMatchObject({ message: 'Submitting failed.' });
+  });
+});
+
+describe('the mail trigger time', () => {
+  it('is read again when the token is handed out, not only when the driver starts', async () => {
+    const now = vi.fn(() => new Date('2026-12-09T11:59:00.000Z'));
+    const reads: number[] = [];
+    const { live } = liveWith(async ({ authorize }) => {
+      reads.push(now.mock.calls.length);
+      await authorize(locator);
+      reads.push(now.mock.calls.length);
+      return { kind: 'submitted' };
+    }, {}, { now });
+    await attemptSubmit(live, right, noAnswer);
+    expect(reads[1]).toBeGreaterThan(reads[0]!);
   });
 });
 
@@ -251,7 +266,7 @@ describe('promptSubmit', () => {
     const t = setup(async () => ({ kind: 'submitted' }));
     const done = promptSubmit(t.live, t.io, t.closed);
     t.input.write('wrong name\n4012\n');
-    t.input.write('Acme Corp\n 4012\n');
+    t.input.write('Acme-Corp\n4012\n');
     await done;
     const shown = t.output.write.mock.calls.map(([text]) => text as string).join('');
     expect(shown).toContain('(Acme-Corp)');
@@ -266,7 +281,7 @@ describe('promptSubmit', () => {
       return { kind: 'failed', detail: 'The ATS showed an error.' };
     });
     const done = promptSubmit(t.live, t.io, t.closed);
-    t.input.write('acme corp\n4012\n');
+    t.input.write('Acme-Corp\n4012\n');
     await done;
     expect(await outcomes()).toEqual(['error']);
   });
@@ -275,7 +290,7 @@ describe('promptSubmit', () => {
     const t = setup(async () => ({ kind: 'submitted' }));
     await store.update(appId, { finished: true });
     const done = promptSubmit(t.live, t.io, t.closed);
-    t.input.write('acme corp\n4012\n');
+    t.input.write('Acme-Corp\n4012\n');
     await done;
     expect(await outcomes()).toEqual(['blocked']);
   });
@@ -283,7 +298,7 @@ describe('promptSubmit', () => {
   it('ends after an error before any click', async () => {
     const t = setup(async () => { throw new Error('The ATS closed the page'); });
     const done = promptSubmit(t.live, t.io, t.closed);
-    t.input.write('acme corp\n4012\n');
+    t.input.write('Acme-Corp\n4012\n');
     await done;
     expect(await outcomes()).toEqual(['error']);
   });
@@ -295,7 +310,7 @@ describe('promptSubmit', () => {
     await done;
     const second = setup(async () => ({ kind: 'submitted' }));
     const again = promptSubmit(second.live, second.io, second.closed);
-    second.input.write('acme corp\n');
+    second.input.write('Acme-Corp\n');
     second.input.end();
     await again;
     expect(await audit()).toEqual([]);

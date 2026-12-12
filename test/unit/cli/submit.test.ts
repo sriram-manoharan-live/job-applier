@@ -45,7 +45,7 @@ function context(overrides: Partial<CommandContext> & { typed?: string } = {}) {
     } as CommandContext,
   };
 }
-const confirmed = { company: 'acme corp', 'job-id': '4012' };
+const confirmed = { company: 'Acme-Corp', 'job-id': '4012' };
 const audit = async () => (await readFile(path.join(home.root, 'audit.log'), 'utf8').catch(() => ''))
   .split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { outcome: string }).outcome);
 const serve = async (handler: ChannelHandler) => { channel = await openChannel(socketPath(home.root, appId), handler); };
@@ -89,15 +89,17 @@ describe('apply submit', () => {
     const handler = vi.fn<ChannelHandler>(async () => ({ kind: 'review', step: 'submitted', message: 'Submitted.' }));
     await serve(handler);
     expect(await command(context({ options: confirmed }).context)).toEqual({ kind: 'review', appId, step: 'submitted', message: 'Submitted.' });
-    expect(handler).toHaveBeenCalledWith({ company: 'acme corp', jobId: '4012' }, expect.any(Function));
+    expect(handler).toHaveBeenCalledWith(
+      { company: 'Acme-Corp', jobId: '4012', sessionId: '33333333-3333-4333-8333-333333333333' }, expect.any(Function),
+    );
   });
 
   it('needs the confirmation as options or on a terminal', async () => {
     await serve(async () => ({ kind: 'review', step: 'submitted' }));
-    for (const options of [{}, { company: 'acme corp' }, { 'job-id': '4012' }]) {
-      expect(await command(context({ options }).context)).toMatchObject({ kind: 'error', message: expect.stringContaining('--company and --job-id') });
+    for (const options of [{}, { company: 'Acme-Corp' }, { 'job-id': '4012' }]) {
+      expect(await command(context({ options }).context)).toMatchObject({ kind: 'blocked', message: expect.stringContaining('--company and --job-id') });
     }
-    expect(await audit()).toEqual([]);
+    expect(await audit()).toEqual(['blocked', 'blocked', 'blocked']);
   });
 
   it('types the confirmation on a terminal, and answers the session\'s questions there', async () => {
@@ -105,19 +107,19 @@ describe('apply submit', () => {
       kind: 'needs-input', step: 'verification', message: `${request.company}|${request.jobId}|${await ask('Code: ')}`,
     });
     await serve(handler);
-    const terminal = context({ typed: 'Acme Corp\n4012\n482691\n' });
+    const terminal = context({ typed: 'Acme-Corp\n4012\n482691\n' });
     terminal.context.io.isTTY = true;
-    expect(await command(terminal.context)).toMatchObject({ kind: 'needs-input', message: 'Acme Corp|4012|482691' });
+    expect(await command(terminal.context)).toMatchObject({ kind: 'needs-input', message: 'Acme-Corp|4012|482691' });
     const shown = terminal.output.write.mock.calls.map(([text]) => text as string).join('');
     expect(shown).toContain('retype the company name (Acme-Corp) and job ID (4012)');
     expect(shown).toContain('Code: ');
   });
 
   it('stops when the terminal input ends before the confirmation is complete', async () => {
-    for (const typed of ['', 'acme corp\n']) {
+    for (const typed of ['', 'Acme-Corp\n']) {
       const terminal = context({ typed });
       terminal.context.io.isTTY = true;
-      expect(await command(terminal.context)).toMatchObject({ kind: 'error', message: expect.stringContaining('Input ended') });
+      expect(await command(terminal.context)).toMatchObject({ kind: 'blocked', message: expect.stringContaining('Input ended') });
     }
   });
 

@@ -96,7 +96,8 @@ async function serve(socket: Socket, handler: ChannelHandler, requestTimeoutMs: 
       const reply = await lines.next(ANSWER_TIMEOUT_MS);
       return reply?.['type'] === 'answer' ? text(reply['value']) : undefined;
     };
-    send(socket, { type: 'result', outcome: await handler({ company, jobId }, ask).catch(() => failed('The review session failed.')) });
+    const sessionId = text(request?.['sessionId']);
+    send(socket, { type: 'result', outcome: await handler({ company, jobId, ...(sessionId !== undefined && { sessionId }) }, ask).catch(() => failed('The review session failed.')) });
   } finally {
     socket.end();
   }
@@ -172,7 +173,7 @@ export async function requestSubmit(file: string, request: Confirmation, ask: As
   if (!socket) return undefined;
   const lines = lineReader(socket);
   try {
-    send(socket, { type: 'submit', company: request.company, jobId: request.jobId });
+    send(socket, { type: 'submit', company: request.company, jobId: request.jobId, sessionId: request.sessionId });
     for (;;) {
       const message = await lines.next(ANSWER_TIMEOUT_MS);
       if (message?.['type'] === 'result') {

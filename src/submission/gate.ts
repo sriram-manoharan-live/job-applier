@@ -10,6 +10,8 @@ export const createSubmissionAuthority = (): SubmissionAuthority => createSubmit
 export interface Confirmation {
   company: string;
   jobId: string;
+  /** The review session the candidate was shown; a different one never accepts it. */
+  sessionId?: string;
 }
 
 /** The employer name the ATS link carries: a board token, a Workday tenant, or the link's own host. */
@@ -17,11 +19,9 @@ export function expectedCompany(target: AtsTarget): string {
   return target.boardToken ?? target.tenant ?? new URL(target.applyUrl).hostname.split('.')[0]!;
 }
 
-const simplify = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\s_-]+/g, '');
-
-/** Case, spacing and `-`/`_` do not matter in a company name; a job ID is compared as typed. */
+/** Both are compared exactly as shown: no case, spacing or punctuation is forgiven. */
 export function confirms(target: AtsTarget, { company, jobId }: Confirmation): boolean {
-  return simplify(company) === simplify(expectedCompany(target)) && jobId.trim() === target.jobId;
+  return company === expectedCompany(target) && jobId === target.jobId;
 }
 
 export function pidAlive(pid: number): boolean {
@@ -54,10 +54,13 @@ export function refusal({ profile, mode, state, confirmation, isAlive, current }
   if (state.finished) return 'This application was already submitted.';
   const { session } = state;
   if (!session || session.endedAt !== undefined || !isAlive(session.pid) ||
-    (current && (session.id !== current.id || session.pid !== current.pid))) {
+    (current && (session.id !== current.id || session.pid !== current.pid)) ||
+    (confirmation?.sessionId !== undefined && confirmation.sessionId !== session.id)) {
     return 'No review session is open for this application. Run it again and submit from its review window.';
   }
-  if (session.reviewReachedAt === null) return 'Review has not been reached in this session yet.';
+  // Review counts only when it happened inside this session.
+  const reached = session.reviewReachedAt === null ? Number.NaN : Date.parse(session.reviewReachedAt);
+  if (!(reached >= Date.parse(session.startedAt) && reached <= Date.now())) return 'Review has not been reached in this session yet.';
   if (confirmation && !confirms(state.target, confirmation)) {
     return 'The company name and job ID do not match this application.';
   }
