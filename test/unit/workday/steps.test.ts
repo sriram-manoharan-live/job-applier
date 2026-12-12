@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadDriver, loadDrivers } from '../../../src/drivers/registry.ts';
 import { StepMarkerMissing, StepNotImplemented } from '../../../src/drivers/workday/errors.ts';
 import { markStale, withErrors } from '../../../src/drivers/workday/navigator.ts';
+import { chooseOption } from '../../../src/drivers/workday/fields.ts';
 import { loadSteps } from '../../../src/drivers/workday/steps/index.ts';
 import { notImplemented, type StepContext } from '../../../src/drivers/workday/steps/types.ts';
 
@@ -39,12 +40,49 @@ describe('the Workday step registry', () => {
 
   it('fails loudly for each step nobody has written yet, naming it', async () => {
     const context = {} as StepContext;
-    for (const step of (await loadSteps()).filter((s) => s.name !== 'my-information')) {
+    const written = new Set(['my-information', 'application-questions', 'voluntary-disclosures', 'self-identify', 'review']);
+    for (const step of (await loadSteps()).filter((s) => !written.has(s.name))) {
       await expect(step.fill(context)).rejects.toThrow(`Workday step not implemented: ${step.name}`);
     }
     expect(new StepNotImplemented('x')).toMatchObject({ name: 'StepNotImplemented', step: 'x' });
     expect(new StepMarkerMissing('x', '')).toMatchObject({ message: 'Workday step marker missing: x', step: 'x' });
     await expect(notImplemented('n', 9, { automationId: 'n' }).fill(context)).rejects.toBeInstanceOf(StepNotImplemented);
+  });
+});
+
+describe('the review step', () => {
+  it('is terminal and never filled', async () => {
+    const review = (await loadSteps()).find((step) => step.name === 'review')!;
+    expect(review).toMatchObject({ terminal: true, selectors: { submit: { automationId: 'bottom-navigation-next-button' } } });
+    await expect(review.fill({} as StepContext)).rejects.toThrow('The Workday review step is never filled');
+  });
+});
+
+describe('choosing among Workday’s long option texts', () => {
+  const veteran = ['I am not a protected veteran', 'I identify as one or more of the classifications of protected veteran', "I don't wish to answer"];
+  const disability = [
+    'Yes, I have a disability, or have had one in the past',
+    'No, I do not have a disability and have not had one in the past', 'I do not want to answer',
+  ];
+
+  it.each([
+    ['No', veteran, 'I am not a protected veteran'],
+    ['Yes', veteran, 'I identify as one or more of the classifications of protected veteran'],
+    ['Decline', veteran, 'Decline'],
+    ['Yes', disability, disability[0]],
+    ['No', disability, disability[1]],
+    ['Decline', ['Male', 'Female', 'Not Declared'], 'Not Declared'],
+    ['Asian', ['Asian (Not Hispanic or Latino)', 'White (Not Hispanic or Latino)'], 'Asian (Not Hispanic or Latino)'],
+    ['Decline', ['Male', 'Female', 'Not Declared', 'Decline to say'], 'Decline to say'],
+  ])('turns %s into the option that says it', (value, options, expected) => {
+    expect(chooseOption(value, options)).toBe(expected);
+  });
+
+  it('leaves a value alone that nothing fits or that fits two options', () => {
+    expect(chooseOption('Sometimes', disability)).toBe('Sometimes');
+    expect(chooseOption('Yes', ['Yes, one', 'Yes, two'])).toBe('Yes');
+    expect(chooseOption('Decline', ['Not Declared', 'Declined by me', 'Prefer not to say'])).toBe('Decline');
+    expect(chooseOption('Decline', ['Not Declared', 'Do not wish to say'])).toBe('Decline');
   });
 });
 

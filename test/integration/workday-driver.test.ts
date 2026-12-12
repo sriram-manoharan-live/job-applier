@@ -157,7 +157,7 @@ describe('reading the page', () => {
     await page.setContent(`<section data-automation-id="applyFlowMyInfoPage">x</section>
       <button data-automation-id="bottom-navigation-next-button" onclick="
         document.querySelector('section').insertAdjacentHTML('beforeend', '<div data-automation-id=errorMessage hidden>Template</div>');
-        setTimeout(() => document.querySelector('section').remove(), 200)">Save and Continue</button>`);
+        setTimeout(() => document.querySelector('section').remove(), 700)">Save and Continue</button>`);
     expect(await advance(page, { name: 'my-information', order: 1, marker: byId('applyFlowMyInfoPage'), selectors: {}, fill: async () => ({ fields: [] }) },
       { guard: guardFor(), step: 'navigation', timeoutMs: 1_000 })).toEqual({ kind: 'advanced' });
   });
