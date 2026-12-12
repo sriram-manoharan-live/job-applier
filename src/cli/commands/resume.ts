@@ -38,6 +38,7 @@ async function resume(context: CommandContext, deps: Partial<EngineDeps>): Promi
     mode: context.mode,
     headless: context.options['headless'] === true,
     profile,
+    io: context.io,
   }, deps);
 }
 
