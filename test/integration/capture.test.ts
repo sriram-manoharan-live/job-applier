@@ -8,9 +8,11 @@ import type { CaptureDeps } from '../../src/capture/index.ts';
 import { createCaptureCommand } from '../../src/cli/commands/capture.ts';
 import { commandRegistry } from '../../src/cli/commands/index.ts';
 import { main } from '../../src/cli/main.ts';
+import { useFixtureBrowser } from '../support/browser.ts';
 import { syntheticProfile } from '../unit/profile/fixture.ts';
 
 let home: string;
+const { newPage } = useFixtureBrowser();
 beforeEach(async () => {
   home = await mkdtemp(path.join(tmpdir(), 'ja-capture-'));
   vi.stubEnv('JOB_APPLIER_HOME', home);
@@ -97,13 +99,40 @@ describe('apply capture', () => {
   it('removes scripts, handlers, values and URL query strings, including in frames and templates', async () => {
     const run = await capture('/generic/capture.html', [], ['--once']);
     expect(run.code, run.stderr).toBe(0);
-    expect(await saved()).toEqual(['01-capture.frame-1.html', '01-capture.html']);
+    expect(await saved()).toEqual(['01-capture.frame-1.html', '01-capture.frame-2.html', '01-capture.html']);
     const html = await read('01-capture.html');
-    expect(html + await read('01-capture.frame-1.html')).not.toMatch(/secret|<script|\son\w+=/i);
-    for (const kept of ['href="/generic/form.html"', 'href="#section"', 'href="#"', 'srcset="a.png 1x, b.png 2x"',
-      'url("bg.png")', 'action="/apply"', 'data-url="https://data.invalid/x"', 'value="agree"', 'value="Send"']) {
+    const documents = html + await read('01-capture.frame-1.html') + await read('01-capture.frame-2.html');
+    expect(documents).not.toMatch(/secret|<script|\son\w+=|<input\b[^>]*\svalue=/i);
+    for (const kept of ['href="/generic/form.html"', 'id="anchor" href=""', 'href="#"', 'srcset="a.png, b.png 2x"',
+      'url("bg.png")', 'action="/apply"', 'data-url="https://data.invalid/x"']) {
       expect(html).toContain(kept);
     }
+    expect(documents).toContain('<!-- job-applier capture: embedded document -->');
+    expect(html).toContain('<img id="inline-image" alt="">');
+    const preview = await newPage();
+    const remoteRequests = vi.fn();
+    await preview.route('http://**/*', async (route) => {
+      remoteRequests(route.request().url());
+      await route.abort();
+    });
+    await preview.setContent(html);
+    expect(remoteRequests).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse the saved browser session', async () => {
+    const browser = await launchBrowser({ headless: true });
+    const url = inject('fixtureOrigin');
+    try {
+      await browser.context.addCookies([{
+        name: 'saved_session', value: 'fixture-session-value', url, expires: Math.floor(Date.now() / 1000) + 3600,
+      }]);
+    } finally {
+      await browser.close();
+    }
+    const run = await capture('/generic/capture.html', [async (page) => {
+      expect(await page.context().cookies(url)).toEqual([]);
+    }]);
+    expect(run.code, run.stderr).toBe(0);
   });
 
   it('flags a planted non-reserved email by file, line and pattern only, and numbers reruns on', async () => {

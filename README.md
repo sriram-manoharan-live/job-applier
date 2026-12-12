@@ -36,9 +36,11 @@ Driver fixtures are built from rendered pages, because Workday and Ashby forms d
    each time you press Enter (`q` then Enter finishes). Move through the form by hand between captures. `--once`
    captures once and exits. Only a dummy profile is accepted. Snapshots go to
    `~/.job-applier/captures/<host>/<NN>-<step>.html`, with frames beside them as `.frame-<k>.html`.
+   Capture opens a fresh browser profile each time.
 2. **Trim.** Copy the snapshot into `test/fixtures/<ats>/` and cut it down to the elements the driver touches.
 3. **Add a shim.** Reproduce the behaviour that matters (listboxes, step navigation, validation) in small vanilla JS
-   under `test/fixtures/<ats>/shims/`. Never ship vendor JS bundles.
+   under `test/fixtures/<ats>/shims/`. Once the fixture contains only local resources, remove the capture's
+   Content Security Policy meta tag so the shim can run. Never ship vendor JS bundles.
 4. **Scan.** `capture` reports PII hits as file, line and pattern. After `git add`, run `npm run pii-scan`.
 5. **Commit** only when the scan is clean.
 

@@ -35,7 +35,7 @@ export interface CaptureDeps {
   home: () => Promise<HomePaths>;
   waitForClose: typeof waitForClose;
   reader: () => EnterReader;
-  /** Progress for the candidate while the loop runs: file names only. */
+  /** Capture progress and retry messages. */
   report: (line: string) => void;
 }
 
@@ -82,35 +82,45 @@ export function slugOf(address: string): string {
 
 /** Numbering carries on after earlier captures, so a rerun never overwrites one. */
 export function nextNumber(names: readonly string[]): number {
-  return Math.max(0, ...names.map((name) => Number(/^(\d+)-/.exec(name)?.[1] ?? 0))) + 1;
+  let highest = 0;
+  for (const name of names) {
+    highest = Math.max(highest, Number(/^(\d+)-/.exec(name)?.[1] ?? 0));
+  }
+  return highest + 1;
 }
 
 interface Session {
   deps: CaptureDeps;
-  /** The captures root; scan results name files relative to it. */
   root: string;
-  directory: string;
+  host: string;
   values: string[];
   files: string[];
   hits: PiiHit[];
 }
 
-async function save(session: Session, page: Page): Promise<void> {
-  const documents = [await snapshotFrame(page.mainFrame())];
+async function readDocuments(session: Session, page: Page): Promise<string[]> {
+  const main = page.mainFrame();
+  const documents = [await snapshotFrame(main)];
   for (const frame of page.frames()) {
-    if (frame === page.mainFrame() || ['', 'about:blank'].includes(frame.url())) continue;
+    if (frame === main || ['', 'about:blank'].includes(frame.url())) continue;
     // A frame that navigated or detached mid-capture is left out rather than losing the page.
     const html = await snapshotFrame(frame).catch(() => undefined);
     if (html === undefined) session.deps.report('Skipped a frame that could not be read.');
     else documents.push(html);
   }
-  await mkdir(session.directory, { recursive: true, mode: 0o700 });
-  const number = String(nextNumber(await readdir(session.directory))).padStart(2, '0');
-  const stem = `${number}-${slugOf(page.url())}`;
+  return documents;
+}
+
+async function save(session: Session, documents: string[], slug: string): Promise<void> {
+  const directory = path.join(session.root, session.host);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const number = String(nextNumber(await readdir(directory))).padStart(2, '0');
+  const stem = `${number}-${slug}`;
   for (const [index, html] of documents.entries()) {
-    const target = path.join(session.directory, index ? `${stem}.frame-${index}.html` : `${stem}.html`);
+    const name = index ? `${stem}.frame-${index}.html` : `${stem}.html`;
+    const file = path.join(session.host, name);
+    const target = path.join(directory, name);
     await writeFileAtomic(target, html);
-    const file = path.relative(session.root, target);
     session.files.push(target);
     session.hits.push(...scanText(html, { file, extraValues: session.values }));
     session.deps.report(`Saved ${file}`);
@@ -132,27 +142,35 @@ async function browse(
 ): Promise<CommandOutcome> {
   let over = false;
   const closed = session.deps.waitForClose(context, page).then(() => { over = true; return false as const; });
-  const unlessClosed = <T>(work: Promise<T>) => {
-    // The loser of the race may still reject once the browser is gone.
-    work.catch(() => undefined);
-    return Promise.race([work, closed]);
-  };
+  const unlessClosed = <T>(work: Promise<T>) => Promise.race([work, closed]);
   await unlessClosed(page.goto(url));
   // Single-page applications render after `load`; a busy page is captured as it is.
   await unlessClosed(page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined));
   // The candidate may have been moved to a new tab by the page.
-  const current = () => context.pages().at(-1) ?? page;
+  const captureCurrent = async () => {
+    const current = context.pages().at(-1) ?? page;
+    const slug = slugOf(current.url());
+    const documents = await unlessClosed(readDocuments(session, current));
+    // Once local writes start, finish reporting them before releasing the host lock.
+    if (documents) await save(session, documents, slug);
+  };
   if (options.once) {
-    if (!over) await unlessClosed(save(session, current()));
+    try {
+      if (!over) await captureCurrent();
+    } catch (error) {
+      const message = messageOf(error);
+      // A frame write can fail after the main document has already been saved and scanned.
+      return failure(session.files.length ? `${message}\n${summary(session)}` : message);
+    }
   } else if (!over) {
     const reader = session.deps.reader();
     try {
-      while (await unlessClosed(reader.next())) {
+      while (!over && await unlessClosed(reader.next())) {
         try {
-          await unlessClosed(save(session, current()));
-        } catch (error) {
+          await captureCurrent();
+        } catch {
           // The page may have been navigating; the candidate can press Enter again.
-          session.deps.report(`Capture failed: ${messageOf(error)}`);
+          session.deps.report('Capture failed. Press Enter to try again.');
         }
       }
     } finally {
@@ -184,10 +202,10 @@ export async function capture(
   try {
     const { captures } = await deps.home();
     const session: Session = {
-      deps, root: captures, directory: path.join(captures, host),
+      deps, root: captures, host,
       values: profileValues(options.profile), files: [], hits: [],
     };
-    browser = await deps.launch({ headless: options.headless, handleSignals: false });
+    browser = await deps.launch({ headless: options.headless, handleSignals: false, temporaryProfile: true });
     const page = browser.context.pages()[0] ?? await browser.context.newPage();
     outcome = await browse(session, options, browser.context, page, target.applyUrl);
   } catch (error) {

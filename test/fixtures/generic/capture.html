@@ -12,7 +12,8 @@
   <a id="query" href="/generic/form.html?utm=link-secret#frag-secret">Query</a>
   <a id="anchor" href="#section">Anchor</a>
   <a id="js" href="javascript:alert('js-secret')">Script link</a>
-  <img id="image" alt="" src="missing.png?sig=img-secret" srcset="a.png?sig=set-secret 1x, b.png?sig=set-secret 2x">
+  <img id="image" alt="" src="missing.png?sig=img-secret" srcset="a.png, b.png?sig=set-secret 2x">
+  <img id="inline-image" alt="" srcset="data:image/png;base64,YWJj 1x">
   <div id="data" data-url="https://data.invalid/x?token=data-secret">Data</div>
   <form action="/apply?session=action-secret" onsubmit="return false">
     <input type="hidden" name="csrf" value="hidden-secret">
@@ -28,6 +29,7 @@
   </form>
   <template><input type="text" value="template-secret"><script>"template-script-secret"</script></template>
   <iframe title="Embedded" src="{{ALT_ORIGIN}}/generic/iframe-embed.html?token=frame-secret"></iframe>
+  <iframe title="Inline document" src="data:text/html,<script>'frame-script-secret'</script><input value='frame-value-secret'>"></iframe>
   <script>window.state = 'inline-script-secret';</script>
 </body>
 </html>

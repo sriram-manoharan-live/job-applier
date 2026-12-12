@@ -1,4 +1,5 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -94,7 +95,7 @@ describe('capture', () => {
     t.main.evaluate.mockRejectedValueOnce(new Error('navigating'));
     expect(await t.run()).toMatchObject({ kind: 'review' });
     expect(await saved()).toEqual(['01-1.html']);
-    expect(t.report).toHaveBeenCalledWith('Capture failed: navigating');
+    expect(t.report).toHaveBeenCalledWith('Capture failed. Press Enter to try again.');
 
     const once = setup();
     once.main.evaluate.mockRejectedValue('not an error');
@@ -116,6 +117,46 @@ describe('capture', () => {
       expect(await early.run({ once })).toMatchObject({ kind: 'error' });
       expect(early.main.evaluate).not.toHaveBeenCalled();
     }
+  });
+
+  it('cancels a pending DOM read when the browser closes', async () => {
+    let end!: () => void;
+    const t = setup({ waitForClose: () => new Promise<void>((resolve) => { end = resolve; }) });
+    t.main.evaluate.mockImplementation(() => {
+      end();
+      return new Promise<string>(() => undefined);
+    });
+    expect(await t.run({ once: true })).toMatchObject({ kind: 'error', message: expect.stringContaining('interrupted') });
+    expect(t.report).not.toHaveBeenCalled();
+    expect(t.release).toHaveBeenCalledOnce();
+  });
+
+  it('finishes reporting a capture when the browser closes during local writes', async () => {
+    let end!: () => void;
+    const t = setup({ waitForClose: () => new Promise<void>((resolve) => { end = resolve; }) });
+    t.page.frames = () => [t.main, t.frame('https://data.invalid/frame')];
+    t.report.mockImplementationOnce(() => end());
+    expect(await t.run()).toMatchObject({ kind: 'review', message: expect.stringContaining('Captured 2 file(s)') });
+    expect((await saved()).sort()).toEqual(['01-1.frame-1.html', '01-1.html']);
+    expect(t.reader.next).toHaveBeenCalledOnce();
+    expect(t.release).toHaveBeenCalledOnce();
+  });
+
+  it('reports saved files and PII hits when a later --once frame write fails', async () => {
+    const t = setup();
+    const planted = ['fixture', 'quill.io'].join('@');
+    t.main.evaluate.mockResolvedValue(planted);
+    t.page.frames = () => [t.main, t.frame('https://data.invalid/frame')];
+    t.report.mockImplementationOnce(() => {
+      mkdirSync(path.join(home, 'captures', 'boards.greenhouse.io', '01-1.frame-1.html'));
+    });
+
+    const outcome = await t.run({ once: true });
+    expect(outcome.kind).toBe('error');
+    expect(outcome.message).toContain('Captured 1 file(s)');
+    expect(outcome.message).toMatch(/boards\.greenhouse\.io\/01-1\.html:1 {2}email/);
+    expect(outcome.message).not.toContain(planted);
+    expect(t.release).toHaveBeenCalledOnce();
   });
 
   it('passes resolver outcomes through without opening a browser', async () => {

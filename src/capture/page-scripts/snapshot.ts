@@ -29,26 +29,31 @@ interface PageDocument {
 
 export function snapshotFrame(frame: Frame): Promise<string> {
   return frame.evaluate(() => {
-    const page = globalThis as unknown as { document: PageDocument; location: { origin: string; pathname: string } };
+    const page = globalThis as unknown as {
+      document: PageDocument;
+      location: { protocol: string; origin: string; pathname: string };
+    };
     const root = page.document.implementation.createHTMLDocument().importNode(page.document.documentElement, true);
 
-    const urlAttributes = ['href', 'src', 'action', 'formaction', 'poster', 'data', 'cite', 'background', 'xlink:href'];
-    // Same-page anchors are structure; any other fragment may carry a token.
-    const bare = (url: string) => /^#[A-Za-z][\w-]*$/.test(url) ? url : url.split(/[?#]/)[0]!;
+    const urlAttributes = ['href', 'src', 'action', 'formaction', 'poster', 'data', 'cite', 'background', 'xlink:href', 'longdesc', 'manifest'];
+    const bare = (url: string) => url.split(/[?#]/)[0]!;
     const cleanUrl = (url: string) => {
       const trimmed = url.trim();
-      if (/^javascript:/i.test(trimmed)) return '#';
-      if (/^data:/i.test(trimmed)) return 'data:,';
+      const parsed = URL.parse(trimmed, 'https://capture.invalid/');
+      if (parsed?.protocol === 'data:') return 'data:,';
+      if (parsed?.protocol !== 'http:' && parsed?.protocol !== 'https:') return '#';
+      if (parsed.username || parsed.password) return parsed.origin + parsed.pathname;
       return bare(trimmed);
     };
-    const cleanSrcset = (value: string) => value.split(/(\s+)/)
-      .map((part) => /^\s*$|^\d+(\.\d+)?[wx],?$/.test(part) ? part : cleanUrl(part) + (part.endsWith(',') ? ',' : ''))
-      .join('');
+    const cleanSrcset = (value: string) => value.split(/(\s+)/).map((part) => {
+      if (/^\s*$|^\d+(\.\d+)?[wx],?$/.test(part)) return part;
+      const url = part.replace(/,+$/, '');
+      return cleanUrl(url) + part.slice(url.length);
+    }).join('');
     const cleanCss = (css: string) => css.replace(/url\(\s*(['"]?)([^'")]*)\1\s*\)/gi,
       (_match, quote: string, url: string) => `url(${quote}${cleanUrl(url)}${quote})`);
     // Widgets that render a selection outside any form control (chips, pills, chosen file names).
     const selectionDisplay = /(^|[-_ ])(pill|chips?|selected-?item|single-?value|multi-?value|file-?name|resume-?name)($|[-_ ])/i;
-    const valueIsIdentity = ['button', 'submit', 'reset', 'image', 'radio', 'checkbox'];
 
     const dropped = (element: PageElement) => {
       const name = element.localName;
@@ -63,20 +68,22 @@ export function snapshotFrame(frame: Frame): Promise<string> {
 
     const clean = (element: PageElement) => {
       const name = element.localName;
-      const type = element.getAttribute('type')?.toLowerCase() ?? 'text';
       for (const { name: attribute, value } of Array.from(element.attributes)) {
         const lower = attribute.toLowerCase();
-        if (lower.startsWith('on') || ['srcdoc', 'nonce', 'integrity'].includes(lower)) {
+        if (lower.startsWith('on') || ['srcdoc', 'nonce', 'integrity', 'ping'].includes(lower)) {
           element.removeAttribute(attribute);
         } else if (urlAttributes.includes(lower)) element.setAttribute(attribute, cleanUrl(value));
-        else if (lower === 'srcset') element.setAttribute(attribute, cleanSrcset(value));
-        else if (lower === 'style') element.setAttribute(attribute, cleanCss(value));
+        else if (lower === 'srcset' || lower === 'imagesrcset') {
+          // A data URL can include commas and payload text that resembles another candidate.
+          if (/(?:^|[\s,])data:/i.test(value)) element.removeAttribute(attribute);
+          else element.setAttribute(attribute, cleanSrcset(value));
+        } else if (lower === 'style') element.setAttribute(attribute, cleanCss(value));
         // data-href and the like.
-        else if (/^\s*(https?:)?\/\/|^\//i.test(value)) element.setAttribute(attribute, bare(value));
+        else if (/^\s*(https?:)?\/\/|^\//i.test(value)) element.setAttribute(attribute, cleanUrl(value));
       }
       if (name === 'input') {
         element.removeAttribute('checked');
-        if (!valueIsIdentity.includes(type)) element.removeAttribute('value');
+        element.removeAttribute('value');
       }
       if (name === 'option') element.removeAttribute('selected');
       for (const state of ['aria-checked', 'aria-pressed']) {
@@ -108,7 +115,12 @@ export function snapshotFrame(frame: Frame): Promise<string> {
     };
     clean(root);
     walk(root);
-    const source = `${page.location.origin}${page.location.pathname}`.replaceAll('--', '%2D%2D');
-    return `<!doctype html>\n<!-- job-applier capture: ${source} -->\n${root.outerHTML}\n`;
+    const { protocol, origin, pathname } = page.location;
+    const source = protocol === 'http:' || protocol === 'https:'
+      ? `${origin}${pathname}`.replaceAll('--', '%2D%2D')
+      : 'embedded document';
+    // Keep URLs as fixture reference material without loading their resources on preview.
+    const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
+    return `<!doctype html>\n<!-- job-applier capture: ${source} -->\n${policy}\n${root.outerHTML}\n`;
   });
 }
