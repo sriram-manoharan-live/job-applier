@@ -104,7 +104,7 @@ describe('apply capture', () => {
     const documents = html + await read('01-capture.frame-1.html') + await read('01-capture.frame-2.html');
     expect(documents).not.toMatch(/secret|<script|\son\w+=|<input\b[^>]*\svalue=/i);
     for (const kept of ['href="/generic/form.html"', 'id="anchor" href=""', 'href="#"', 'srcset="a.png, b.png 2x"',
-      'url("bg.png")', 'action="/apply"', 'data-url="https://data.invalid/x"']) {
+      'action="/apply"', 'data-url="https://data.invalid/x"', 'data-href="../next"']) {
       expect(html).toContain(kept);
     }
     expect(documents).toContain('<!-- job-applier capture: embedded document -->');
@@ -133,6 +133,15 @@ describe('apply capture', () => {
       expect(await page.context().cookies(url)).toEqual([]);
     }]);
     expect(run.code, run.stderr).toBe(0);
+  });
+
+  it('sanitizes independently of page-defined DOM methods', async () => {
+    const run = await capture('/generic/capture.html', [(page) => page.evaluate(() => {
+      const { document } = globalThis as unknown as { document: { implementation: { createHTMLDocument(): unknown } } };
+      document.implementation.createHTMLDocument = () => { throw new Error('page override'); };
+    })]);
+    expect(run.code, run.stderr).toBe(0);
+    expect(await read('01-capture.html')).not.toMatch(/secret|<script/i);
   });
 
   it('flags a planted non-reserved email by file, line and pattern only, and numbers reruns on', async () => {

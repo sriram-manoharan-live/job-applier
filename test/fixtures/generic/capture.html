@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="csrf-token" content="meta-secret">
   <title>Capture sanitizer (fixture)</title>
-  <style>body { background: url("bg.png?sig=style-secret"); }</style>
+  <style>@import "theme.css?key=style-secret"; body { background: url("bg(1).png?sig=style-secret"); }</style>
   <script src="shims/model.js?v=script-secret"></script>
 </head>
 <body onload="window.loaded = 'inline-secret'">
@@ -15,6 +15,7 @@
   <img id="image" alt="" src="missing.png?sig=img-secret" srcset="a.png, b.png?sig=set-secret 2x">
   <img id="inline-image" alt="" srcset="data:image/png;base64,YWJj 1x">
   <div id="data" data-url="https://data.invalid/x?token=data-secret">Data</div>
+  <a data-href="../next?session=relative-secret" style="background: url('bg(2).png?key=inline-style-secret')">Next</a>
   <form action="/apply?session=action-secret" onsubmit="return false">
     <input type="hidden" name="csrf" value="hidden-secret">
     <input id="text" type="text" value="typed-secret">

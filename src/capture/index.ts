@@ -14,7 +14,8 @@ import { isDryRun, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
 import { acquireApplicationLock, ApplicationLockBusy, type ReleaseLock } from '../state/index.ts';
 import type { RunMode } from '../types.ts';
-import { snapshotFrame } from './page-scripts/snapshot.ts';
+import { tabVisibility } from './page-scripts/visibility.ts';
+import { sanitizeSnapshot } from './snapshot.ts';
 
 export interface CaptureOptions {
   headless: boolean;
@@ -100,13 +101,16 @@ interface Session {
 
 async function readDocuments(session: Session, page: Page): Promise<string[]> {
   const main = page.mainFrame();
-  const documents = [await snapshotFrame(main)];
+  const documents = [sanitizeSnapshot(await main.content(), main.url())!];
   for (const frame of page.frames()) {
-    if (frame === main || ['', 'about:blank'].includes(frame.url())) continue;
+    if (frame === main || !frame.url()) continue;
     // A frame that navigated or detached mid-capture is left out rather than losing the page.
-    const html = await snapshotFrame(frame).catch(() => undefined);
-    if (html === undefined) session.deps.report('Skipped a frame that could not be read.');
-    else documents.push(html);
+    try {
+      const html = sanitizeSnapshot(await frame.content(), frame.url(), true);
+      if (html !== undefined) documents.push(html);
+    } catch {
+      session.deps.report('Skipped a frame that could not be read.');
+    }
   }
   return documents;
 }
@@ -122,7 +126,7 @@ async function save(session: Session, documents: string[], slug: string): Promis
     const target = path.join(directory, name);
     await writeFileAtomic(target, html);
     session.files.push(target);
-    session.hits.push(...scanText(html, { file, extraValues: session.values }));
+    for (const hit of scanText(html, { file, extraValues: session.values })) session.hits.push(hit);
     session.deps.report(`Saved ${file}`);
   }
 }
@@ -137,6 +141,18 @@ function summary(session: Session): string {
   return lines.join('\n');
 }
 
+async function capturePage(context: BrowserContext, original: Page): Promise<Page> {
+  const pages = context.pages();
+  if (pages.length < 2) return pages[0] ?? original;
+  const visibility = await Promise.all(pages.map((page) => tabVisibility(page).catch(() => 0)));
+  // Several tabs can appear visible in headless Chromium. Prefer the application on a tie.
+  return pages.reduce((best, page, index) => {
+    const score = visibility[index]!;
+    const bestScore = visibility[pages.indexOf(best)]!;
+    return score > bestScore || (score === bestScore && page === original) ? page : best;
+  }, pages[0]!);
+}
+
 async function browse(
   session: Session, options: CaptureOptions, context: BrowserContext, page: Page, url: string,
 ): Promise<CommandOutcome> {
@@ -146,9 +162,9 @@ async function browse(
   await unlessClosed(page.goto(url));
   // Single-page applications render after `load`; a busy page is captured as it is.
   await unlessClosed(page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined));
-  // The candidate may have been moved to a new tab by the page.
   const captureCurrent = async () => {
-    const current = context.pages().at(-1) ?? page;
+    const current = await unlessClosed(capturePage(context, page));
+    if (!current) return;
     const slug = slugOf(current.url());
     const documents = await unlessClosed(readDocuments(session, current));
     // Once local writes start, finish reporting them before releasing the host lock.

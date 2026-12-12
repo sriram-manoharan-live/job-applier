@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 function setup(overrides: Partial<CaptureDeps> = {}, answers = [true, false]) {
-  const frame = (url: string, html = '<!doctype html>') => ({ url: () => url, evaluate: vi.fn(async () => html) });
+  const frame = (url: string, html = '<!doctype html>') => ({ url: () => url, content: vi.fn(async () => html) });
   const main = frame(applyUrl);
   const page = {
     url: () => applyUrl,
@@ -31,6 +31,7 @@ function setup(overrides: Partial<CaptureDeps> = {}, answers = [true, false]) {
     frames: () => [main],
     goto: vi.fn(async () => null),
     waitForLoadState: vi.fn(async () => undefined),
+    evaluate: vi.fn(async () => 2),
   };
   const context = { pages: () => [page], newPage: vi.fn(async () => page) };
   const close = vi.fn(async () => undefined);
@@ -73,6 +74,28 @@ describe('capture', () => {
     expect(t.deps.acquireLock).toHaveBeenCalledWith('boards.greenhouse.io', 'dry-run');
   });
 
+  it('follows the active tab and returns to the application even with a newer tab open', async () => {
+    const t = setup({}, [true, true, true, false]);
+    const tab = { ...t.page, url: () => 'https://data.invalid/help', evaluate: vi.fn(async () => 1) };
+    t.context.pages = vi.fn().mockReturnValueOnce([t.page]).mockReturnValue([tab, t.page]);
+    t.page.evaluate.mockResolvedValueOnce(0).mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    tab.evaluate.mockResolvedValueOnce(2).mockResolvedValueOnce(1).mockRejectedValueOnce(new Error('closed'));
+    expect(await t.run()).toMatchObject({ kind: 'review' });
+    expect((await saved()).sort()).toEqual(['01-help.html', '02-1.html', '03-1.html']);
+  });
+
+  it('cancels tab selection when the browser closes', async () => {
+    let end!: () => void;
+    const t = setup({ waitForClose: () => new Promise<void>((resolve) => { end = resolve; }) });
+    t.context.pages = vi.fn().mockReturnValueOnce([t.page]).mockReturnValue([t.page, { ...t.page }]);
+    t.page.evaluate.mockImplementation(() => {
+      end();
+      return new Promise<number>(() => undefined);
+    });
+    expect(await t.run({ once: true })).toMatchObject({ kind: 'error', message: expect.stringContaining('interrupted') });
+    expect(t.main.content).not.toHaveBeenCalled();
+  });
+
   it('says so when finished without capturing, opening a page if the browser has none', async () => {
     const t = setup({}, [false]);
     t.context.pages = () => [];
@@ -83,22 +106,23 @@ describe('capture', () => {
   it('saves frames, skipping blank and unreadable ones', async () => {
     const t = setup();
     const broken = t.frame('https://data.invalid/gone');
-    broken.evaluate.mockRejectedValue(new Error('detached'));
-    t.page.frames = () => [t.main, t.frame('about:blank'), t.frame(''), broken, t.frame('https://data.invalid/f')];
+    broken.content.mockRejectedValue(new Error('detached'));
+    const populated = t.frame('about:blank', '<form><input value="fixture text"></form>');
+    t.page.frames = () => [t.main, t.frame('about:blank'), t.frame(''), broken, t.frame('https://data.invalid/f'), populated];
     await t.run({ once: true });
-    expect((await saved()).sort()).toEqual(['01-1.frame-1.html', '01-1.html']);
+    expect((await saved()).sort()).toEqual(['01-1.frame-1.html', '01-1.frame-2.html', '01-1.html']);
     expect(t.report).toHaveBeenCalledWith('Skipped a frame that could not be read.');
   });
 
   it('keeps the loop going when one capture fails, but fails a --once run', async () => {
     const t = setup({}, [true, true, false]);
-    t.main.evaluate.mockRejectedValueOnce(new Error('navigating'));
+    t.main.content.mockRejectedValueOnce(new Error('navigating'));
     expect(await t.run()).toMatchObject({ kind: 'review' });
     expect(await saved()).toEqual(['01-1.html']);
     expect(t.report).toHaveBeenCalledWith('Capture failed. Press Enter to try again.');
 
     const once = setup();
-    once.main.evaluate.mockRejectedValue('not an error');
+    once.main.content.mockRejectedValue('not an error');
     expect(await once.run({ once: true })).toMatchObject({ kind: 'error', message: 'unexpected capture error' });
     expect(once.close).toHaveBeenCalledOnce();
   });
@@ -115,14 +139,14 @@ describe('capture', () => {
       const early = setup({ waitForClose: async () => undefined });
       early.page.goto.mockImplementation(() => new Promise<null>(() => undefined));
       expect(await early.run({ once })).toMatchObject({ kind: 'error' });
-      expect(early.main.evaluate).not.toHaveBeenCalled();
+      expect(early.main.content).not.toHaveBeenCalled();
     }
   });
 
   it('cancels a pending DOM read when the browser closes', async () => {
     let end!: () => void;
     const t = setup({ waitForClose: () => new Promise<void>((resolve) => { end = resolve; }) });
-    t.main.evaluate.mockImplementation(() => {
+    t.main.content.mockImplementation(() => {
       end();
       return new Promise<string>(() => undefined);
     });
@@ -145,7 +169,7 @@ describe('capture', () => {
   it('reports saved files and PII hits when a later --once frame write fails', async () => {
     const t = setup();
     const planted = ['fixture', 'quill.io'].join('@');
-    t.main.evaluate.mockResolvedValue(planted);
+    t.main.content.mockResolvedValue(planted);
     t.page.frames = () => [t.main, t.frame('https://data.invalid/frame')];
     t.report.mockImplementationOnce(() => {
       mkdirSync(path.join(home, 'captures', 'boards.greenhouse.io', '01-1.frame-1.html'));
@@ -154,9 +178,19 @@ describe('capture', () => {
     const outcome = await t.run({ once: true });
     expect(outcome.kind).toBe('error');
     expect(outcome.message).toContain('Captured 1 file(s)');
-    expect(outcome.message).toMatch(/boards\.greenhouse\.io\/01-1\.html:1 {2}email/);
+    expect(outcome.message).toMatch(/boards\.greenhouse\.io\/01-1\.html:\d+ {2}email/);
     expect(outcome.message).not.toContain(planted);
     expect(t.release).toHaveBeenCalledOnce();
+  });
+
+  it('reports large PII scans without exceeding the argument limit', async () => {
+    const t = setup();
+    const planted = ['fixture', 'quill.io'].join('@');
+    t.main.content.mockResolvedValue(`<pre>${`${planted}\n`.repeat(140_000)}</pre>`);
+    const outcome = await t.run({ once: true });
+    expect(outcome.kind).toBe('review');
+    expect(outcome.message).toMatch(/01-1\.html:140003 {2}email/);
+    expect(outcome.message).not.toContain(planted);
   });
 
   it('passes resolver outcomes through without opening a browser', async () => {

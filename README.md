@@ -44,7 +44,7 @@ Driver fixtures are built from rendered pages, because Workday and Ashby forms d
 4. **Scan.** `capture` reports PII hits as file, line and pattern. After `git add`, run `npm run pii-scan`.
 5. **Commit** only when the scan is clean.
 
-Capturing clears input values, textareas, checked and selected options, and removes scripts, inline handlers and URL
+Capturing clears input values, textareas, checked and selected options, and removes scripts, styles, inline handlers and URL
 query strings and fragments. It cannot recognise every place a page repeats what was typed (option lists filtered by a
 search, custom widgets, visible text), so read the trimmed fixture before committing it.
 
