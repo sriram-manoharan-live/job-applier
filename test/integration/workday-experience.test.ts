@@ -118,7 +118,7 @@ describe('My Experience: the parser injects duplicates and stale entries', () =>
     const page = await open();
     const fields = await fillStep(page, { experience: [], education: [], links: undefined, skills: [] });
     expect(await panels(page)).toEqual({ experience: [], education: [], websites: [], skills: [] });
-    expect(fields.map((field) => field.key)).toEqual(['resume', 'experience', 'education', 'websites']);
+    expect(fields.map((field) => field.key)).toEqual(['resume', 'experience', 'education', 'websites', 'skills']);
   });
 
   it('is idempotent: a second pass changes nothing and does not upload or parse again', async () => {
@@ -132,13 +132,12 @@ describe('My Experience: the parser injects duplicates and stale entries', () =>
     expect((await clicks(page)).length).toBe(clicksBefore);
   });
 
-  it('overwrites a stale entry that matches nothing instead of deleting it', async () => {
+  it('deletes a stale entry that matches nothing and adds a fresh one, so none of its fields survive', async () => {
     const page = await open('?parsed=1');
     await fillStep(page, { experience: [experience[1]!], education: [], links: undefined });
     const found = await panels(page);
     expect(found.experience).toEqual([expectedExperience[0]]);
-    // The parser's "Defunct LLC" entry was reused for it: nothing was added for experience.
-    expect(await clicks(page)).not.toContain('add');
+    expect(await clicks(page)).toContain('add');
   });
 });
 
@@ -216,15 +215,18 @@ describe('My Experience: resume and a tenant\'s own form', () => {
     expect(fields.some((field) => field.key.endsWith('.location'))).toBe(false);
   });
 
-  it('omits a section and the upload when the page has none', async () => {
+  it('omits the upload and reports a section the page lacks as skipped', async () => {
     const page = await open();
     await page.evaluate(`for (const id of ['file-upload-input-ref', 'websiteSection', 'skillsSection']) {
       document.querySelector('[data-automation-id="' + id + '"]')?.remove();
     }`);
     const fields = await fillStep(page);
     expect(fields.map((field) => field.key)).not.toContain('resume');
-    expect(fields.map((field) => field.key)).not.toContain('websites');
+    expect(fields.find((field) => field.key === 'websites')).toMatchObject({ status: 'skipped', reason: 'section not found' });
     expect(fields.some((field) => field.key.startsWith('skills'))).toBe(false);
+    // With nothing in the profile for it, a missing section is not worth a status.
+    const again = await fillStep(page, { links: undefined });
+    expect(again.map((field) => field.key)).not.toContain('websites');
   });
 
   it('reports the entry count as a mismatch and fills nothing when an entry cannot be deleted', async () => {
@@ -232,6 +234,39 @@ describe('My Experience: resume and a tenant\'s own form', () => {
     const fields = await fillStep(page, { links: undefined }, 600);
     expect(fields.find((field) => field.key === 'experience')).toMatchObject({ status: 'mismatch' });
     expect(fields.some((field) => field.key.startsWith('experience['))).toBe(false);
+    // The stale parsed skill cannot be removed either, and that is reported, not hidden.
+    expect(fields.find((field) => field.key === 'skills')).toMatchObject({ status: 'mismatch', reason: 'stale skills remain' });
+  });
+
+  it('reports a required entry field the form lacks, since the parsed value it holds would stay', async () => {
+    const page = await open('?noparse=1&hide=jobTitle');
+    const fields = await fillStep(page);
+    expect(fields.find((field) => field.key === 'experience[0].title')).toMatchObject({ status: 'mismatch', reason: 'field not found' });
+    expect(statusOf(fields, 'experience[0].company')).toBe('filled');
+  });
+
+  it('leaves no stale degree when the profile entry has none: the parsed entry is replaced, not reused', async () => {
+    const page = await open('?parsed=1');
+    await fillStep(page, { education: [{ school: 'Example University' }] });
+    expect((await panels(page)).education).toEqual([
+      { school: 'Example University', degree: '', field: '', gpa: '', startYear: '', endYear: '' },
+    ]);
+  });
+});
+
+describe('My Experience: waiting for the resume parser', () => {
+  it('reports a parse that never finishes', async () => {
+    const page = await open('?busy=1');
+    const fields = await fillStep(page, {}, 600);
+    expect(fields.find((field) => field.key === 'resume')).toMatchObject({ status: 'mismatch', reason: 'resume parse did not finish' });
+  });
+
+  it('still waits for the parse when the page never confirms the upload, so the profile wins', async () => {
+    // The confirmation wait runs out before the parser finishes: filling then would be overwritten.
+    const page = await open('?noconfirm=1');
+    const fields = await fillStep(page, {}, 400);
+    expect(fields.find((field) => field.key === 'resume')).toMatchObject({ status: 'mismatch', reason: 'upload not confirmed' });
+    expect(sorted((await panels(page)).experience, 'title')).toEqual(expectedExperience);
   });
 });
 

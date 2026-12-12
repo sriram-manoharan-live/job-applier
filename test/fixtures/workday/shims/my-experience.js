@@ -4,7 +4,9 @@
 //   ?parsed=1     the parser already ran: its entries are on the page, and an upload adds nothing
 //   ?noparse=1    the upload is accepted but parses nothing
 //   ?hide=<id>    leave that field's container (formField-<id>) out of new entries
-//   ?stuck=1      Delete buttons do nothing (an entry that cannot be removed)
+//   ?stuck=1      Delete buttons and pill remove buttons do nothing
+//   ?busy=1       the parser starts and never finishes
+//   ?noconfirm=1  the upload is taken (and parsed) but its file name is never shown
 (() => {
   const fixture = window.__fixture;
   const slot = document.getElementById('slot');
@@ -164,6 +166,7 @@
       pill.innerHTML = '<span></span><button type="button" data-automation-id="delete-pill" aria-label="Remove">×</button>';
       pill.firstElementChild.textContent = label;
       pill.querySelector('button').addEventListener('click', () => {
+        if (params.get('stuck')) return;
         skills.splice(skills.indexOf(label), 1);
         pill.remove();
       });
@@ -208,14 +211,18 @@
 
     const upload = section.querySelector(selector('file-upload-input-ref'));
     upload.addEventListener('change', () => {
-      section.querySelector(selector('file-upload-successful')).textContent = upload.files[0].name;
+      if (!params.get('noconfirm')) section.querySelector(selector('file-upload-successful')).textContent = upload.files[0].name;
       if (params.get('parsed') || params.get('noparse')) return;
-      // The parser runs for a while, then fills the entries in on its own.
-      section.setAttribute('aria-busy', 'true');
+      // The parser starts a moment after the upload shows, runs for a while, then fills the
+      // entries in on its own.
       setTimeout(() => {
-        inject();
-        section.setAttribute('aria-busy', 'false');
-      }, 400);
+        section.setAttribute('aria-busy', 'true');
+        if (params.get('busy')) return;
+        setTimeout(() => {
+          inject();
+          section.setAttribute('aria-busy', 'false');
+        }, 400);
+      }, 200);
     });
   }
 
