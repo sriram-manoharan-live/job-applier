@@ -4,7 +4,8 @@ const urlAttributes = new Set([
   'href', 'src', 'action', 'formaction', 'poster', 'data', 'cite', 'background', 'longdesc', 'manifest',
   'data-url', 'data-href', 'data-src', 'data-action', 'data-formaction', 'data-poster',
 ]);
-const removedAttributes = new Set(['srcdoc', 'nonce', 'integrity', 'ping', 'style', 'aria-valuenow', 'aria-valuetext']);
+const removedAttributes = new Set(['srcdoc', 'nonce', 'integrity', 'ping', 'attributionsrc', 'style', 'aria-valuenow', 'aria-valuetext']);
+const svgUrlAttributes = new Set(['fill', 'stroke', 'filter', 'clip-path', 'mask', 'cursor', 'marker', 'marker-start', 'marker-mid', 'marker-end']);
 const removedElements = new Set(['script', 'noscript', 'base', 'style']);
 const removedLinks = new Set(['stylesheet', 'modulepreload', 'prefetch', 'preconnect', 'dns-prefetch', 'prerender']);
 const controls = new Set(['input', 'select', 'textarea']);
@@ -54,12 +55,14 @@ function clean(element: Html.Element): void {
   const editable = attr(element, 'contenteditable');
   const chosen = ['data-testid', 'data-automation-id', 'class', 'id']
     .some((name) => selectionDisplay.test(attr(element, name) ?? ''));
-  const isOption = attr(element, 'role') === 'option';
+  const isOption = tag === 'option' || attr(element, 'role') === 'option';
 
   element.attrs = element.attrs.filter((attribute) => {
     const { name, value } = attribute;
     if (name.startsWith('on') || removedAttributes.has(name) ||
-      (tag === 'input' && (name === 'checked' || name === 'value')) ||
+      (svgUrlAttributes.has(name) && value.includes('(')) ||
+      (controls.has(tag) && name === 'value') ||
+      (tag === 'input' && name === 'checked') ||
       (tag === 'option' && name === 'selected')) return false;
 
     if (name === 'srcset' || name === 'imagesrcset') {

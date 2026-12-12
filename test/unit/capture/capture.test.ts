@@ -127,6 +127,12 @@ describe('capture', () => {
     expect(once.close).toHaveBeenCalledOnce();
   });
 
+  it('fails when every interactive attempt failed', async () => {
+    const t = setup();
+    t.main.content.mockRejectedValue(new Error('write unavailable'));
+    expect(await t.run()).toMatchObject({ kind: 'error', message: 'No snapshots were saved. Capture attempts failed.' });
+  });
+
   it('ends when the window closes or the run is interrupted', async () => {
     let end!: () => void;
     const closing = () => new Promise<void>((resolve) => { end = resolve; });
@@ -264,6 +270,22 @@ describe('capture', () => {
       delete (t.deps as Partial<CaptureDeps>).report;
       await t.run({ once: true });
       expect(write).toHaveBeenCalledWith('Saved boards.greenhouse.io/01-1.html\n');
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('omits PII from URL-derived filenames in progress written to stderr', async () => {
+    const write = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const phone = ['415', '867', '5309'].join('-');
+    try {
+      const t = setup();
+      delete (t.deps as Partial<CaptureDeps>).report;
+      t.page.url = () => `${applyUrl}/${phone}`;
+      const outcome = await t.run({ once: true });
+      expect(outcome.message).not.toContain(phone);
+      expect(write).toHaveBeenCalledWith('Saved boards.greenhouse.io/01-page.html\n');
+      expect(write.mock.calls.flat().join('')).not.toContain(phone);
     } finally {
       write.mockRestore();
     }

@@ -16,9 +16,13 @@ it('scrubs navigation metadata, link hints, styles and URL credentials', () => {
     <a href="https://:discarded@host.invalid/path">Password only</a>
     <a href="https://[invalid">Invalid URL</a>
     <a data-url="apply?token=discarded">Apply</a>
+    <a attributionsrc="track?token=discarded">Attribution link</a>
+    <svg><path fill="url(icon.svg?token=discarded)"></path><path fill="blue"></path></svg>
     <div class="chip">Label<span><input value="discarded"></span></div>
     <div contenteditable="false">Static text</div>
     <input role="checkbox" aria-checked="true" style="display: none">
+    <textarea value="discarded">discarded</textarea>
+    <select value="discarded"><option value="option-id" aria-selected="true" selected>Choice</option></select>
   `, 'https://host.invalid/jobs');
   expect(html).not.toMatch(/discarded|rel="stylesheet"|rel="preconnect"|bundle\.js|120|style=/);
   expect(html).toContain('href="image.png"');
@@ -30,6 +34,9 @@ it('scrubs navigation metadata, link hints, styles and URL credentials', () => {
   expect(html).toContain('<span><input></span>');
   expect(html).toContain('Static text');
   expect(html).toContain('aria-checked="false"');
+  expect(html).toContain('fill="blue"');
+  expect(html).toContain('<textarea></textarea>');
+  expect(html).toContain('<select><option value="option-id" aria-selected="false">Choice</option></select>');
 });
 
 it('keeps populated blank frames and skips empty ones', () => {

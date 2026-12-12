@@ -144,6 +144,16 @@ describe('apply capture', () => {
     expect(await read('01-capture.html')).not.toMatch(/secret|<script/i);
   });
 
+  it('captures the remaining tab after the original page closes', async () => {
+    const run = await capture('/generic/capture.html', [async (page) => {
+      const replacement = await page.context().newPage();
+      await replacement.goto(`${inject('fixtureOrigin')}/generic/iframe-embed.html`);
+      await page.close();
+    }]);
+    expect(run.code, run.stderr).toBe(0);
+    expect(await saved()).toEqual(['01-iframe-embed.html']);
+  });
+
   it('flags a planted non-reserved email by file, line and pattern only, and numbers reruns on', async () => {
     await capture('/generic/capture.html', [], ['--once']);
     // Built at runtime so this repository's own PII scan stays clean.

@@ -157,7 +157,7 @@ async function browse(
   session: Session, options: CaptureOptions, context: BrowserContext, page: Page, url: string,
 ): Promise<CommandOutcome> {
   let over = false;
-  const closed = session.deps.waitForClose(context, page).then(() => { over = true; return false as const; });
+  const closed = session.deps.waitForClose(context).then(() => { over = true; return false as const; });
   const unlessClosed = <T>(work: Promise<T>) => Promise.race([work, closed]);
   await unlessClosed(page.goto(url));
   // Single-page applications render after `load`; a busy page is captured as it is.
@@ -165,10 +165,13 @@ async function browse(
   const captureCurrent = async () => {
     const current = await unlessClosed(capturePage(context, page));
     if (!current) return;
-    const slug = slugOf(current.url());
+    const address = current.url();
+    const slug = slugOf(address);
+    const pathname = new URL(address).pathname;
+    const hasPii = scanText(`${pathname}\n${slug}`, { file: '', extraValues: session.values }).length > 0;
     const documents = await unlessClosed(readDocuments(session, current));
     // Once local writes start, finish reporting them before releasing the host lock.
-    if (documents) await save(session, documents, slug);
+    if (documents) await save(session, documents, hasPii ? 'page' : slug);
   };
   if (options.once) {
     try {
@@ -180,11 +183,13 @@ async function browse(
     }
   } else if (!over) {
     const reader = session.deps.reader();
+    let failed = false;
     try {
       while (!over && await unlessClosed(reader.next())) {
         try {
           await captureCurrent();
         } catch {
+          failed = true;
           // The page may have been navigating; the candidate can press Enter again.
           session.deps.report('Capture failed. Press Enter to try again.');
         }
@@ -192,6 +197,7 @@ async function browse(
     } finally {
       reader.close();
     }
+    if (failed && session.files.length === 0) return failure('No snapshots were saved. Capture attempts failed.');
   }
   if (over && !session.files.length) return failure(ended);
   return { kind: 'review', step: 'capture', message: summary(session) };
