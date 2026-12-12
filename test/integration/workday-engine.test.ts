@@ -65,10 +65,11 @@ describe('apply through the engine with the real Workday driver', () => {
     const run = await apply(url());
     expect(run.code).toBe(1);
     expect(run.result).toMatchObject({ status: 'error', exitCode: 1 });
-    expect(run.stderr).toContain('Workday step not implemented: my-experience');
-    expect(run.state).toMatchObject({ completedSteps: ['my-information'] });
+    expect(run.stderr).toContain('Workday step not implemented: application-questions');
+    expect(run.state).toMatchObject({ completedSteps: ['my-information', 'my-experience'] });
     const fields = run.state['fields'] as { key: string; label?: string; status: string }[];
-    expect(fields.map(({ status }) => status)).toEqual(Array(12).fill('filled'));
+    expect(fields.map(({ status }) => status)).toEqual(Array(16).fill('filled'));
+    expect(fields.slice(12).map(({ key }) => key)).toEqual(['resume', 'experience', 'education', 'websites']);
     expect(fields.find(({ key }) => key === 'phoneNumber')?.label).toBe('Phone Number');
   });
 

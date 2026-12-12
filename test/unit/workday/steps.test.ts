@@ -39,7 +39,7 @@ describe('the Workday step registry', () => {
 
   it('fails loudly for each step nobody has written yet, naming it', async () => {
     const context = {} as StepContext;
-    for (const step of (await loadSteps()).filter((s) => s.name !== 'my-information')) {
+    for (const step of (await loadSteps()).filter((s) => !['my-information', 'my-experience'].includes(s.name))) {
       await expect(step.fill(context)).rejects.toThrow(`Workday step not implemented: ${step.name}`);
     }
     expect(new StepNotImplemented('x')).toMatchObject({ name: 'StepNotImplemented', step: 'x' });

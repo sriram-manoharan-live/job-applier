@@ -1,0 +1,266 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { Page } from 'playwright';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createActionGuard } from '../../src/browser/guard.ts';
+import { dangerousActions } from '../../src/drivers/workday/index.ts';
+import { createWorkdayDriver } from '../../src/drivers/workday/index.ts';
+import myExperience from '../../src/drivers/workday/steps/my-experience.ts';
+import type { StepContext } from '../../src/drivers/workday/steps/types.ts';
+import { ProfileSchema } from '../../src/profile/index.ts';
+import type { FieldStatus, RunContext, StepResult } from '../../src/types.ts';
+import { useFixtureBrowser } from '../support/browser.ts';
+import { useFixtureServer } from '../support/use-fixture-server.ts';
+import { syntheticProfile } from '../unit/profile/fixture.ts';
+
+const server = useFixtureServer();
+const { openFixture } = useFixtureBrowser(server);
+
+let directory: string;
+let resume: string;
+beforeEach(async () => {
+  directory = await mkdtemp(path.join(tmpdir(), 'workday-experience-'));
+  resume = path.join(directory, 'resume.pdf');
+  await writeFile(resume, '%PDF-1.4 synthetic');
+});
+afterEach(() => rm(directory, { recursive: true, force: true }));
+
+const experience = [
+  { title: 'Staff Engineer', company: 'Example Corp', location: 'Springfield', start: '2018-03', end: '2021-06', description: 'Led the platform team.' },
+  { title: 'Engineer', company: 'Sample Inc', start: '2021-07', current: true },
+];
+const education = [
+  { school: 'Example University', degree: 'Bachelor of Science', field: 'Computer Science', start: '2010', end: '2014', gpa: '3.9' },
+  { school: 'Sample College' },
+];
+const links = { website: 'https://sandbox.example/qa-one', github: 'https://sandbox.example/qa-two' };
+
+const profile = (overrides: Record<string, unknown> = {}) => ProfileSchema.parse({
+  ...syntheticProfile({ experience, education, links, skills: ['TypeScript', 'Python', 'Underwater Basketweaving'], ...overrides }),
+  resumePath: resume,
+});
+
+const guard = () => createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() }, dangerousActions });
+const open = async (query = '') => {
+  const { page } = await openFixture(`/workday/apply.html?step=my-experience${query.replace('?', '&')}`);
+  // The navigator waits for the step's marker; calling `fill` directly must too.
+  await page.locator('[data-automation-id="applyFlowMyExpPage"]').waitFor();
+  return page;
+};
+const context = (page: Page, overrides: Record<string, unknown> = {}, timeoutMs = 3_000): StepContext => ({
+  root: page,
+  fill: { guard: guard(), step: 'my-experience', timeoutMs },
+  profile: profile(overrides),
+});
+const fillStep = async (page: Page, overrides: Record<string, unknown> = {}, timeoutMs?: number) => {
+  const result = await myExperience.fill(context(page, overrides, timeoutMs));
+  return (result as { fields: FieldStatus[] }).fields;
+};
+
+interface Panels {
+  experience: Record<string, unknown>[];
+  education: Record<string, unknown>[];
+  websites: Record<string, unknown>[];
+  skills: string[];
+}
+const panels = async (page: Page) => page.evaluate<Panels>('window.__fixture.experience()');
+const clicks = (page: Page) => page.evaluate<string[]>('window.__fixture.clicks');
+const statusOf = (fields: FieldStatus[], key: string) => fields.find((field) => field.key === key)?.status;
+const sorted = <T extends Record<string, unknown>>(items: T[], key: string) =>
+  [...items].sort((a, b) => String(a[key]).localeCompare(String(b[key])));
+
+const expectedExperience = [
+  { title: 'Engineer', company: 'Sample Inc', location: '', current: true, start: '07/2021', end: '', description: '' },
+  { title: 'Staff Engineer', company: 'Example Corp', location: 'Springfield', current: false, start: '03/2018', end: '06/2021', description: 'Led the platform team.' },
+];
+const expectedEducation = [
+  { school: 'Example University', degree: 'Bachelor of Science', field: 'Computer Science', gpa: '3.9', startYear: '2010', endYear: '2014' },
+  { school: 'Sample College', degree: '', field: '', gpa: '', startYear: '', endYear: '' },
+];
+
+describe('My Experience: the parser injects duplicates and stale entries', () => {
+  it('ends with exactly the profile entries after the upload is parsed', async () => {
+    const page = await open();
+    const fields = await fillStep(page);
+    // Everything but the one skill the option list does not have.
+    expect(fields.filter((field) => field.status !== 'filled').map((field) => field.key)).toEqual(['skills[2]']);
+    const found = await panels(page);
+    expect(sorted(found.experience, 'title')).toEqual(expectedExperience);
+    expect(sorted(found.education, 'school')).toEqual(expectedEducation);
+    expect(found.websites.map((site) => site['url']).sort()).toEqual(['https://sandbox.example/qa-one', 'https://sandbox.example/qa-two']);
+    expect(await page.locator('[data-automation-id^="workExperience-"]').count()).toBe(2);
+    expect(await page.locator('[data-automation-id^="education-"]').count()).toBe(2);
+    expect(await page.locator('[data-automation-id="file-upload-successful"]').innerText()).toBe('resume.pdf');
+    // The parser's duplicate and stale entries were deleted or overwritten; the missing ones added.
+    expect(await clicks(page)).toContain('delete');
+    expect(await clicks(page)).toContain('add');
+  });
+
+  it('does the same when the parser had already filled the page before the step started', async () => {
+    const page = await open('?parsed=1');
+    await fillStep(page);
+    const found = await panels(page);
+    expect(sorted(found.experience, 'title')).toEqual(expectedExperience);
+    expect(sorted(found.education, 'school')).toEqual(expectedEducation);
+    expect(found.websites).toHaveLength(2);
+  });
+
+  it('adds every entry when the parser found nothing', async () => {
+    const page = await open('?noparse=1');
+    await fillStep(page);
+    const found = await panels(page);
+    expect(sorted(found.experience, 'title')).toEqual(expectedExperience);
+    expect(await clicks(page)).not.toContain('delete');
+  });
+
+  it('removes everything parsed when the profile has no entries, links or skills', async () => {
+    const page = await open();
+    const fields = await fillStep(page, { experience: [], education: [], links: undefined, skills: [] });
+    expect(await panels(page)).toEqual({ experience: [], education: [], websites: [], skills: [] });
+    expect(fields.map((field) => field.key)).toEqual(['resume', 'experience', 'education', 'websites']);
+  });
+
+  it('is idempotent: a second pass changes nothing and does not upload or parse again', async () => {
+    const page = await open();
+    await fillStep(page);
+    const before = await panels(page);
+    const clicksBefore = (await clicks(page)).length;
+    const second = await fillStep(page);
+    expect(statusOf(second, 'resume')).toBe('skipped');
+    expect(await panels(page)).toEqual(before);
+    expect((await clicks(page)).length).toBe(clicksBefore);
+  });
+
+  it('overwrites a stale entry that matches nothing instead of deleting it', async () => {
+    const page = await open('?parsed=1');
+    await fillStep(page, { experience: [experience[1]!], education: [], links: undefined });
+    const found = await panels(page);
+    expect(found.experience).toEqual([expectedExperience[0]]);
+    // The parser's "Defunct LLC" entry was reused for it: nothing was added for experience.
+    expect(await clicks(page)).not.toContain('add');
+  });
+});
+
+describe('My Experience: dates and "currently work here"', () => {
+  it('reads every split date and checkbox back as filled', async () => {
+    const page = await open();
+    const fields = await fillStep(page);
+    for (const key of [
+      'experience[0].start', 'experience[0].end', 'experience[0].current',
+      'experience[1].start', 'experience[1].current', 'education[0].start', 'education[0].end',
+    ]) expect(statusOf(fields, key), key).toBe('filled');
+    // A current job has no end date to report.
+    expect(statusOf(fields, 'experience[1].end')).toBeUndefined();
+  });
+
+  it('unchecks a stale "currently work here" and fills the end date the profile has', async () => {
+    const page = await open();
+    const fields = await fillStep(page, { experience: [{ title: 'Intern', company: 'Defunct LLC', start: '2010-06', end: '2011-01' }] });
+    expect(statusOf(fields, 'experience[0].current')).toBe('filled');
+    expect(statusOf(fields, 'experience[0].end')).toBe('filled');
+    expect((await panels(page)).experience).toEqual([
+      { title: 'Intern', company: 'Defunct LLC', location: '', current: false, start: '06/2010', end: '01/2011', description: '' },
+    ]);
+  });
+
+  it('reports a date it cannot read instead of typing it', async () => {
+    const page = await open('?noparse=1');
+    const fields = await fillStep(page, { experience: [{ title: 'Engineer', company: 'Sample Inc', start: 'sometime' }] });
+    expect(fields.find((field) => field.key === 'experience[0].start')).toMatchObject({ status: 'skipped', reason: 'unrecognised date' });
+  });
+});
+
+describe('My Experience: skills', () => {
+  it('fills the skills the option list has, reports the others skipped and removes stale ones', async () => {
+    const page = await open();
+    const fields = await fillStep(page);
+    expect(statusOf(fields, 'skills[0]')).toBe('filled');
+    expect(statusOf(fields, 'skills[1]')).toBe('filled');
+    expect(fields.find((field) => field.key === 'skills[2]')).toMatchObject({ status: 'skipped' });
+    // "Rust" was added by the parser and is not in the profile.
+    expect((await panels(page)).skills.sort()).toEqual(['Python', 'TypeScript']);
+  });
+
+  it('keeps the skills the parser got right', async () => {
+    const page = await open('?parsed=1');
+    const fields = await fillStep(page, { skills: ['TypeScript'] });
+    expect(statusOf(fields, 'skills[0]')).toBe('filled');
+    expect((await panels(page)).skills).toEqual(['TypeScript']);
+  });
+});
+
+describe('My Experience: resume and a tenant\'s own form', () => {
+  it('skips the upload and carries on when the resume file is gone', async () => {
+    const page = await open('?noparse=1');
+    const step = context(page);
+    (step.profile as { resumePath?: string }).resumePath = path.join(directory, 'missing.pdf');
+    const { fields } = await myExperience.fill(step) as { fields: FieldStatus[] };
+    expect(fields[0]).toMatchObject({ key: 'resume', status: 'skipped', reason: 'no resume file' });
+    expect(statusOf(fields, 'experience')).toBe('filled');
+  });
+
+  it('uses the profile\'s resume path as given when the loader did not resolve one', async () => {
+    const page = await open('?noparse=1');
+    const step = context(page);
+    const loose = step.profile as { resumePath?: string; resume?: string };
+    delete loose.resumePath;
+    loose.resume = resume;
+    const { fields } = await myExperience.fill(step) as { fields: FieldStatus[] };
+    expect(statusOf(fields, 'resume')).toBe('filled');
+  });
+
+  it('leaves out a field the tenant\'s form does not have', async () => {
+    const page = await open('?hide=location');
+    const fields = await fillStep(page);
+    expect(fields.some((field) => field.key.endsWith('.location'))).toBe(false);
+  });
+
+  it('omits a section and the upload when the page has none', async () => {
+    const page = await open();
+    await page.evaluate(`for (const id of ['file-upload-input-ref', 'websiteSection', 'skillsSection']) {
+      document.querySelector('[data-automation-id="' + id + '"]')?.remove();
+    }`);
+    const fields = await fillStep(page);
+    expect(fields.map((field) => field.key)).not.toContain('resume');
+    expect(fields.map((field) => field.key)).not.toContain('websites');
+    expect(fields.some((field) => field.key.startsWith('skills'))).toBe(false);
+  });
+
+  it('reports the entry count as a mismatch and fills nothing when an entry cannot be deleted', async () => {
+    const page = await open('?parsed=1&stuck=1');
+    const fields = await fillStep(page, { links: undefined }, 600);
+    expect(fields.find((field) => field.key === 'experience')).toMatchObject({ status: 'mismatch' });
+    expect(fields.some((field) => field.key.startsWith('experience['))).toBe(false);
+  });
+});
+
+describe('My Experience in the whole flow', () => {
+  it('walks from My Information through My Experience and stops at the next unwritten step', async () => {
+    const page = (await openFixture('/workday/apply.html')).page;
+    const results: StepResult[] = [];
+    let error: unknown;
+    const run: RunContext = {
+      page, guard: guard(), mode: 'dry-run', appId: 'app',
+      target: { ats: 'workday', tenant: 'acme', jobId: 'R1', applyUrl: page.url() },
+      profile: ProfileSchema.parse({
+        ...syntheticProfile({
+          experience, education, links, skills: ['TypeScript'],
+          address: { line1: 'Building 1', city: 'Springfield', state: 'NY', postalCode: '00000', country: 'United States' },
+          phoneType: 'Mobile',
+          answers: { 'how-did-you-hear-about-us': 'Job board', 'have-you-previously-worked-for-this-company': false },
+        }),
+        resumePath: resume,
+      }),
+    };
+    try {
+      for await (const result of createWorkdayDriver({ timeoutMs: 3_000 }).steps(run)) results.push(result);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(results.map((result) => result.kind === 'filled' && result.step)).toEqual(['my-information', 'my-experience']);
+    expect((error as Error).message).toBe('Workday step not implemented: application-questions');
+    expect(await clicks(page)).not.toContain('submit');
+    expect(sorted((await panels(page)).experience, 'title')).toEqual(expectedExperience);
+  });
+});

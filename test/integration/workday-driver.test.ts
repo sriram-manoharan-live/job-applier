@@ -79,12 +79,12 @@ describe('My Information from the signed-in fixture', () => {
       addressSection_countryRegion: 'New York', addressSection_postalCode: '00000',
       email: 'taylor@example.com', 'phone-device-type': 'Mobile', 'phone-number': '555-0142',
     });
-    expect(await clicks(page)).toEqual(['next']);
-    // It advanced: the next step is on the page, and the driver stops there, loudly, because that step is a stub.
-    expect(await locate(page, byId('applyFlowMyExpPage')).isVisible()).toBe(true);
-    expect(results).toHaveLength(1);
+    expect(await clicks(page)).toEqual(['next', 'next']);
+    // It advanced through My Experience (nothing to fill, no resume) and stops loudly at the next stub.
+    expect(await locate(page, byId('applyFlowPrimaryQuestionsPage')).isVisible()).toBe(true);
+    expect(kinds(results)).toEqual(['filled', 'filled']);
     expect(error).toBeInstanceOf(StepNotImplemented);
-    expect((error as Error).message).toBe('Workday step not implemented: my-experience');
+    expect((error as Error).message).toBe('Workday step not implemented: application-questions');
   });
 
   it('asks for what the page requires and the profile cannot answer, and clicks nothing', async () => {
@@ -188,10 +188,10 @@ describe('validation after Next', () => {
   it('fixes a field the page cleared and advances again', async () => {
     const page = await open('?inject=phone-number');
     const { results, error } = await drive(driver, runContext(page));
-    expect(kinds(results)).toEqual(['filled', 'filled']);
-    expect(results.every((result) => result.kind === 'filled' && result.fields.every((f) => f.status === 'filled'))).toBe(true);
+    expect(kinds(results)).toEqual(['filled', 'filled', 'filled']);
+    expect(results.slice(0, 2).every((result) => result.kind === 'filled' && result.fields.every((f) => f.status === 'filled'))).toBe(true);
     expect((await model(page))['phone-number']).toBe('555-0142');
-    expect(await clicks(page)).toEqual(['next', 'next']);
+    expect(await clicks(page)).toEqual(['next', 'next', 'next']);
     expect(error).toBeInstanceOf(StepNotImplemented);
   });
 

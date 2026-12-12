@@ -1,3 +1,65 @@
-<section data-automation-id="applyFlowMyExpPage">
+<section data-automation-id="applyFlowMyExpPage" aria-busy="false">
   <h2>My Experience</h2>
+
+  <div data-automation-id="formField-resume">
+    <label for="resume-file">Resume/CV</label>
+    <input id="resume-file" type="file" data-automation-id="file-upload-input-ref" hidden>
+    <div data-automation-id="file-upload-successful"></div>
+  </div>
+
+  <div data-automation-id="workExperienceSection" data-kind="experience" data-prefix="workExperience-">
+    <h3>Work Experience</h3>
+    <template>
+      <div data-panel>
+        <button type="button" data-automation-id="panel-set-delete-button">Delete</button>
+        <div data-automation-id="formField-jobTitle"><label>Job Title</label><input type="text" data-automation-id="jobTitle" data-key="title"></div>
+        <div data-automation-id="formField-company"><label>Company</label><input type="text" data-automation-id="company" data-key="company"></div>
+        <div data-automation-id="formField-location"><label>Location</label><input type="text" data-automation-id="location" data-key="location"></div>
+        <div data-automation-id="formField-currentlyWorkHere"><label><input type="checkbox" data-automation-id="currentlyWorkHere" data-key="current"> I currently work here</label></div>
+        <div data-automation-id="formField-startDate" data-date="start"><label>From</label>
+          <input type="text" aria-label="From month" data-automation-id="dateSectionMonth-input"><input type="text" aria-label="From year" data-automation-id="dateSectionYear-input"></div>
+        <div data-automation-id="formField-endDate" data-date="end"><label>To</label>
+          <input type="text" aria-label="To month" data-automation-id="dateSectionMonth-input"><input type="text" aria-label="To year" data-automation-id="dateSectionYear-input"></div>
+        <div data-automation-id="formField-roleDescription"><label>Role Description</label><textarea data-automation-id="roleDescription" data-key="description"></textarea></div>
+      </div>
+    </template>
+    <button type="button" data-automation-id="add-button">Add</button>
+  </div>
+
+  <div data-automation-id="educationSection" data-kind="education" data-prefix="education-">
+    <h3>Education</h3>
+    <template>
+      <div data-panel>
+        <button type="button" data-automation-id="panel-set-delete-button">Delete</button>
+        <div data-automation-id="formField-school"><label>School or University</label><input type="text" data-automation-id="school" data-key="school"></div>
+        <div data-automation-id="formField-degree"><label id="degree-label">Degree</label>
+          <button type="button" data-automation-id="degree" data-key="degree" data-dropdown aria-haspopup="listbox" aria-expanded="false"
+                  data-options="Associate|Bachelor of Science|Master of Science|Doctorate">Select One</button></div>
+        <div data-automation-id="formField-fieldOfStudy"><label>Field of Study</label><input type="text" data-automation-id="fieldOfStudy" data-key="field"></div>
+        <div data-automation-id="formField-gpa"><label>Overall Result (GPA)</label><input type="text" data-automation-id="gpa" data-key="gpa"></div>
+        <div data-automation-id="formField-firstYearAttended"><label>From</label><input type="text" data-automation-id="firstYearAttended" data-key="startYear"></div>
+        <div data-automation-id="formField-lastYearAttended"><label>To</label><input type="text" data-automation-id="lastYearAttended" data-key="endYear"></div>
+      </div>
+    </template>
+    <button type="button" data-automation-id="add-button">Add</button>
+  </div>
+
+  <div data-automation-id="skillsSection">
+    <label for="skills-input">Skills</label>
+    <input id="skills-input" type="text" data-automation-id="skillsPrompt" autocomplete="off"
+           data-options="TypeScript|Python|Go|Rust|SQL">
+    <ul role="listbox" aria-label="Skill results" data-automation-id="promptOptions" hidden></ul>
+    <div data-pills></div>
+  </div>
+
+  <div data-automation-id="websiteSection" data-kind="websites" data-prefix="websites-">
+    <h3>Websites</h3>
+    <template>
+      <div data-panel>
+        <button type="button" data-automation-id="panel-set-delete-button">Delete</button>
+        <div data-automation-id="formField-url"><label>URL</label><input type="text" data-automation-id="url" data-key="url"></div>
+      </div>
+    </template>
+    <button type="button" data-automation-id="add-button">Add</button>
+  </div>
 </section>
