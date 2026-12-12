@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import type { Page } from 'playwright';
+import type { BrowserContext, Page } from 'playwright';
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest';
 import { createActionGuard, GuardStop } from '../../src/browser/guard.ts';
 import { launchBrowser } from '../../src/browser/launcher.ts';
@@ -15,6 +15,8 @@ import driver from '../../src/drivers/greenhouse/index.ts';
 import { loadDriver } from '../../src/drivers/registry.ts';
 import type { EngineDeps } from '../../src/engine/run.ts';
 import { greenhouseHints } from '../../src/metadata/greenhouse.ts';
+import { resolve } from '../../src/resolve/index.ts';
+import type { HttpClient } from '../../src/net/index.ts';
 import { applicationId } from '../../src/state/index.ts';
 import type { AtsTarget, JobHints, RunContext, StepResult } from '../../src/types.ts';
 import { useFixtureBrowser } from '../support/browser.ts';
@@ -111,7 +113,12 @@ describe('Greenhouse hosted form through the engine', () => {
     expect(fields.filter((field) => field.status === 'skipped').map((field) => field.key)).toEqual([
       'preferred first name', 'cover letter', 'website', 'which of these tools have you used',
     ]);
-    expect((await state())['completedSteps']).toEqual(['contact', 'location', 'questions']);
+    // The all-decline profile answers every self-identification question the page shows (Race stays hidden).
+    for (const key of [
+      'gender', 'are you hispanic latino', 'veteran status', 'disability status', 'how would you describe your gender identity',
+    ]) expect(statusOf(key), key).toBe('filled');
+    expect(fields.map((field) => field.key)).not.toContain('race');
+    expect((await state())['completedSteps']).toEqual(['contact', 'location', 'questions', 'eeo']);
     for (const secret of secrets) expect(run.stdout + run.stderr).not.toContain(secret);
   });
 
@@ -121,7 +128,7 @@ describe('Greenhouse hosted form through the engine', () => {
     const context = { page, guard, target: target(base()), mode: 'dry-run', appId: 'a', profile: await loadedProfile() } as RunContext;
     const results = [];
     for await (const result of driver.steps(context)) results.push(result);
-    expect(results.map((result) => result.kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(results.map((result) => result.kind)).toEqual(['filled', 'filled', 'filled', 'filled', 'review']);
     const skipped = results.flatMap((result) => result.kind === 'filled' ? result.fields : [])
       .filter((field) => field.status === 'skipped').map((field) => [field.key, field.reason]);
     expect(skipped).toEqual([
@@ -134,8 +141,10 @@ describe('Greenhouse hosted form through the engine', () => {
       'candidate-location': 'Shelbyville, Exampleland', resume: 'resume.pdf',
       authorized: 'Yes', sponsorship: '0',
     });
-    // The voluntary self-identification block belongs to the EEO ticket.
-    expect(model).not.toHaveProperty('gender');
+    expect(model).toMatchObject({
+      gender: 'Decline To Self Identify', hispanic_ethnicity: 'Decline To Self Identify', veteran_status: '3',
+      disability_status: 'I do not want to answer', gender_identity: 'I prefer not to answer',
+    });
     // The number went into the phone input, not the country-code picker beside it.
     expect(model).not.toHaveProperty('phone-country');
     expect(await page.locator('#job_application_latitude').inputValue()).toBe('11.75');
@@ -358,7 +367,7 @@ describe('Greenhouse driver inside an embedded frame', () => {
     const context = { page, frame: page.mainFrame(), guard, profile, hints: hints() } as unknown as RunContext;
     const kinds = [];
     for await (const result of driver.steps(context)) kinds.push(result.kind);
-    expect(kinds).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(kinds).toEqual(['filled', 'filled', 'filled', 'filled', 'review']);
   });
 
   it('refuses to reach review on a page whose form it does not recognize', async () => {
@@ -376,5 +385,154 @@ describe('Greenhouse driver inside an embedded frame', () => {
     expect(await driver.confirm(page)).toBe(true);
     const plain: Page = (await openFixture('/generic/form.html')).page;
     expect(await driver.confirm(plain)).toBe(false);
+  });
+});
+
+const voluntaryProfile = async (voluntary: Record<string, string>) => {
+  const profile = await loadedProfile() as unknown as Record<string, unknown>;
+  return { ...profile, voluntary: { ...(profile['voluntary'] as object), ...voluntary } } as unknown as Awaited<ReturnType<typeof loadedProfile>>;
+};
+const model = (page: Page) => page.evaluate<Record<string, string>>('window.__fixture.model');
+
+describe('Greenhouse self-identification questions', () => {
+  it('answers from profile.voluntary, and reveals and answers Race after Hispanic/Latino "No"', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    const profile = await voluntaryProfile({
+      gender: 'Female', hispanicLatino: 'No', race: 'Asian',
+      veteran: 'I am not a protected veteran', disability: 'No, I do not have a disability',
+    });
+    const withHints = { ...hints(), expectedQuestions: [{ label: 'Veteran Status', required: true, source: 'compliance' as const }] };
+    const results = await runSteps({ page, guard: dryRunGuard(), profile, hints: withHints });
+    expect(results.map((result) => result.kind)).toEqual(['filled', 'filled', 'filled', 'filled', 'review']);
+    expect(await model(page)).toMatchObject({
+      gender: 'Female', hispanic_ethnicity: 'No', race: 'Asian', veteran_status: '2',
+      disability_status: 'No, I do not have a disability', gender_identity: 'Woman',
+    });
+    const eeo = results.find((result) => result.kind === 'filled' && result.step === 'eeo');
+    expect(eeo?.kind === 'filled' && eeo.fields.map((field) => [field.key, field.status])).toEqual([
+      ['gender', 'filled'], ['are you hispanic latino', 'filled'], ['race', 'filled'], ['veteran status', 'filled'],
+      ['disability status', 'filled'], ['how would you describe your gender identity', 'filled'],
+    ]);
+    // The expected question is on the page, so nothing is flagged as missing.
+    const questions = results.find((result) => result.kind === 'filled' && result.step === 'questions');
+    expect(questions?.kind === 'filled' && questions.fields.map((field) => field.key)).not.toContain('veteran status');
+    expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
+  });
+
+  it.each([
+    ['Decline', {
+      gender: 'Decline To Self Identify', hispanic_ethnicity: 'Decline To Self Identify', veteran_status: '3',
+      disability_status: 'I do not want to answer', gender_identity: 'I prefer not to answer',
+    }],
+    ['I prefer not to say', {
+      gender: 'Decline To Self Identify', hispanic_ethnicity: 'Decline To Self Identify', veteran_status: '3',
+      disability_status: 'I do not want to answer', gender_identity: 'I prefer not to answer',
+    }],
+  ])('picks the page\'s own wording of a decline answer for "%s"', async (word, expected) => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    const profile = await voluntaryProfile({ gender: word, hispanicLatino: word, race: word, veteran: word, disability: word });
+    await runSteps({ page, guard: dryRunGuard(), profile });
+    const shown = await model(page);
+    expect(shown).toMatchObject(expected);
+    // Declining ethnicity leaves Race hidden.
+    expect(shown).not.toHaveProperty('race');
+    expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
+  });
+
+  it('skips an answer that no checkbox offers', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    const results = await runSteps({ page, guard: dryRunGuard(), profile: await voluntaryProfile({ gender: 'Nonbinary' }) });
+    const eeo = results.find((result) => result.kind === 'filled' && result.step === 'eeo');
+    expect(eeo?.kind === 'filled' && eeo.fields.find((field) => field.key === 'how would you describe your gender identity'))
+      .toMatchObject({ status: 'skipped' });
+    expect(await model(page)).not.toHaveProperty('gender_identity');
+  });
+
+  it('asks for a required question that no profile value answers, together with the others', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    await page.locator('#demographic_questions').evaluate((block) => block.insertAdjacentHTML('beforeend',
+      '<div class="field"><span>Preferred contact method *</span>' +
+      '<label><input type="radio" name="contact" value="1"> Email</label>' +
+      '<label><input type="radio" name="contact" value="2"> Phone</label></div>' +
+      '<div class="field"><span>Which communities do you belong to? *</span>' +
+      '<label><input type="checkbox" name="communities" value="1"> Alpha</label>' +
+      '<label><input type="checkbox" name="communities" value="2"> Beta</label></div>'));
+    const results = await runSteps({ page, guard: dryRunGuard(), profile: await loadedProfile() });
+    expect(results.at(-1)).toEqual({
+      kind: 'needs-input', step: 'questions',
+      questions: [
+        { key: 'preferred contact method', label: 'Preferred contact method', type: 'radio', required: true, options: ['Email', 'Phone'] },
+        { key: 'which communities do you belong to', label: 'Which communities do you belong to?', type: 'checkbox', required: true, options: ['Alpha', 'Beta'] },
+      ],
+    });
+  });
+});
+
+describe('Greenhouse embedded on a company page', () => {
+  const company = () => `${inject('fixtureOrigin')}/greenhouse/company.html?gh_jid=1`;
+  const fixture = async (name: string) => await readFile(new URL(`../fixtures/greenhouse/${name}`, import.meta.url), 'utf8');
+
+  /** The company's own page is public: what it serves, and where its Greenhouse links lead, is replaced offline. */
+  function offline(routes: (context: BrowserContext) => Promise<void>): Pick<EngineDeps, 'launch'> {
+    return {
+      launch: vi.fn<EngineDeps['launch']>(async (options) => {
+        const browser = await launchBrowser(options);
+        await routes(browser.context);
+        return browser;
+      }),
+    };
+  }
+
+  it('resolves to the hosted application from the page\'s embed script, and fills it to review', async () => {
+    const origin = inject('fixtureOrigin');
+    const html = await fixture('company.html');
+    const client = { get: vi.fn(async (url: URL) => ({ response: new Response(html), finalUrl: String(url), hops: [String(url)] })) };
+    const careers = 'https://careers.acme.example/jobs?gh_jid=1';
+    const resolved = await resolve(careers, client as unknown as HttpClient);
+    expect(resolved).toEqual({ ats: 'greenhouse', boardToken: 'acme', jobId: '1', applyUrl: 'https://job-boards.greenhouse.io/acme/jobs/1' });
+
+    const engine = {
+      ...deps(base()),
+      resolve: vi.fn<EngineDeps['resolve']>(async (input) => await resolve(input, client as unknown as HttpClient)),
+      ...offline(async (context) => {
+        // The hosted page is served from the fixtures: its script and its upload go to the same host.
+        await context.route('https://job-boards.greenhouse.io/**', async (route) => {
+          const { pathname } = new URL(route.request().url());
+          const mapped = pathname === '/acme/jobs/1' ? '/greenhouse/hosted.html'
+            : pathname.endsWith('/shims/greenhouse.js') ? '/greenhouse/shims/greenhouse.js' : pathname;
+          await route.fulfill({ response: await route.fetch({ url: origin + mapped }) });
+        });
+      }),
+    };
+    const run = await cli(engine, [careers]);
+    expect(run.code).toBe(0);
+    expect(run.result).toMatchObject({ status: 'review', step: 'review' });
+    const fields = await fieldsOf(resolved && 'applyUrl' in resolved ? resolved.applyUrl : '');
+    expect(fields.find((field) => field.key === 'gender')?.status).toBe('filled');
+    expect(fields.filter((field) => field.status === 'mismatch')).toEqual([]);
+  });
+
+  it('fills the application inside the cross-origin iframe the embed script inserts', async () => {
+    const detected = vi.fn<typeof detect>(detect);
+    const engine = {
+      ...deps(company()),
+      detect: detected,
+      ...offline(async (context) => {
+        const script = await fixture('embed/job_board.js');
+        await context.route('https://boards.greenhouse.io/embed/job_board/js*', (route) =>
+          route.fulfill({ body: script, contentType: 'text/javascript' }));
+      }),
+    };
+    const run = await cli(engine, [company()]);
+    expect(run.code).toBe(0);
+    expect(run.result).toMatchObject({ status: 'review', step: 'review' });
+    expect(await detected.mock.results[0]!.value).toMatchObject({ kind: 'detected', ats: 'greenhouse', via: 'frame' });
+    const fields = await fieldsOf(company());
+    for (const key of ['first name', 'location', 'resume cv', 'gender', 'veteran status', 'disability status']) {
+      expect(fields.find((field) => field.key === key)?.status, key).toBe('filled');
+    }
+    expect(fields.filter((field) => field.status === 'mismatch')).toEqual([]);
+    expect((await state(company()))['completedSteps']).toEqual(['contact', 'location', 'questions', 'eeo']);
+    for (const secret of secrets) expect(run.stdout + run.stderr).not.toContain(secret);
   });
 });
