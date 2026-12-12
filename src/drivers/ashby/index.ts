@@ -22,8 +22,10 @@ export interface AshbyOptions {
   refills?: number;
 }
 
+/** The same questions, asking the same: a label that turns required or changes its options is a new one. */
+const shape = (entry: Entry): string => JSON.stringify([entry.label, entry.required, entry.kind, entry.options]);
 const sameQuestions = (a: readonly Entry[], b: readonly Entry[]): boolean =>
-  a.length === b.length && a.every((entry, index) => entry.label === b[index]!.label);
+  a.length === b.length && a.every((entry, index) => shape(entry) === shape(b[index]!));
 
 /** Waits for a state, and says whether it came instead of throwing when it did not. */
 async function reaches(locator: Locator, state: 'attached' | 'detached', timeout: number): Promise<boolean> {
@@ -115,6 +117,7 @@ export function createAshbyDriver(
     // stop leaves nothing half-filled; files go first, since their parser overwrites fields and only
     // a fill after it can win (R13).
     const uploaded = new Set<string>();
+    const attachments: FieldStatus[] = [];
     let final: FieldStatus[] | undefined;
     for (let round = 0; final === undefined; round++) {
       if (round > refills + 2) throw new Error('The form kept changing and never settled.');
@@ -127,9 +130,12 @@ export function createAshbyDriver(
       const files = entries.filter((entry) => entry.kind === 'file' && !uploaded.has(entry.key));
       if (files.length > 0 || round === 0) {
         const done = await pass(ctx, root, files);
-        files.forEach((entry) => uploaded.add(entry.key));
+        // Only the files the pass reached count as done; a stale one is scanned and tried again.
+        files.slice(0, done.statuses.length).forEach((entry) => uploaded.add(entry.key));
         if (done.statuses.some((field) => field.status === 'filled')) await awaitParse(root);
-        yield { kind: 'filled', step: 'resume', fields: done.statuses };
+        // The engine keeps the last result of a step: each one carries every attachment so far.
+        attachments.push(...done.statuses);
+        yield { kind: 'filled', step: 'resume', fields: [...attachments] };
         continue;
       }
       const filled = await reconcile(ctx, root, entries.filter((entry) => entry.kind !== 'file'));

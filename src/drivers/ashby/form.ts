@@ -1,4 +1,4 @@
-import { access } from 'node:fs/promises';
+import { access, constants, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Frame, Locator, Page } from 'playwright';
 import { getProfileValue, matchOption, matchQuestion, mergeSynonyms, defaultTables } from '../../fill/match/index.ts';
@@ -73,14 +73,16 @@ async function fileFor(key: string, profile: Profile): Promise<string | undefine
     : undefined;
   const found = resume ?? profile.answers[key];
   if (typeof found !== 'string' || !path.isAbsolute(found)) return undefined;
-  return access(found).then(() => found, () => undefined);
+  const readable = await access(found, constants.R_OK).then(() => stat(found)).then((info) => info.isFile(), () => false);
+  return readable ? found : undefined;
 }
 
 const choiceKinds = new Set<Kind>(['radio', 'select', 'yesno', 'checkbox']);
 
 /** An answer that names none of the page's options cannot be filled: better to ask than to skip. */
 function fitsOptions(kind: Kind, options: readonly string[], value: Value): boolean {
-  if (kind === 'checkbox' && typeof value === 'boolean' && options.length === 1) return true;
+  // A lone consent box can only be satisfied by ticking it: `false` is not an answer to a required one.
+  if (kind === 'checkbox' && typeof value === 'boolean' && options.length === 1) return value;
   const wanted = kind === 'checkbox' ? asList(value) : [asChoice(value)];
   return wanted.every((one) => matchOption(one, options).kind === 'option');
 }
@@ -115,7 +117,10 @@ export async function scan(root: Root, profile: Profile): Promise<Entry[]> {
     const options = await optionsOf(node, kind);
     const answer = await answerFor(label, kind, profile);
     if (required && choiceKinds.has(kind) && answer.value !== undefined && !fitsOptions(kind, options, answer.value)) {
-      answer.value = undefined;
+      // The mapped value fits nothing here: a valid answer saved under the question's own key
+      // (what `apply resume --answers` writes) takes its place, else the run asks.
+      const saved = profile.answers[normalizeQuestionKey(label)];
+      answer.value = saved !== undefined && fitsOptions(kind, options, saved) ? saved : undefined;
     }
     entries.push({ index, label, key: normalizeQuestionKey(label), kind, required, options, ...answer });
   }

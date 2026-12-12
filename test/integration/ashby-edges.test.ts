@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Frame, Page } from 'playwright';
 import { createActionGuard } from '../../src/browser/guard.ts';
@@ -93,6 +94,22 @@ describe('reading the rendered form', () => {
     const found = await scan(page, profile({ answers: { 'i acknowledge the privacy notice': true, languages: ['Go'] } }));
     expect(found.map((one) => one.value)).toEqual([true, ['Go']]);
     expect(pendingQuestions(found)).toEqual([]);
+  });
+
+  it('does not take false for a required consent box, nor a directory for a file, and falls back to a saved answer', async () => {
+    const page = await pageWith(
+      entry('I acknowledge the privacy notice', '<label><input type="checkbox"> I agree</label>', true)
+      + entry('Team size', '<label><input type="radio" name="t"> Small</label><label><input type="radio" name="t"> Large</label>', true)
+      + entry('Portfolio', '<input type="file">'),
+    );
+    const found = await scan(page, profile({ answers: {
+      'i acknowledge the privacy notice': false, 'team size': 'Large', portfolio: path.dirname(realFile),
+    } }));
+    expect(found.map((one) => one.value)).toEqual([undefined, 'Large', undefined]);
+    // A mapped value that fits nothing gives way to a valid saved answer under the question's key.
+    const mapped = await pageWith(entry('Gender', '<select><option value="">Select…</option><option>Male</option><option>Female</option></select>', true));
+    expect((await scan(mapped, profile({ answers: { gender: 'Female' } })))[0]!.value).toBe('Female');
+    expect((await scan(mapped, profile({ answers: { gender: 'Other' } })))[0]!.value).toBeUndefined();
   });
 
   it('offers no file that is not a readable absolute path', async () => {
@@ -278,14 +295,15 @@ describe('the driver on a page that misbehaves', () => {
 
   it('uploads a file question the form reveals later, and never reads a text answer as a path', async () => {
     const reveal = entry('Portfolio PDF', '<input type="file" onchange="this.nextElementSibling.textContent = this.files[0].name"><span class="ashby-application-form-file-name"></span>', true);
-    const page = await pageWith(entry('Phone', '<input>')
-      + `<script>document.querySelector('input').addEventListener('input', () => {
-          if (document.querySelector('input[type=file]')) return;
+    const page = await pageWith(entry('Resume', '<input type="file" onchange="this.nextElementSibling.textContent = this.files[0].name"><span class="ashby-application-form-file-name"></span>') + entry('Phone', '<input>')
+      + `<script>document.querySelector('input:not([type=file])').addEventListener('input', () => {
+          if (document.querySelectorAll('input[type=file]').length > 1) return;
           document.querySelector('.ashby-application-form-container').insertAdjacentHTML('beforeend', '${reveal}');
         });</script>`);
-    const results = await run(createAshbyDriver({ settleMs: 50, parseStartTimeoutMs: 100 }), page, { answers: { 'portfolio pdf': otherFile } });
+    const results = await run(createAshbyDriver({ settleMs: 50, parseStartTimeoutMs: 100 }), page, { resume: realFile, answers: { 'portfolio pdf': otherFile } });
     expect(results.map((result) => result.kind === 'blocked' ? 'blocked' : result.step)).toEqual(['resume', 'resume', 'application', 'voluntary', 'review']);
-    expect(results[1]).toMatchObject({ fields: [{ key: 'portfolio pdf', status: 'filled' }] });
+    // The engine keeps a step's last result: the later one still carries the first upload.
+    expect(results[1]).toMatchObject({ fields: [{ key: 'resume', status: 'filled' }, { key: 'portfolio pdf', status: 'filled' }] });
     const text = await pageWith(entry('Why us', '<input type="file">', true));
     expect((await run(createAshbyDriver(), text, { answers: { 'why us': 'Because it is a great place.' } }))[0])
       .toMatchObject({ kind: 'needs-input', questions: [{ key: 'why us', type: 'file' }] });
