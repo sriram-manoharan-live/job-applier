@@ -363,6 +363,16 @@ describe('My Experience: waiting for the resume parser', () => {
     expect((await panels(page)).experience).toEqual([]);
   });
 
+  it('waits for a parse still running from an upload shown earlier, without uploading again', async () => {
+    const page = await open('?noparse=1');
+    await page.evaluate(`document.querySelector('[data-automation-id="file-upload-successful"]').textContent = 'resume.pdf';
+      document.querySelector('[data-automation-id="applyFlowMyExpPage"]').setAttribute('aria-busy', 'true');
+      setTimeout(() => document.querySelector('[data-automation-id="applyFlowMyExpPage"]').setAttribute('aria-busy', 'false'), 700)`);
+    const fields = await fillStep(page);
+    expect(statusOf(fields, 'resume')).toBe('skipped');
+    expect(statusOf(fields, 'experience')).toBe('filled');
+  });
+
   it('counts a busy indicator inside the step as the parser still working', async () => {
     const page = await open('?noparse=1');
     await page.evaluate(`document.querySelector('[data-automation-id="file-upload-successful"]').setAttribute('aria-busy', 'true')`);

@@ -104,12 +104,13 @@ async function reconcile<E>(context: StepContext, repeater: Repeater<E>): Promis
     for (const at of remove) {
       await fill.guard(within(panels.nth(at), selectors.remove), { kind: 'click' });
       count -= 1;
-      await settles(fill, async () => await panels.count() === count);
+      if (!await settles(fill, async () => await panels.count() === count)) return verified(fill, key, false, 'entry count differs');
     }
     for (const home of assign) {
       if (home !== undefined) continue;
       await fill.guard(add, { kind: 'click' });
       count += 1;
+      // A missing entry shifts nothing: new ones go last, and the final count check reports it.
       await settles(fill, async () => await panels.count() === count);
     }
     const survivors = found.length - remove.length;
@@ -271,12 +272,15 @@ const clearDate = (ctx: FillContext, key: string, container: Locator): Promise<F
  * longer busy and the number of entries held still), so nothing is filled that it can overwrite.
  * False when it did not stop in time.
  */
+/** The page or anything inside it may be the busy one. */
+const parserBusy = async (root: Root): Promise<boolean> => {
+  const id = `[data-automation-id="${marker.automationId}"]`;
+  return await root.locator(`${id}[aria-busy="true"], ${id} [aria-busy="true"]`).count() > 0;
+};
+
 async function parsed(context: FillContext, root: Root, entries: Locator, before: number): Promise<boolean> {
   const ctx = { ...context, timeoutMs: context.timeoutMs ?? parseMs };
-  const id = `[data-automation-id="${marker.automationId}"]`;
-  // The page or anything inside it may be the busy one.
-  const working = root.locator(`${id}[aria-busy="true"], ${id} [aria-busy="true"]`);
-  const busy = async () => await working.count() > 0;
+  const busy = () => parserBusy(root);
   // A parser that finds nothing may never show it ran: then this simply runs out.
   await settles({ ...ctx, timeoutMs: startMs }, async () => await busy() || await entries.count() !== before);
   if (!await settles(ctx, async () => !await busy())) return false;
@@ -301,7 +305,8 @@ async function uploadResume({ root, fill, profile }: StepContext): Promise<Field
   const status = await fillFile(fill, { key: 'resume', input, file, confirmation: locate(root, selectors.resumeShown) });
   // An unconfirmed upload still set the file, so the parser may still run.
   const uploaded = status.status === 'filled' || status.reason === 'upload not confirmed';
-  if (uploaded && !await parsed(fill, root, entries, before)) throw new ResumeParseTimeout();
+  // An upload shown from an earlier pass may still be parsing: wait for that one too.
+  if ((uploaded || await parserBusy(root)) && !await parsed(fill, root, entries, before)) throw new ResumeParseTimeout();
   return [status];
 }
 
