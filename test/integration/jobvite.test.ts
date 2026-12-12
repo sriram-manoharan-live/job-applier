@@ -366,6 +366,26 @@ describe('the Jobvite driver', () => {
     expect(await run.page.getByTestId('resume-name').textContent()).toBe('resume.pdf');
   });
 
+  it('asks for an unknown question marked required on its wrapper', async () => {
+    const marked = (html: string) => html.replace('<div class="jv-field" id="jv-notes" hidden>', '<div class="jv-field jv-required" id="jv-notes">');
+    const run = await stepsOn('/jobvite/marked.html', marked, profileData());
+    expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'needs-input']);
+    expect(run.results[1]).toMatchObject({ questions: [{ key: 'anything else we should know', required: true }] });
+  });
+
+  it('prefers the current profile value over an older saved answer for a mapped question', async () => {
+    const key = 'are you legally authorized to work in the united states';
+    const run = await stepsOn('/jobvite/stale.html', (html) => html, profileData({ answers: { ...profileData().answers as object, [key]: 'No' } }));
+    expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(await run.page.locator('input[name="authorized"][value="yes"]').isChecked()).toBe(true);
+  });
+
+  it('does not give the resume to a document field that tells the candidate not to upload it', async () => {
+    const warned = (html: string) => html.replace('<label for="cover">Cover Letter</label>', '<label for="cover">Additional documents (do not upload your resume)</label>');
+    const run = await stepsOn('/jobvite/warned.html', warned, profileData());
+    expect(keysOf(run.results[0]).find((entry) => entry.startsWith('additional documents'))).toMatch(/: skipped$/);
+  });
+
   it('resolves the company-site embed to the hosted page and fills it to review', async () => {
     const html = await readFile(new URL('../fixtures/jobvite/embed.html', import.meta.url), 'utf8');
     const client = createHttpClient({ fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }) });

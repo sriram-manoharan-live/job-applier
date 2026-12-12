@@ -12,6 +12,8 @@ export const selectors = {
   label: 'legend, label:not(:has(input[type="radio"]))',
   /** Present in a label of a required question, as well as the controls' own attributes. */
   required: '.jv-required, [required], [aria-required="true"]',
+  /** The same markers on the wrapper itself, which a descendant search does not see. */
+  requiredSelf: 'xpath=self::*[contains(concat(" ", normalize-space(@class), " "), " jv-required ")]',
   /** The voluntary self-identification block (EEO); a field inside it is never asked about. */
   voluntary: 'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " jv-eeo ")]',
   /** Where the page shows the name of an uploaded file. */
@@ -35,7 +37,7 @@ export const selectors = {
 export const resumeLabel = /(?<!\p{L})(?:r[eé]sum[eé]|cv|curriculum vitae)(?!\p{L})/iu;
 
 /** A document that is not the resume, even when its label mentions one ("Cover letter, not your resume"). */
-export const coverLabel = /cover\s+letter|portfolio|transcript/i;
+export const coverLabel = /cover\s+letter|portfolio|transcript|(?:not|n't)\s+(?:\w+\s+){0,3}(?:resume|cv)|additional|other/i;
 
 /** The control that sends the application. The guard refuses it in dry-run, and nothing here clicks it. */
 export const submitName = /\bsubmit\b|send application|apply now/i;

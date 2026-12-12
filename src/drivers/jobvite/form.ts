@@ -37,6 +37,11 @@ async function controlKind(wrapper: Locator): Promise<ControlKind | undefined> {
   }
 }
 
+/** A required marker on the wrapper itself or on anything inside it. */
+async function isRequired(wrapper: Locator): Promise<boolean> {
+  return await wrapper.locator(selectors.required).count() > 0 || await wrapper.locator(selectors.requiredSelf).count() > 0;
+}
+
 async function optionsOf(wrapper: Locator, kind: ControlKind): Promise<string[]> {
   const css = kind === 'select' ? selectors.selectChoice : kind === 'radio' ? selectors.radioOption : undefined;
   return css ? (await wrapper.locator(css).allInnerTexts()).map(squash) : [];
@@ -61,14 +66,14 @@ export async function readFields(root: Frame): Promise<Field[]> {
     if (!kind) continue;
     if (!label) {
       // A control nobody can name is left alone (a honeypot), unless the form insists on it.
-      if (await wrapper.locator(selectors.required).count() > 0) throw new Error('A required Jobvite field has no label');
+      if (await isRequired(wrapper)) throw new Error('A required Jobvite field has no label');
       continue;
     }
     fields.push({
       key: normalizeQuestionKey(label),
       label,
       kind,
-      required: await wrapper.locator(selectors.required).count() > 0,
+      required: await isRequired(wrapper),
       voluntary: await wrapper.locator(selectors.voluntary).count() > 0,
       options: await optionsOf(wrapper, kind),
       wrapper,

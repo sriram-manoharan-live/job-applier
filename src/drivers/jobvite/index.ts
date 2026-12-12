@@ -15,6 +15,8 @@ interface Planned {
   field: Field;
   section: Section;
   answer?: Answer;
+  /** An answer saved for this question, tried when `answer` cannot fill the control. */
+  saved?: Answer;
   settings?: MatchOptionSettings;
 }
 
@@ -29,14 +31,14 @@ function plan(field: Field, profile: LoadedProfile): Planned {
   }
   const match = matchQuestion(field.label, profile, jobviteTables);
   if (match.kind === 'path') {
-    // An answer saved for this very question (the candidate was asked because the profile value did
-    // not fit it) wins over the profile value, or the question would be asked on every resume.
-    const saved = profile.answers[field.key];
     return {
       field,
       section: field.voluntary ? 'voluntary' : 'details',
-      answer: saved ?? getProfileValue(profile, match.path) as Answer,
-      ...(saved === undefined && { settings: { domain: optionDomainFor(match.path) } }),
+      answer: getProfileValue(profile, match.path) as Answer,
+      // Used only when the profile value does not fit the control (the candidate was asked then),
+      // so a current profile always wins and the question is not asked on every resume.
+      saved: profile.answers[field.key],
+      settings: { domain: optionDomainFor(match.path) },
     };
   }
   return {
@@ -49,11 +51,12 @@ function plan(field: Field, profile: LoadedProfile): Planned {
 /** Fills each item with the primitive for its control, in order; one status per item. */
 async function fillAll(ctx: RunContext, planned: Planned[]): Promise<FieldStatus[]> {
   const statuses: FieldStatus[] = [];
-  for (const { field, section, answer, settings } of planned) {
+  for (const { field, section, answer, saved, settings } of planned) {
     const fill: FillContext = { guard: ctx.guard, step: section };
-    const status = answer === undefined
+    let status = answer === undefined
       ? skipped(fill, field.key, 'no answer')
       : await fillField(fill, field, answer, settings);
+    if (status.status === 'skipped' && saved !== undefined) status = await fillField(fill, field, saved);
     statuses.push({ ...status, label: field.label });
   }
   return statuses;
