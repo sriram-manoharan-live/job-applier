@@ -110,17 +110,22 @@
         for (const [key, value] of Object.entries(data)) {
           if (key === 'current') {
             const box = panel.querySelector('[data-key="current"]');
+            if (!box) continue;
             box.checked = value;
             box.dispatchEvent(new window.Event('change'));
           } else if (key === 'start' || key === 'end') {
             const [month, year] = panel.querySelectorAll(`[data-date="${key}"] input`);
+            if (!month) continue;
             [month.value, year.value] = value.split('/');
             state[key] = value;
           } else if (key === 'degree') {
-            panel.querySelector('[data-dropdown]').textContent = value;
+            const dropdown = panel.querySelector('[data-dropdown]');
+            if (!dropdown) continue;
+            dropdown.textContent = value;
             state.degree = value;
           } else {
             const control = panel.querySelector(`[data-key="${key}"]`);
+            if (!control) continue; // a tenant's form without this field
             control.value = value;
             state[key] = value;
           }

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createActionGuard } from '../../src/browser/guard.ts';
 import { dangerousActions } from '../../src/drivers/workday/index.ts';
 import { createWorkdayDriver } from '../../src/drivers/workday/index.ts';
-import myExperience from '../../src/drivers/workday/steps/my-experience.ts';
+import myExperience, { ResumeParseTimeout } from '../../src/drivers/workday/steps/my-experience.ts';
 import type { StepContext } from '../../src/drivers/workday/steps/types.ts';
 import { ProfileSchema } from '../../src/profile/index.ts';
 import type { FieldStatus, RunContext, StepResult } from '../../src/types.ts';
@@ -215,6 +215,14 @@ describe('My Experience: skills', () => {
 });
 
 describe('My Experience: resume and a tenant\'s own form', () => {
+  it('skips the upload when the resume path is a directory, not a file', async () => {
+    const page = await open('?noparse=1');
+    const step = context(page);
+    (step.profile as { resumePath?: string }).resumePath = directory;
+    const { fields } = await myExperience.fill(step) as { fields: FieldStatus[] };
+    expect(fields[0]).toMatchObject({ key: 'resume', status: 'skipped', reason: 'no resume file' });
+  });
+
   it('skips the upload and carries on when the resume file is gone', async () => {
     const page = await open('?noparse=1');
     const step = context(page);
@@ -279,10 +287,29 @@ describe('My Experience: resume and a tenant\'s own form', () => {
     expect(fields.find((field) => field.key === 'experience[0].start')).toMatchObject({ status: 'mismatch', reason: 'field not found' });
   });
 
-  it('reports a past job without an end date, since a parsed end date would stay', async () => {
-    const page = await open('?noparse=1');
+  it('clears the end date the parser read for a past job the profile gives none', async () => {
+    const page = await open('?parsed=1');
+    const fields = await fillStep(page, {
+      experience: [{ title: 'Staff Engineer', company: 'Example Corp', start: '2018-03', current: false }], education: [], links: undefined,
+    });
+    expect(statusOf(fields, 'experience[0].end')).toBe('filled');
+    expect((await panels(page)).experience).toEqual([
+      { title: 'Staff Engineer', company: 'Example Corp', location: '', current: false, start: '03/2018', end: '', description: '' },
+    ]);
+  });
+
+  it('leaves a past job without an end date alone when the form has no end date', async () => {
+    const page = await open('?noparse=1&hide=endDate');
     const fields = await fillStep(page, { experience: [{ title: 'Engineer', company: 'Sample Inc', start: '2021-07', current: false }] });
-    expect(fields.find((field) => field.key === 'experience[0].end')).toMatchObject({ status: 'skipped', reason: 'no end date in profile' });
+    expect(fields.some((field) => field.key === 'experience[0].end')).toBe(false);
+  });
+
+  it('finishes the parse and fills the rest when a parsed field is absent from the form', async () => {
+    const page = await open('?hide=location');
+    const fields = await fillStep(page);
+    expect(await page.locator('[data-automation-id="applyFlowMyExpPage"]').getAttribute('aria-busy')).toBe('false');
+    expect(statusOf(fields, 'experience')).toBe('filled');
+    expect(sorted((await panels(page)).experience, 'title').map((item) => item['company'])).toEqual(['Sample Inc', 'Example Corp']);
   });
 
   it('reports a website entry without its URL field', async () => {
@@ -329,10 +356,17 @@ describe('My Experience: resume and a tenant\'s own form', () => {
 });
 
 describe('My Experience: waiting for the resume parser', () => {
-  it('reports a parse that never finishes', async () => {
+  it('stops the run, touching nothing, when the parse never finishes', async () => {
     const page = await open('?busy=1');
-    const fields = await fillStep(page, {}, 600);
-    expect(fields.find((field) => field.key === 'resume')).toMatchObject({ status: 'mismatch', reason: 'resume parse did not finish' });
+    await expect(fillStep(page, {}, 600)).rejects.toThrow(ResumeParseTimeout);
+    expect(await clicks(page)).toEqual([]);
+    expect((await panels(page)).experience).toEqual([]);
+  });
+
+  it('counts a busy indicator inside the step as the parser still working', async () => {
+    const page = await open('?noparse=1');
+    await page.evaluate(`document.querySelector('[data-automation-id="file-upload-successful"]').setAttribute('aria-busy', 'true')`);
+    await expect(fillStep(page, {}, 600)).rejects.toThrow(ResumeParseTimeout);
   });
 
   it('still waits for the parse when the page never confirms the upload, so the profile wins', async () => {

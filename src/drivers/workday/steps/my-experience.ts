@@ -1,4 +1,4 @@
-import { access } from 'node:fs/promises';
+import { access, constants, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Locator } from 'playwright';
@@ -180,8 +180,11 @@ const experience: (entries: readonly Experience[]) => Repeater<Experience> = (en
       ...await date('start', 'startDate', entry.start),
     ];
     if (!current) {
-      // A past job without an end date: whatever the parser put there would stay unchecked.
-      fields.push(...entry.end ? await date('end', 'endDate', entry.end) : [skipped(ctx, key('end'), 'no end date in profile')]);
+      // A past job without an end date: whatever the parser put there must go.
+      const endBox = within(panel, fieldContainer('endDate'));
+      fields.push(...entry.end
+        ? await date('end', 'endDate', entry.end)
+        : await control(ctx, endBox, key('end'), false, () => clearDate(ctx, key('end'), endBox)));
     }
     return [...fields, ...await text(ctx, panel, 'roleDescription', key('description'), entry.description ?? '')];
   },
@@ -234,11 +237,33 @@ const website: (entries: readonly string[]) => Repeater<string> = (entries) => (
   fillPanel: (ctx, _root, panel, url, index) => text(ctx, panel, 'url', `websites[${index}].url`, url, true),
 });
 
-/** The resume file, if it exists: the loader's `resumePath`, else `resume` as given. */
+/** The resume file, if it is a readable file: the loader's `resumePath`, else `resume` as given. */
 async function resumeFile(profile: Profile & { resumePath?: string }): Promise<string | undefined> {
   const file = profile.resumePath ?? (profile.resume && path.resolve(profile.resume));
-  return file && await access(file).then(() => file, () => undefined);
+  if (!file) return undefined;
+  const usable = await access(file, constants.R_OK).then(async () => (await stat(file)).isFile(), () => false);
+  return usable ? file : undefined;
 }
+
+/**
+ * The resume parser did not stop in time. Filling on would race it, and Next would leave with
+ * whatever it adds later, so the run stops here with the page as it is.
+ */
+export class ResumeParseTimeout extends Error {
+  constructor() {
+    super('Workday resume parse did not finish: stopped before filling My Experience');
+    this.name = 'ResumeParseTimeout';
+  }
+}
+
+/** Empties a split date: a past job without an end date must not keep the one the parser read. */
+const clearDate = (ctx: FillContext, key: string, container: Locator): Promise<FieldStatus> =>
+  attempt(ctx, key, async () => {
+    const parts = [within(container, byId('dateSectionMonth-input')), within(container, byId('dateSectionYear-input'))];
+    for (const part of parts) await part.fill('', timeoutOf(ctx));
+    await parts[1]!.blur(timeoutOf(ctx));
+    return verified(ctx, key, await settles(ctx, async () => (await parts[0]!.inputValue(timeoutOf(ctx))) === '' && (await parts[1]!.inputValue(timeoutOf(ctx))) === ''));
+  });
 
 /**
  * After the upload, Workday's parser fills entries in by itself. Wait for it to start (the step
@@ -248,8 +273,10 @@ async function resumeFile(profile: Profile & { resumePath?: string }): Promise<s
  */
 async function parsed(context: FillContext, root: Root, entries: Locator, before: number): Promise<boolean> {
   const ctx = { ...context, timeoutMs: context.timeoutMs ?? parseMs };
-  const page = locate(root, marker);
-  const busy = async () => await page.getAttribute('aria-busy') === 'true';
+  const id = `[data-automation-id="${marker.automationId}"]`;
+  // The page or anything inside it may be the busy one.
+  const working = root.locator(`${id}[aria-busy="true"], ${id} [aria-busy="true"]`);
+  const busy = async () => await working.count() > 0;
   // A parser that finds nothing may never show it ran: then this simply runs out.
   await settles({ ...ctx, timeoutMs: startMs }, async () => await busy() || await entries.count() !== before);
   if (!await settles(ctx, async () => !await busy())) return false;
@@ -258,7 +285,7 @@ async function parsed(context: FillContext, root: Root, entries: Locator, before
   return settles({ ...ctx, timeoutMs: timeoutOf(ctx).timeout + quietMs }, async () => {
     await sleep(quietMs);
     const now = await entries.count();
-    const held = now === last;
+    const held = now === last && !await busy();
     last = now;
     return held;
   });
@@ -274,9 +301,7 @@ async function uploadResume({ root, fill, profile }: StepContext): Promise<Field
   const status = await fillFile(fill, { key: 'resume', input, file, confirmation: locate(root, selectors.resumeShown) });
   // An unconfirmed upload still set the file, so the parser may still run.
   const uploaded = status.status === 'filled' || status.reason === 'upload not confirmed';
-  if (uploaded && !await parsed(fill, root, entries, before)) {
-    return [verified(fill, 'resume', false, 'resume parse did not finish')];
-  }
+  if (uploaded && !await parsed(fill, root, entries, before)) throw new ResumeParseTimeout();
   return [status];
 }
 
