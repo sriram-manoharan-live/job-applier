@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Workday style application, signed in (fixture)</title>
+  <style>
+    [hidden] { display: none; }
+    [aria-invalid="true"] { outline: 1px solid red; }
+    [data-automation-id="errorMessage"], [data-automation-id="errorBanner"] { color: darkred; }
+  </style>
+</head>
+<body>
+  <div data-automation-id="applyFlowPage">
+    <ol data-automation-id="progressBar">
+      <li>My Information</li>
+      <li>My Experience</li>
+      <li>Application Questions</li>
+      <li>Voluntary Disclosures</li>
+      <li>Self Identify</li>
+      <li>Review</li>
+    </ol>
+    <main id="slot"></main>
+    <footer>
+      <button type="button" id="next" data-automation-id="bottom-navigation-next-button">Save and Continue</button>
+    </footer>
+  </div>
+  <script src="../generic/shims/model.js"></script>
+  <script src="shims/workday.js"></script>
+</body>
+</html>
