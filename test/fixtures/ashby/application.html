@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Example Engineer @ Fixture Co (Ashby application fixture)</title>
+  <style>
+    ._required::after { content: " *"; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <!-- Like the real page, the server HTML carries no form fields: shims/app.js renders them from
+       window.__appData (shims/data.js) after load (scope Q7). -->
+  <div id="root"></div>
+  <script src="shims/data.js"></script>
+  <script src="shims/app.js"></script>
+</body>
+</html>
