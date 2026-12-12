@@ -65,7 +65,3 @@ export interface CommandOutcome {
 
 export type CommandHandler = (context: CommandContext) => Promise<CommandOutcome> | CommandOutcome;
 
-export function notImplemented(command: string): CommandHandler {
-  return () => ({ kind: 'error', step: command, message: `not implemented: ${command}` });
-}
-
