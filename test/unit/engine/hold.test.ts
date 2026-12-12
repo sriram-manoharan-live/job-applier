@@ -32,7 +32,19 @@ it('resolves when the reviewed page closes, whatever else is open', async () => 
   const waiting = wait();
   context.emit('page', new EventEmitter());
   expect(await settled(waiting)).toBe(false);
-  page.emit('close');
+  page.emit('close', page);
+  expect(await settled(waiting)).toBe(true);
+});
+
+it('keeps waiting while a replacement tab is open in capture mode', async () => {
+  const { context, page } = fakeContext();
+  const tabs = Object.assign(context, { pages: () => [page] });
+  const waiting = waitForClose(tabs as unknown as BrowserContext);
+  const replacement = new EventEmitter();
+  context.emit('page', replacement);
+  page.emit('close', page);
+  expect(await settled(waiting)).toBe(false);
+  replacement.emit('close', replacement);
   expect(await settled(waiting)).toBe(true);
 });
 

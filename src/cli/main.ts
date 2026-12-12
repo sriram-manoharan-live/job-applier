@@ -11,7 +11,7 @@ import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from '
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url>          Capture a job page\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
 const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
 const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture']);
 
@@ -32,6 +32,7 @@ function parse(argv: string[]) {
       json: { type: 'boolean' },
       live: { type: 'boolean' },
       headless: { type: 'boolean' },
+      once: { type: 'boolean' },
       profile: { type: 'string' },
       'older-than': { type: 'string' },
       answers: { type: 'string' },
@@ -54,11 +55,12 @@ function selectCommand(positionals: string[]): { name: keyof typeof commandRegis
 }
 
 function validateCommand(
-  name: keyof typeof commandRegistry, args: string[], olderThan: string | undefined, answers: string | undefined,
-  confirmation: (string | undefined)[],
+  name: keyof typeof commandRegistry, args: string[], options: ReturnType<typeof parse>['values'],
 ): void {
+  const { once, answers, company, 'job-id': jobId, 'older-than': olderThan } = options;
+  if (once && name !== 'capture') throw new Error('--once is only valid with capture');
   if (answers !== undefined && name !== 'resume') throw new Error('--answers is only valid with resume');
-  if (confirmation.some((value) => value !== undefined) && name !== 'submit') {
+  if ((company !== undefined || jobId !== undefined) && name !== 'submit') {
     throw new Error('--company and --job-id are only valid with submit');
   }
   if (REQUIRED_ONE.has(name) && args.length !== 1) throw new Error(`${name} requires exactly one URL or appId`);
@@ -111,8 +113,7 @@ export async function main(
     if (parsed.values.version) { out.write(`${(deps.version ?? formatVersion)()}\n`); return 0; }
 
     const selected = selectCommand(parsed.positionals);
-    validateCommand(selected.name, selected.args, parsed.values['older-than'], parsed.values.answers,
-      [parsed.values.company, parsed.values['job-id']]);
+    validateCommand(selected.name, selected.args, parsed.values);
     const profilePath = parsed.values.profile ?? defaultProfilePath();
     sensitiveValues = [profilePath, ...(parsed.values.answers ? [parsed.values.answers] : [])];
     redactor = createRedactor(sensitiveValues);

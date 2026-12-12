@@ -69,6 +69,7 @@ const defaults: EngineDeps = {
 
 const needsEmployerLink = "The employer's application link is not public. " +
   "Rerun with the employer's application URL: apply <employer-url>";
+export const hostBusy = 'Another run is already using this host or a live run is active.';
 const jobClosed = 'Job closed: the application system reports it is no longer accepting applications.';
 
 /** The persisted record of one application, and the writers that go with it. */
@@ -108,6 +109,20 @@ function blocked(step: string, reason: BlockedReason, detail: string): CommandOu
   return { kind: 'blocked', step, blocked: { reason, detail }, message };
 }
 
+/** The posting a URL names, or the outcome that ends the run without one. */
+export async function resolveUrl(url: string, deps: Pick<EngineDeps, 'resolve'>): Promise<AtsTarget | CommandOutcome> {
+  let resolved: Awaited<ReturnType<typeof resolve>>;
+  try {
+    resolved = await deps.resolve(url);
+  } catch (error) {
+    return { kind: 'error', step: 'resolve', message: messageOf(error) };
+  }
+  if (!('kind' in resolved)) return resolved;
+  return resolved.kind === 'blocked'
+    ? blocked('resolve', resolved.reason, resolved.detail)
+    : { kind: 'unsupported', step: 'resolve', message: 'This URL is not a supported job application.' };
+}
+
 export async function run(input: string, options: RunOptions, overrides: Partial<EngineDeps> = {}): Promise<CommandOutcome> {
   const deps = { ...defaults, ...overrides };
   let target: AtsTarget;
@@ -121,17 +136,8 @@ export async function run(input: string, options: RunOptions, overrides: Partial
     if (!state) return { kind: 'error', step: 'resolve', message: 'No stored application has that ID' };
     target = state.target;
   } else {
-    let resolved: Awaited<ReturnType<typeof resolve>>;
-    try {
-      resolved = await deps.resolve(input);
-    } catch (error) {
-      return { kind: 'error', step: 'resolve', message: messageOf(error) };
-    }
-    if ('kind' in resolved) {
-      return resolved.kind === 'blocked'
-        ? blocked('resolve', resolved.reason, resolved.detail)
-        : { kind: 'unsupported', step: 'resolve', message: 'This URL is not a supported job application.' };
-    }
+    const resolved = await resolveUrl(input, deps);
+    if ('kind' in resolved) return resolved;
     target = resolved;
   }
   const appId = applicationId(target);
@@ -147,7 +153,7 @@ export async function run(input: string, options: RunOptions, overrides: Partial
     release = await deps.acquireLock(new URL(target.applyUrl).hostname, options.mode);
   } catch (error) {
     if (!(error instanceof ApplicationLockBusy)) throw error;
-    return { kind: 'error', appId, step: 'lock', message: 'Another run is already using this host or a live run is active.' };
+    return { kind: 'error', appId, step: 'lock', message: hostBusy };
   }
   return drive({ options, deps, target, appId, hints, step: 'start', authority: createSubmissionAuthority() }, release);
 }
