@@ -1,6 +1,7 @@
 // Type-only shared contracts (scope §Data and interfaces).
 // Extend these; do not fork them in other modules. No enums: erasable syntax only.
-import type { Frame, Page } from 'playwright';
+import type { Frame, Locator, Page } from 'playwright';
+import type { SubmitAuthorization } from './browser/authorization.ts';
 import type { ActionGuard } from './browser/guard.ts';
 
 export type AtsName = 'workday' | 'greenhouse' | 'ashby' | 'jobvite';
@@ -89,6 +90,28 @@ export interface RunContext {
   resume?: { step: string; completedSteps: readonly string[] };
 }
 
+/** What a driver gets when the candidate has confirmed a submission (R17). */
+export interface SubmitContext extends RunContext {
+  /**
+   * The one-time token the guard needs to click the final submit control. Only the submission gate
+   * hands this out, after its checks, and it works once: a second call throws.
+   */
+  authorize(target: Locator, operation?: string): Promise<SubmitAuthorization>;
+}
+
+/** The ATS's answer to a submission. `verification` means a code from the candidate's email is needed. */
+export type SubmitResult =
+  | { kind: 'submitted' }
+  | {
+    kind: 'verification';
+    /**
+     * Types the code and finishes. `authorize` is one more single-use token, for a verification step whose
+     * own button the guard counts as a submit.
+     */
+    enter(code: string, authorize: SubmitContext['authorize']): Promise<{ kind: 'submitted' } | { kind: 'failed'; detail: string }>;
+  }
+  | { kind: 'failed'; detail: string };
+
 export type StepResult =
   | { kind: 'filled'; step: string; fields: FieldStatus[] }
   | { kind: 'needs-input'; step: string; questions: PendingQuestion[] }
@@ -111,6 +134,13 @@ export interface AtsDriver {
   dangerousActions: readonly ActionMatcher[];
   /** Email allowlist (R22). */
   verificationSenders: readonly string[];
+  /** Anchored wording of the ATS's verification mail (R21); without it the candidate is asked for the code. */
+  verificationEmail?: { codePattern: RegExp; linkPattern?: RegExp };
+  /**
+   * Click the final submit control with `ctx.authorize` and report what the ATS shows next. Called
+   * only by the submission gate; `steps` must never submit. Without it, the candidate submits in the window.
+   */
+  submitApplication?(ctx: SubmitContext): Promise<SubmitResult>;
 }
 
 export type Outcome = 'review' | 'needs-input' | 'blocked' | 'unsupported' | 'error';

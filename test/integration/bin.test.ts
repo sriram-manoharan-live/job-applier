@@ -54,7 +54,7 @@ describe('bin/apply.ts', () => {
       }), { mode: 0o600 });
       await expect(run(process.execPath, [BIN, 'submit', 'app-1'], {
         env: { ...process.env, JOB_APPLIER_HOME: home },
-      })).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('not implemented: submit') });
+      })).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('No stored application has that ID') });
     } finally { await rm(temp, { recursive: true, force: true }); }
   });
 });

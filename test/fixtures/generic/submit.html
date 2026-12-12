@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Application with a submit and a verification step (fixture)</title>
+</head>
+<body>
+  <h1>Apply: Example Role</h1>
+  <form id="application" novalidate>
+    <p><label for="fullName">Full name</label> <input id="fullName" type="text"></p>
+    <p>
+      <label for="country">Country</label>
+      <select id="country">
+        <option value="">Select…</option>
+        <option value="ca">Canada</option>
+      </select>
+    </p>
+    <p><button type="button" id="submit">Submit</button></p>
+  </form>
+
+  <!-- Shown by the ATS after the application is sent. -->
+  <section id="verification" hidden>
+    <p><label for="code">Verification code</label> <input id="code" type="text" autocomplete="off"></p>
+    <button type="button" id="verify">Verify</button>
+  </section>
+  <p id="done" hidden>Application complete</p>
+
+  <script src="shims/submit.js"></script>
+</body>
+</html>
