@@ -1,0 +1,139 @@
+{
+ "projectId": "local-job-applier",
+ "summary": "Replan 2 (2026-12-12): candidate asked for an application board, a profile/answers portal that feeds applications, email monitoring through Gmail or Outlook, a LinkedIn connector (via the candidate's own data export, no login automation), and full unit and integration test coverage traced to requirements.",
+ "tickets": [
+  {
+   "key": "tracker-model",
+   "title": "Application tracker: lifecycle statuses, event timeline, `apply list` and `apply mark`",
+   "description": "Adds R36. Turn the per-application state into a tracker the CLI, the board and the email monitor all share.\n\n- Lifecycle: `draft \u2192 needs-input \u2192 blocked \u2192 at-review \u2192 submitted \u2192 confirmed \u2192 assessment \u2192 interview \u2192 offer | rejected | withdrawn`, plus `applied-elsewhere` for imported applications. Allowed transitions are a table; any other transition is refused with a clear error.\n- `~/.job-applier/tracker.json` (0600, atomic writes) indexes applications: appId, ATS, company, job title, job URL with the query stripped, status, timestamps and an event timeline. Each event records type, at, source (`cli|portal|mail|import`) and a ref. Store message refs, not email bodies. Rebuild it from per-app state and the audit log if it is missing.\n- CLI: `apply list [--status s] [--json]`, `apply mark <appId> <status> [--note]` and `apply show <appId>`. The pipeline updates the tracker on every outcome (R1, R23).\n- No PII beyond what the tracker needs: company, title and URL are job data, not candidate data. Notes are stored locally only.\n- Tests: unit tests for the transition table, rebuild and corruption recovery, and the CLI output; an integration test where a fixture pipeline run moves the tracker through the statuses.\n\nRefs: scope R23, R36 (addendum).",
+   "acceptance": [
+    "Every pipeline outcome updates tracker.json with the correct status and event",
+    "Invalid transitions are refused; a deleted tracker.json is rebuilt from per-app state",
+    "`apply list`, `apply mark` and `apply show` work and are covered by unit and integration tests at 100%"
+   ],
+   "estimate": 3,
+   "labels": [],
+   "dependsOn": [
+    "SRI-39",
+    "SRI-47",
+    "SRI-51"
+   ]
+  },
+  {
+   "key": "portal-server",
+   "title": "Local portal server: loopback-only, session token, CSRF, CSP, JSON API over tracker and profile",
+   "description": "Adds R37. A local web portal (`apply portal`) that is safe to run on the candidate's machine.\n\n- `node:http` server bound to 127.0.0.1 on a random free port. `apply portal` prints the URL and opens it. A random 256-bit session token is exchanged once via the URL for an HttpOnly, SameSite=Strict cookie. Every request needs the cookie, and mutating requests also need a CSRF header. The Host and Origin headers must be the loopback origin, which defends against DNS rebinding.\n- Strict CSP with no external scripts, fonts or CDNs; all assets are served from the repo.\n- JSON API: `GET /api/applications`, `GET /api/applications/:id`, `POST /api/applications/:id/status`, `GET/PUT /api/profile`, `GET/PUT /api/answers`, `POST /api/applications/:id/answers` and `POST /api/applications/:id/resume`. Screenshots are served through `GET /api/applications/:id/screenshots/:n`, with path-traversal protection limiting reads to that app's screenshot directory.\n- Logs stay PII-redacted (R24): request logs carry the route and status only.\n- Tests: unit tests for auth, CSRF, Host/Origin checks, traversal attempts and every API route; an integration test that starts the server and exercises it over HTTP.\n\nRefs: scope R24, R25, R37 (addendum).",
+   "acceptance": [
+    "The server listens on loopback only; requests without the session cookie, with a bad CSRF header or with a foreign Host/Origin are rejected",
+    "Path-traversal attempts on the screenshot route are refused",
+    "Every API route has unit and HTTP integration tests, at 100% coverage"
+   ],
+   "estimate": 5,
+   "labels": [],
+   "dependsOn": [
+    "tracker-model",
+    "SRI-32",
+    "SRI-29"
+   ]
+  },
+  {
+   "key": "portal-board",
+   "title": "Portal board UI: applications by status, detail timeline, screenshots and actions",
+   "description": "Adds R38. A board showing every job the candidate applied to and where it stands.\n\n- Board view: one column per lifecycle status, with a card per application (company, title, ATS, last update, a badge when it needs input). Filter by status, ATS and text; a table view toggle; counts per status.\n- Detail view: the event timeline (CLI, portal, mail and import events), step screenshots in a gallery, pending questions, the link to the job, and actions (mark status, resume the application, open the job page, withdraw).\n- Plain TypeScript and HTML with no framework and no build step, served by the portal server. Accessible: keyboard navigation and ARIA roles.\n- Tests: unit tests for view-model functions (grouping, filtering, badges); Playwright integration tests against the portal with a seeded tracker: the board renders the columns, a card opens its detail, marking a status moves the card, and a screenshot renders.\n\nRefs: scope R38 (addendum).",
+   "acceptance": [
+    "The board shows every tracked application in the right status column, with filters and counts",
+    "The detail view shows the timeline, screenshots and pending questions, and its actions update the tracker",
+    "Unit and Playwright integration tests cover the board, at 100% coverage of the view code"
+   ],
+   "estimate": 5,
+   "labels": [],
+   "dependsOn": [
+    "portal-server"
+   ]
+  },
+  {
+   "key": "portal-profile",
+   "title": "Portal profile and answers editor that feeds pending applications",
+   "description": "Adds R39. A place to keep the profile and the answers bank up to date, and to unblock applications from the portal.\n\n- Profile editor: form sections for the profile schema v1 (person, contact, address, links, work authorization, experience and education repeaters, skills, voluntary). Validation is the same schema as the CLI. Saves are atomic, 0600, with a backup of the previous version.\n- Answers bank: list, search, edit and delete saved answers by normalized question key, showing which applications used each answer.\n- Pending questions: for an application in `needs-input`, answer each question in the portal. The answer is saved to the answers bank, and \"Resume\" runs `apply resume <appId>` as a background job with live status in the UI. One job runs at a time (R19).\n- When the profile changes, applications that are still open (not yet submitted) are flagged \"profile changed since fill\" with a one-click re-fill. Submitted applications are never changed.\n- The dummy profile can be loaded for testing; the UI shows a clear DRY-RUN banner.\n- Tests: unit tests for form-to-schema mapping, validation errors and answer-key normalization; Playwright tests: edit a field and save, a validation error is shown, answer a pending question and resume reaches review against the fixture ATS.\n\nRefs: scope R3, R11, R12, R39 (addendum).",
+   "acceptance": [
+    "Profile and answers edits validate, persist atomically with 0600 and never log values",
+    "Answering a pending question in the portal and pressing Resume drives a fixture application from needs-input to review",
+    "Unit and Playwright tests cover the editor and the resume flow, at 100%"
+   ],
+   "estimate": 5,
+   "labels": [],
+   "dependsOn": [
+    "portal-server",
+    "SRI-47"
+   ]
+  },
+  {
+   "key": "mail-providers",
+   "title": "Mail provider interface with Gmail (orca) and Outlook (Microsoft Graph) adapters",
+   "description": "Adds R40. Let the candidate use either Gmail or Outlook for verification codes and monitoring.\n\n- A `MailProvider` interface: `search(query: MailQuery)`, `read(ref)` and `id`. `MailQuery` is provider-neutral: senders, subject terms, since and limit.\n- Gmail adapter: move the existing SRI-34 reader onto the interface, still through `orca gmail search/read` (Orca's Google connector), with behaviour unchanged.\n- Outlook adapter: Orca has no Outlook connector, so use Microsoft Graph `GET /me/messages` with `$search`/`$filter`. Sign-in uses the OAuth 2.0 device-code flow (MSAL Node) with the delegated `Mail.Read` scope only. Tokens are kept in the macOS Keychain (R20); no client secret is needed (public client). `apply mail connect outlook` and `apply mail status` manage the connection.\n- Config: `mail.provider = gmail|outlook` in `~/.job-applier/config.json`, with Gmail as the default. Verification-code reading (R21/R22) works through either provider.\n- Security: read-only scopes, no sending, bodies never persisted or logged, sender allowlists still enforced.\n- Tests: unit tests for query translation per provider, the Graph client against a local fake Graph server, token refresh and expiry, and the Keychain fake; existing code-reader tests run against both adapters.\n\nRefs: scope R21, R22, R40 (addendum).",
+   "acceptance": [
+    "The code reader passes the same test suite on the Gmail and Outlook adapters",
+    "The Outlook adapter signs in with device code and Mail.Read only, stores tokens in the Keychain and refreshes them",
+    "Unit and fake-server integration tests at 100% coverage"
+   ],
+   "estimate": 5,
+   "labels": [],
+   "dependsOn": [
+    "SRI-34",
+    "SRI-38"
+   ]
+  },
+  {
+   "key": "mail-monitor",
+   "title": "Application email monitor: match ATS and recruiter mail to applications and update the board",
+   "description": "Adds R41. Keep the board current from the inbox without the candidate sorting mail by hand.\n\n- `apply mail watch` (and a portal toggle) polls the configured provider every 10 minutes while it runs, plus `apply mail sync` for a one-off pass. Queries are narrow: known ATS sender domains (greenhouse-mail.io, ashbyhq.com, myworkday.com, jobvite.com and similar, from config) plus company domains of tracked applications, since the oldest open application.\n- Matching: link a message to an application by sender domain, company name and job title or requisition ID in the subject. If nothing matches clearly, put it in an \"unmatched\" inbox in the portal for the candidate to assign.\n- Classification is deterministic, with no LLM: rule tables over the subject and the first 2 KB of plain text map messages to `confirmed`, `assessment`, `interview`, `rejected`, `offer` or `other`. Status only moves forward, and only to states the transition table allows. Ambiguous messages are suggested, not applied, and the candidate confirms in the portal.\n- Stored per event: message ref, date, class and the rule matched. Never the body, never links followed, never attachments downloaded.\n- Prompt-injection safe by construction: email text is only matched against regexes, never executed or passed to a model. Add tests with hostile content (hidden HTML, fake \"ignore previous instructions\", spoofed display names).\n- Tests: unit tests for the matcher, the classifier tables and transition gating; integration tests with fake providers delivering a sequence of confirmation, interview and rejection mail that moves board cards.\n\nRefs: scope R36, R41 (addendum).",
+   "acceptance": [
+    "Confirmation, interview, assessment and rejection fixtures update the matching application's status and timeline",
+    "Unmatched or ambiguous mail is never auto-applied; it appears for the candidate to assign or confirm",
+    "Hostile-content fixtures do not change behaviour; no bodies or links are stored; 100% coverage"
+   ],
+   "estimate": 5,
+   "labels": [],
+   "dependsOn": [
+    "mail-providers",
+    "tracker-model"
+   ]
+  },
+  {
+   "key": "linkedin-import",
+   "title": "LinkedIn data-export importer for profile seeding and applied-jobs history",
+   "description": "Adds R42. A LinkedIn \"connector\" that respects LinkedIn's rules: no login automation and no scraping [15][16]. Instead it uses the candidate's own LinkedIn data export (Settings \u2192 Data privacy \u2192 Get a copy of your data).\n\n- `apply import linkedin <export.zip|dir>`: parse the CSVs present (Profile, Positions, Education, Skills, Email Addresses, PhoneNumbers and, if included, Job Applications or Saved Jobs). Tolerate missing files and column-name variants.\n- Profile seeding: build a proposed profile diff (new or changed experience, education, skills, links). Show it in the CLI and in the portal profile editor, and apply only what the candidate accepts.\n- Applied-jobs history: create tracker entries with status `applied-elsewhere` (source `import`), deduplicated against existing applications by company and title.\n- The export never enters the repo. It is read in place or copied under `~/.job-applier/imports/` (0700) and can be deleted afterwards (`apply import prune`).\n- LinkedIn job links in the tracker keep using the public-page resolver (R5).\n- Tests: unit tests with synthetic CSV fixtures (fictional data, PII scan passes) for each file and its variants, diff generation and dedup; an integration test that imports a synthetic export and checks the portal shows the proposed diff and the imported applications.\n\nRefs: scope R5, R42 (addendum).",
+   "acceptance": [
+    "A synthetic LinkedIn export produces a correct profile diff, applied only after acceptance",
+    "Job applications in the export appear on the board as applied-elsewhere, without duplicates",
+    "Fixtures are synthetic and pass the PII scan; 100% coverage"
+   ],
+   "estimate": 3,
+   "labels": [],
+   "dependsOn": [
+    "tracker-model",
+    "portal-profile",
+    "SRI-32"
+   ]
+  },
+  {
+   "key": "test-traceability",
+   "title": "Requirement-to-test traceability: every requirement has unit and integration tests",
+   "description": "Adds R43. Make sure every requirement is tested, and keep it that way.\n\n- Tag tests with requirement IDs in their titles (for example `[R15] refuses submit on non-loopback origin`). `npm run test:matrix` builds `docs/test-matrix.md`: requirement \u2192 unit tests and integration/e2e tests, from the Vitest JSON reporter.\n- CI fails if any requirement R1\u2013R43 lacks at least one unit test and one integration test (Chromium against fixtures, the HTTP portal or the mock ATS). Requirements that only manual QA can cover are listed in a small allowlist with a reason, for example live-site dry runs (R31) and the owned-board submit (R33).\n- Fill every gap found: add the missing unit and integration tests across the CLI, drivers, portal, mail and import code.\n- Keep 100% per-file coverage and the PII scan green.\n\nRefs: scope R29, R43 (addendum).",
+   "acceptance": [
+    "`docs/test-matrix.md` is generated and shows unit and integration tests for every requirement, except allowlisted manual-QA items",
+    "CI fails when a requirement loses its tests (proven by a test of the matrix script)",
+    "All gaps found are filled; coverage stays at 100% per file"
+   ],
+   "estimate": 5,
+   "labels": [],
+   "dependsOn": [
+    "portal-board",
+    "portal-profile",
+    "mail-monitor",
+    "linkedin-import",
+    "SRI-63"
+   ]
+  }
+ ]
+}

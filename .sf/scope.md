@@ -313,6 +313,30 @@ Each milestone becomes one plan stage. Every ticket ships with tests and keeps 1
 
 *Acceptance:* each link ends in its expected status: Ashby, Jobvite and Greenhouse at `review`; hackajob at `blocked:login-required`; both Workday links at `blocked:account-required` (or `review` if guest apply exists). There are no submit, create-account or verification-email actions in the logs. The QA report contains statuses and local paths only, with no PII.
 
+## Addendum 2026-12-12: real-apply testing and the final QA loop
+
+The candidate asked for full real-apply testing. To keep fake applications out of real employers' pipelines, real submission is tested only where nothing reaches an employer, or with the candidate's real profile and consent [4][5].
+
+- **R32: local mock ATS end to end.** A loopback-only mock of all four ATS flows accepts real submit, account creation and verification codes. The dummy profile may perform guarded actions only on that loopback origin, which is hard-coded and tested. In the opt-in variant, the code email is self-sent to the candidate's Gmail and read through the normal reader (R21).
+- **R33: candidate-owned job board.** A real submission goes to a Greenhouse or Ashby test job the candidate owns, using a test identity whose email is the candidate's own Gmail with plus-addressing. The profile is bound to that board and refused anywhere else.
+- **R34: guided real application.** The candidate's real profile is used on a job they choose. They answer the questions themselves and confirm the submit explicitly (R17).
+- **R35: final QA loop.** When every ticket is done, final QA runs four checks:
+  1. dry runs on the six author links (R31);
+  2. `npm run e2e:mock`;
+  3. the owned-board submit;
+  4. the real-profile application, if the candidate consents.
+
+  Each defect becomes a ticket (replan). The project runs again and QA repeats until a full pass finds no defects. The final summary, with step screenshots, statuses and local paths but no PII, is posted to the summary ticket.
+- **R36: application tracker.** It covers the lifecycle `draft → needs-input → blocked → at-review → submitted → confirmed → assessment → interview → offer | rejected | withdrawn` (plus `applied-elsewhere`), with an event timeline, `apply list`, `apply mark` and `apply show`.
+- **R37: local portal (`apply portal`).** It is loopback-only, with a session token and HttpOnly cookie, CSRF protection, Host/Origin checks against DNS rebinding, a strict CSP with no external assets, a JSON API over the tracker and profile, and path-traversal-safe screenshot serving.
+- **R38: board.** Applications are grouped by status, with filters and counts. A detail page shows the timeline, screenshots, pending questions and actions.
+- **R39: profile and answers editor.** It validates edits against the v1 schema with atomic 0600 saves. The candidate can answer pending questions and resume applications from the portal, and open applications are flagged when the profile changes. Submitted applications are never changed.
+- **R40: mail providers.** Gmail goes through Orca's Google connector. Outlook goes through Microsoft Graph with the device-code flow, the `Mail.Read` scope only and tokens in the Keychain. Orca has no Outlook connector.
+- **R41: email monitor.** Narrow polling matches ATS and recruiter mail to applications. A deterministic rule-based classifier (confirmation, assessment, interview, rejection, offer) only moves a status forward. Ambiguous mail goes to the candidate. Bodies and links are never stored or followed, and hostile-content tests guard against prompt injection [28][29].
+- **R42: LinkedIn connector.** It imports the candidate's own LinkedIn data export to seed the profile (as a diff the candidate accepts) and the applied-jobs history. There is no LinkedIn login automation and no scraping [15][16][17].
+- **R43: test traceability.** Every requirement has tagged unit and integration tests. A generated `docs/test-matrix.md` and a CI gate enforce this, with manual-QA-only items allowlisted.
+- **Not allowed:** dummy or fictional identities, throwaway-email accounts, or submissions on real employers' postings or Workday tenants.
+
 ## References
 
 [1] Greenhouse Job Board API — https://developers.greenhouse.io/job-board.html
