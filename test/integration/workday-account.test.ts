@@ -354,6 +354,15 @@ describe('a live run', () => {
     expect(saved.size).toBe(1);
   });
 
+  it('claims no verification when Create Account gets no answer in time', async () => {
+    const { account, saved } = liveAccount();
+    const page = await open();
+    const { results } = await drive(runContext(page, 'live', { account, guard: skippingGuard(3) }));
+    expect(detailOf(results)).toContain('got no answer in time');
+    expect(account.verificationEmail).not.toHaveBeenCalled();
+    expect(saved.size).toBe(1);
+  });
+
   it('gives the saved password to no page that left the tenant', async () => {
     const page = await open();
     const { account, saved } = liveAccount('Saved-Pass-1!');

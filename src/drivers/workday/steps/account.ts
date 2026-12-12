@@ -195,6 +195,12 @@ async function createAccount(context: StepContext, creating: boolean, account: A
       `"job-applier:${tenantHost}" and create it yourself.`,
     );
   }
+  if (answer === 'none') {
+    return blocked(
+      `Create Account on ${tenantHost} got no answer in time. Check the browser window: if the account exists, ` +
+      `sign in there and run again. The generated password stays in the Keychain item "job-applier:${tenantHost}".`,
+    );
+  }
   // Q5: a verification link is the candidate's to open; only who sent it and what it is about is shown.
   const found = await account.verificationEmail(since);
   return blocked(found.kind === 'link'
