@@ -4,7 +4,7 @@ import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Frame, Locator, Page } from 'playwright';
 import { GuardStop } from '../../browser/guard.ts';
-import { getProfileValue, matchQuestion } from '../../fill/match/index.ts';
+import { getProfileValue, matchOption, matchQuestion } from '../../fill/match/index.ts';
 import { normalize, readOptions } from '../../fill/primitives/core.ts';
 import {
   choiceLabel, fillCombobox, fillFile, fillLocation, fillRadio, fillSelect, fillText, type FillContext,
@@ -24,6 +24,8 @@ export const sections = {
    * style), so it is not listed.
    */
   voluntary: '#eeoc_fields > .field:visible, #demographic_questions > .field:visible',
+  /** The same, revealed or not: a question hidden behind another's answer is still on the page. */
+  allVoluntary: '#eeoc_fields > .field, #demographic_questions > .field',
 } as const;
 
 export type Control =
@@ -72,8 +74,9 @@ export async function scan(page: Page | Frame, selector: string, groups = false)
   const blocks: Block[] = [];
   for (const root of await page.locator(selector).all()) {
     // The heading span, a group's legend or the label, whichever comes first; a block without
-    // any falls back to its own first line of text.
-    const caption = root.locator(':scope > span, legend, label').first();
+    // any falls back to its own first line of text. A label wrapping a choice is that choice's
+    // name, never the question.
+    const caption = root.locator(':scope > span, legend, label:not(:has(input))').first();
     const text = normalize((await caption.count() > 0 ? await caption.innerText() : await root.innerText()).split('\n')[0]!);
     const label = text.replace(/\s*\*$/, '');
     // A trailing asterisk, or the control's own required flag.
@@ -115,7 +118,8 @@ async function valueFor({ label, key, control }: Block, profile: Profile): Promi
 
 const pendingTypes: Record<Exclude<Control, 'unsupported'>, PendingQuestion['type']> = {
   text: 'text', textarea: 'textarea', select: 'select', combobox: 'select', location: 'text', file: 'file',
-  radio: 'radio', checkboxes: 'checkbox',
+  // One box is ticked, like a radio, so the answer saved for it is one choice rather than a list.
+  radio: 'radio', checkboxes: 'radio',
 };
 
 /**
@@ -166,8 +170,18 @@ export async function fillBlock(ctx: FillContext, block: Block, profile: Profile
     case 'select': return done(await fillSelect(ctx, { key, select: input, value }));
     case 'radio': return done(await fillRadio(ctx, { key, radios: root.locator(inputs.radio), value }));
     // One box, chosen like a radio: the one whose own name is the answer (a decline option, or the
-    // person's own words), read again once ticked.
-    case 'checkboxes': return done(await fillRadio(ctx, { key, radios: root.locator(inputs.checkboxes), value }));
+    // person's own words), read again once ticked. Any other box ticked before (by the person, or
+    // on a page filled earlier) is cleared first, so the form never carries two answers.
+    case 'checkboxes': {
+      const boxes = root.locator(inputs.checkboxes);
+      const match = matchOption(value, await optionsOf(ctx, block) as string[]);
+      if (match.kind === 'option') {
+        for (const [index, box] of (await boxes.all()).entries()) {
+          if (index !== match.index && await box.isChecked()) await ctx.guard(box, { kind: 'setChecked', checked: false });
+        }
+      }
+      return done(await fillRadio(ctx, { key, radios: boxes, value }));
+    }
     case 'combobox':
       return done(await fillCombobox(ctx, {
         key, input, listbox: root.locator('[role=listbox]'), selected: root.locator('.select__single-value'),

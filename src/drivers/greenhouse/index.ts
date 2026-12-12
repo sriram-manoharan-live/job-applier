@@ -50,7 +50,7 @@ function missing(ctx: RunContext, blocks: Block[], step: string): FieldStatus[] 
  * again after each answer rather than trusting positions found before it. A block is known by its
  * label (and which repeat of it it is), so neither a reveal nor a repeated label hides a question.
  */
-async function fillVoluntary(ctx: RunContext, pending: PendingQuestion[]) {
+async function fillVoluntary(ctx: RunContext, pending: PendingQuestion[]): Promise<FieldStatus[]> {
   const seen = new Set<string>();
   const all = { blocks: [] as Block[], fields: [] as FieldStatus[] };
   for (;;) {
@@ -63,7 +63,7 @@ async function fillVoluntary(ctx: RunContext, pending: PendingQuestion[]) {
       return `${key}#${repeat}`;
     });
     const index = ids.findIndex((id) => !seen.has(id));
-    if (index < 0) return all;
+    if (index < 0) return all.fields;
     const block = blocks[index]!;
     seen.add(ids[index]!);
     // The same question asked twice (in both sections, say) is answered once and the repeat is
@@ -93,12 +93,12 @@ async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
   yield { kind: 'filled', step: 'location', fields: await fillAll(ctx, 'location', main.filter((b) => b.control === 'location'), pending) };
   const fields = await fillAll(ctx, 'questions', questions, pending);
   const voluntary = await fillVoluntary(ctx, pending);
-  fields.push(...missing(ctx, [...main, ...questions, ...voluntary.blocks], 'questions'));
+  fields.push(...missing(ctx, [...main, ...questions, ...await scan(root, sections.allVoluntary)], 'questions'));
   // One prompt lists every missing answer, including self-identification questions.
   if (pending.length > 0) yield { kind: 'needs-input', step: 'questions', questions: pending };
   else {
     yield { kind: 'filled', step: 'questions', fields };
-    yield { kind: 'filled', step: 'eeo', fields: voluntary.fields };
+    yield { kind: 'filled', step: 'eeo', fields: voluntary };
     // Never clicks Submit: the person reviews the form and submits it themselves.
     yield { kind: 'review', step: 'review' };
   }

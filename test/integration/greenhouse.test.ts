@@ -14,6 +14,7 @@ import { detect } from '../../src/detect/index.ts';
 import driver from '../../src/drivers/greenhouse/index.ts';
 import { loadDriver } from '../../src/drivers/registry.ts';
 import type { EngineDeps } from '../../src/engine/run.ts';
+import { checkAnswer } from '../../src/engine/answers.ts';
 import { greenhouseHints } from '../../src/metadata/greenhouse.ts';
 import { resolve } from '../../src/resolve/index.ts';
 import type { HttpClient } from '../../src/net/index.ts';
@@ -448,7 +449,7 @@ describe('Greenhouse self-identification questions', () => {
     expect(await model(page)).not.toHaveProperty('gender_identity');
   });
 
-  it('asks for a required question that no profile value answers, together with the others', async () => {
+  it('asks for a required question that no profile value answers, together with the others, and fills the answers given', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
     await page.locator('#demographic_questions').evaluate((block) => block.insertAdjacentHTML('beforeend',
       '<div class="field"><span>Preferred contact method *</span>' +
@@ -457,24 +458,58 @@ describe('Greenhouse self-identification questions', () => {
       // A title written as a label is not one of the choices.
       '<div class="field"><label>Which communities do you belong to? *</label>' +
       '<label><input type="checkbox" name="communities" value="1"> Alpha</label>' +
-      '<label><input type="checkbox" name="communities" value="2"> Beta</label></div>'));
-    const results = await runSteps({ page, guard: dryRunGuard(), profile: await loadedProfile() });
-    expect(results.at(-1)).toEqual({
-      kind: 'needs-input', step: 'questions',
-      questions: [
-        { key: 'preferred contact method', label: 'Preferred contact method', type: 'radio', required: true, options: ['Email', 'Phone'] },
-        { key: 'which communities do you belong to', label: 'Which communities do you belong to?', type: 'checkbox', required: true, options: ['Alpha', 'Beta'] },
-      ],
-    });
+      '<label><input type="checkbox" name="communities" value="2"> Beta</label></div>' +
+      // A plain yes/no is not the EEO veteran question: the profile's sentence does not answer it.
+      '<div class="field"><span>Are you a veteran? *</span>' +
+      '<label><input type="radio" name="veteran_yes_no" value="1"> Yes</label>' +
+      '<label><input type="radio" name="veteran_yes_no" value="2"> No</label></div>'));
+    const profile = await voluntaryProfile({ veteran: 'I am not a protected veteran' });
+    const results = await runSteps({ page, guard: dryRunGuard(), profile });
+    const questions = [
+      { key: 'preferred contact method', label: 'Preferred contact method', type: 'radio', required: true, options: ['Email', 'Phone'] },
+      // One box is ticked, so one choice is asked for, not a list.
+      { key: 'which communities do you belong to', label: 'Which communities do you belong to?', type: 'radio', required: true, options: ['Alpha', 'Beta'] },
+      { key: 'are you a veteran', label: 'Are you a veteran?', type: 'radio', required: true, options: ['Yes', 'No'] },
+    ] as const;
+    expect(results.at(-1)).toEqual({ kind: 'needs-input', step: 'questions', questions });
+    // The answers the person gives are saved as one choice each, and fill the form on resume.
+    const answers: Record<string, unknown> = {};
+    for (const [question, answer] of [[questions[0], 'Phone'], [questions[1], 'Beta'], [questions[2], 'No']] as const) {
+      answers[question.key] = await checkAnswer({ ...question, options: [...question.options] }, answer);
+    }
+    expect(answers).toEqual({ 'preferred contact method': 'Phone', 'which communities do you belong to': 'Beta', 'are you a veteran': 'No' });
+    const resumed = await runSteps({ page, guard: dryRunGuard(), profile: { ...profile, answers: { ...profile.answers, ...answers } } as typeof profile });
+    expect(resumed.at(-1)).toEqual({ kind: 'review', step: 'review' });
+    const checked = (name: string) => page.locator(`input[name=${name}]:checked`).evaluateAll((boxes) =>
+      boxes.map((box) => (box as unknown as { value: string }).value));
+    expect([await checked('contact'), await checked('communities'), await checked('veteran_yes_no')]).toEqual([['2'], ['2'], ['2']]);
+  });
+
+  it('clears a box ticked before, so a checkbox question carries one answer', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    await page.locator('input[name=gender_identity][value="2"]').check();
+    await runSteps({ page, guard: dryRunGuard(), profile: await voluntaryProfile({ gender: 'Female' }) });
+    expect(await page.locator('input[name=gender_identity]:checked').evaluateAll((boxes) =>
+      boxes.map((box) => (box as unknown as { value: string }).value))).toEqual(['1']);
+  });
+
+  it('does not flag an expected question the form keeps hidden as missing', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    const withHints = { ...hints(), expectedQuestions: [{ label: 'Race', required: true, source: 'compliance' as const }] };
+    const results = await runSteps({ page, guard: dryRunGuard(), profile: await voluntaryProfile({ hispanicLatino: 'Decline' }), hints: withHints });
+    const questions = results.find((result) => result.kind === 'filled' && result.step === 'questions');
+    expect(questions?.kind === 'filled' && questions.fields.map((field) => field.key)).not.toContain('race');
+    expect(await page.locator('#race-field').isVisible()).toBe(false);
   });
 
   it('reads each choice by its own name, takes a legend as the question, and skips hidden and repeated questions', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
     await page.locator('#demographic_questions').evaluate((block) => block.insertAdjacentHTML('beforeend',
-      '<div class="field"><label>Are you a veteran?</label>' +
+      // A title in a plain paragraph: the first choice's label is not taken as the question.
+      '<div class="field"><p>Protected veteran status</p>' +
       '<label><input type="checkbox" name="veteran_check" value="1"> Yes</label>' +
       '<label><input type="checkbox" name="veteran_check" value="2"> No</label></div>' +
-      '<fieldset class="field"><legend>Do you have a disability?</legend>' +
+      '<fieldset class="field"><legend>Voluntary self-identification of disability</legend>' +
       '<label><input type="radio" name="disability_check" value="1"> Yes</label>' +
       '<label><input type="radio" name="disability_check" value="2"> No</label></fieldset>' +
       '<div class="field" style="display:none"><span>Hidden follow-up *</span><input type="text" id="hidden_follow_up"></div>' +
@@ -493,8 +528,8 @@ describe('Greenhouse self-identification questions', () => {
     const fields = eeo?.kind === 'filled' ? eeo.fields : [];
     expect(fields.map((field) => field.key)).not.toContain('hidden follow up');
     expect(fields).toEqual(expect.arrayContaining([
-      expect.objectContaining({ key: 'are you a veteran', status: 'filled' }),
-      expect.objectContaining({ key: 'do you have a disability', status: 'filled' }),
+      expect.objectContaining({ key: 'protected veteran status', status: 'filled' }),
+      expect.objectContaining({ key: 'voluntary self identification of disability', status: 'filled' }),
       expect.objectContaining({ key: 'gender', status: 'skipped', reason: 'duplicate question' }),
     ]));
     expect(fields.filter((field) => field.key === 'gender').map((field) => field.status)).toEqual(['filled', 'skipped']);
