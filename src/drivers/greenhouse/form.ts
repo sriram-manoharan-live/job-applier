@@ -1,0 +1,159 @@
+// The hosted Greenhouse form: finding its fields and filling one. Every selector lives here,
+// so a captured page (R30) can correct them in one place.
+import { access, stat } from 'node:fs/promises';
+import path from 'node:path';
+import type { Frame, Locator, Page } from 'playwright';
+import { GuardStop } from '../../browser/guard.ts';
+import { getProfileValue, matchQuestion } from '../../fill/match/index.ts';
+import { normalize, readOptions } from '../../fill/primitives/core.ts';
+import {
+  fillCombobox, fillFile, fillLocation, fillSelect, fillText, type FillContext,
+} from '../../fill/primitives/index.ts';
+import { normalizeQuestionKey } from '../../profile/normalize.ts';
+import type { Profile } from '../../profile/schema.ts';
+import type { FieldStatus, PendingQuestion } from '../../types.ts';
+
+export const sections = {
+  /** Name, contact, location, resume and links. */
+  main: '#main_fields > .field',
+  /** Custom questions. The voluntary self-identification block is left to the EEO ticket. */
+  questions: '#custom_fields > .field',
+} as const;
+
+export type Control = 'text' | 'textarea' | 'select' | 'combobox' | 'location' | 'file' | 'unsupported';
+
+export interface Block {
+  /** The page's label without its required marker. */
+  label: string;
+  /** Normalized label: the question key. */
+  key: string;
+  required: boolean;
+  control: Control;
+  root: Locator;
+}
+
+const inputs: Record<Exclude<Control, 'unsupported'>, string> = {
+  // Text-like inputs, but not a picker's search box (a phone number's country select).
+  text: ':is(input[type=text], input[type=email], input[type=tel], input[type=url], input[type=number], input:not([type])):not([role=combobox])',
+  textarea: 'textarea',
+  select: 'select',
+  combobox: 'input[role=combobox]',
+  location: 'input[role=combobox]',
+  file: 'input[type=file]',
+};
+
+async function controlOf(root: Locator): Promise<Control> {
+  const has = async (selector: string) => await root.locator(selector).count() > 0;
+  if (await has(inputs.file)) return 'file';
+  const combobox = await has(inputs.combobox);
+  if (combobox && await has('input[name*=latitude i]')) return 'location';
+  // The field's own input wins over a picker beside it, such as a phone number's country code.
+  if (await has(inputs.text)) return 'text';
+  if (combobox) return 'combobox';
+  if (await has(inputs.select)) return 'select';
+  if (await has(inputs.textarea)) return 'textarea';
+  return 'unsupported';
+}
+
+/** Every field of a section, in page order. */
+export async function scan(page: Page | Frame, selector: string): Promise<Block[]> {
+  const blocks: Block[] = [];
+  for (const root of await page.locator(selector).all()) {
+    // A block without a label or heading span falls back to its own first line of text.
+    const caption = root.locator(':scope > span, label').first();
+    const text = normalize((await caption.count() > 0 ? await caption.innerText() : await root.innerText()).split('\n')[0]!);
+    const label = text.replace(/\s*\*$/, '');
+    // A trailing asterisk, or the control's own required flag.
+    const required = label !== text || await root.locator('[aria-required=true], [required]').count() > 0;
+    blocks.push({ label, key: normalizeQuestionKey(label), required, control: await controlOf(root), root });
+  }
+  return blocks;
+}
+
+export type Filled = { status: FieldStatus } | { pending: PendingQuestion };
+
+const asText = (value: string | boolean): string => typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value;
+
+/**
+ * The resume file, if it exists: the loader's `resumePath` (relative to the profile, defaulting
+ * to resume.pdf there), else `resume` as given.
+ */
+async function resumeFile(profile: Profile & { resumePath?: string }): Promise<string | undefined> {
+  const file = profile.resumePath ?? (profile.resume && path.resolve(profile.resume));
+  return file && await access(file).then(() => file, () => undefined);
+}
+
+/** What the profile says to enter: a mapped profile value or a saved answer; the resume for the resume upload. */
+async function valueFor({ label, key, control }: Block, profile: Profile): Promise<string | boolean | undefined> {
+  const match = matchQuestion(label, profile);
+  const found = match.kind === 'path' ? getProfileValue(profile, match.path)
+    : match.kind === 'answer' ? profile.answers[match.answerKey] : undefined;
+  if (control === 'file') {
+    // A saved answer is a path the person gave for this very upload; only the resume upload itself
+    // gets the profile's resume, never another attachment that merely mentions one.
+    // Only a person's saved answer, never a value mapped from the profile, and only a regular file.
+    if (match.kind === 'answer' && typeof found === 'string') {
+      return await stat(found).then((info) => info.isFile() ? found : undefined, () => undefined);
+    }
+    return /^(resume|cv|resume cv|cv resume)$/.test(key) ? await resumeFile(profile) : undefined;
+  }
+  return typeof found === 'string' || typeof found === 'boolean' ? found : undefined;
+}
+
+const pendingTypes: Record<Exclude<Control, 'unsupported'>, PendingQuestion['type']> = {
+  text: 'text', textarea: 'textarea', select: 'select', combobox: 'select', location: 'text', file: 'file',
+};
+
+/**
+ * The choices a person can answer with: native options, or what a react-select lists once its
+ * options have loaded. A list that cannot be read leaves the question without choices.
+ */
+async function optionsOf(ctx: FillContext, { root, control }: Block): Promise<string[] | undefined> {
+  if (control === 'select') return await root.locator('option:not([value=""])').allInnerTexts();
+  if (control !== 'combobox') return undefined;
+  const input = root.locator(inputs.combobox);
+  try {
+    await ctx.guard(input, { kind: 'click' });
+    const options = await readOptions(ctx, root.locator('[role=listbox]'));
+    await ctx.guard(input, { kind: 'press', key: 'Escape' });
+    return options.length > 0 ? options : undefined;
+  } catch (error) {
+    if (error instanceof GuardStop && error.actionClass !== 'safe') throw error;
+    return undefined;
+  }
+}
+
+export async function fillBlock(ctx: FillContext, block: Block, profile: Profile): Promise<Filled> {
+  const { key, label, control, required, root } = block;
+  const done = (status: FieldStatus): Filled => ({ status: { ...status, label } });
+  if (control === 'unsupported') {
+    // A required field the driver cannot fill must stand out in the review, not pass as skipped.
+    return done(required
+      ? { key, step: ctx.step, status: 'mismatch', reason: 'required control not supported' }
+      : { key, step: ctx.step, status: 'skipped', reason: 'unsupported control' });
+  }
+  const value = await valueFor(block, profile);
+  if (value === undefined) {
+    if (!required) return done({ key, step: ctx.step, status: 'skipped', reason: 'no answer' });
+    const options = await optionsOf(ctx, block);
+    return { pending: { key, label, type: pendingTypes[control], required, ...(options && { options }) } };
+  }
+  const input = root.locator(inputs[control]).first();
+  switch (control) {
+    case 'file':
+      // Greenhouse clears the input once it takes the file: only the shown name confirms it.
+      return done(await fillFile(ctx, { key, input, file: String(value), confirmation: root.locator('.filename') }));
+    case 'select': return done(await fillSelect(ctx, { key, select: input, value }));
+    case 'combobox':
+      return done(await fillCombobox(ctx, {
+        key, input, listbox: root.locator('[role=listbox]'), selected: root.locator('.select__single-value'),
+        value: asText(value),
+      }));
+    case 'location':
+      return done(await fillLocation(ctx, {
+        key, input, listbox: root.locator('[role=listbox]'), value: asText(value),
+        latitude: root.locator('input[name*=latitude i]'), longitude: root.locator('input[name*=longitude i]'),
+      }));
+    default: return done(await fillText(ctx, { key, input, value: asText(value) }));
+  }
+}
