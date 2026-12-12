@@ -1,7 +1,7 @@
 import type { Page } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
 import { createActionGuard, GuardStop } from '../../src/browser/guard.ts';
-import { StepMarkerMissing, StepNotImplemented } from '../../src/drivers/workday/errors.ts';
+import { StepMarkerMissing } from '../../src/drivers/workday/errors.ts';
 import { createWorkdayDriver, dangerousActions } from '../../src/drivers/workday/index.ts';
 import { advance, currentStep, walk } from '../../src/drivers/workday/navigator.ts';
 import { byId, common, locate, locateAll } from '../../src/drivers/workday/selectors.ts';
@@ -80,11 +80,11 @@ describe('My Information from the signed-in fixture', () => {
       email: 'taylor@example.com', 'phone-device-type': 'Mobile', 'phone-number': '555-0142',
     });
     expect(await clicks(page)).toEqual(['next', 'next']);
-    // It advanced through My Experience (nothing to fill, no resume) and stops loudly at the next stub.
+    // It advanced through My Experience (nothing to fill, no resume) and asks at Application Questions, which has no answers.
     expect(await locate(page, byId('applyFlowPrimaryQuestionsPage')).isVisible()).toBe(true);
-    expect(kinds(results)).toEqual(['filled', 'filled']);
-    expect(error).toBeInstanceOf(StepNotImplemented);
-    expect((error as Error).message).toBe('Workday step not implemented: application-questions');
+    expect(kinds(results)).toEqual(['filled', 'filled', 'needs-input']);
+    expect(results[2]).toMatchObject({ kind: 'needs-input', step: 'application-questions' });
+    expect(error).toBeUndefined();
   });
 
   it('asks for what the page requires and the profile cannot answer, and clicks nothing', async () => {
@@ -157,7 +157,7 @@ describe('reading the page', () => {
     await page.setContent(`<section data-automation-id="applyFlowMyInfoPage">x</section>
       <button data-automation-id="bottom-navigation-next-button" onclick="
         document.querySelector('section').insertAdjacentHTML('beforeend', '<div data-automation-id=errorMessage hidden>Template</div>');
-        setTimeout(() => document.querySelector('section').remove(), 200)">Save and Continue</button>`);
+        setTimeout(() => document.querySelector('section').remove(), 700)">Save and Continue</button>`);
     expect(await advance(page, { name: 'my-information', order: 1, marker: byId('applyFlowMyInfoPage'), selectors: {}, fill: async () => ({ fields: [] }) },
       { guard: guardFor(), step: 'navigation', timeoutMs: 1_000 })).toEqual({ kind: 'advanced' });
   });
@@ -188,11 +188,12 @@ describe('validation after Next', () => {
   it('fixes a field the page cleared and advances again', async () => {
     const page = await open('?inject=phone-number');
     const { results, error } = await drive(driver, runContext(page));
-    expect(kinds(results)).toEqual(['filled', 'filled', 'filled']);
+    expect(kinds(results)).toEqual(['filled', 'filled', 'filled', 'needs-input']);
     expect(results.slice(0, 2).every((result) => result.kind === 'filled' && result.fields.every((f) => f.status === 'filled'))).toBe(true);
     expect((await model(page))['phone-number']).toBe('555-0142');
     expect(await clicks(page)).toEqual(['next', 'next', 'next']);
-    expect(error).toBeInstanceOf(StepNotImplemented);
+    expect(results[3]).toMatchObject({ kind: 'needs-input', step: 'application-questions' });
+    expect(error).toBeUndefined();
   });
 
   it('reports an error it cannot fix and stops at review on that step', async () => {

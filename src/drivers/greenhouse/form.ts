@@ -4,10 +4,10 @@ import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Frame, Locator, Page } from 'playwright';
 import { GuardStop } from '../../browser/guard.ts';
-import { getProfileValue, matchQuestion } from '../../fill/match/index.ts';
+import { getProfileValue, matchOption, matchQuestion } from '../../fill/match/index.ts';
 import { normalize, readOptions } from '../../fill/primitives/core.ts';
 import {
-  fillCombobox, fillFile, fillLocation, fillSelect, fillText, type FillContext,
+  choiceLabel, fillCombobox, fillFile, fillLocation, fillRadio, fillSelect, fillText, type FillContext,
 } from '../../fill/primitives/index.ts';
 import { normalizeQuestionKey } from '../../profile/normalize.ts';
 import type { Profile } from '../../profile/schema.ts';
@@ -16,11 +16,20 @@ import type { FieldStatus, PendingQuestion } from '../../types.ts';
 export const sections = {
   /** Name, contact, location, resume and links. */
   main: '#main_fields > .field',
-  /** Custom questions. The voluntary self-identification block is left to the EEO ticket. */
+  /** Custom questions. */
   questions: '#custom_fields > .field',
+  /**
+   * Voluntary self-identification (gender, ethnicity, race, veteran, disability) and the newer
+   * demographic questions. A question the form has not revealed yet is hidden (by attribute or by
+   * style), so it is not listed.
+   */
+  voluntary: '#eeoc_fields > .field:visible, #demographic_questions > .field:visible',
+  /** The same, revealed or not: a question hidden behind another's answer is still on the page. */
+  allVoluntary: '#eeoc_fields > .field, #demographic_questions > .field',
 } as const;
 
-export type Control = 'text' | 'textarea' | 'select' | 'combobox' | 'location' | 'file' | 'unsupported';
+export type Control =
+  'text' | 'textarea' | 'select' | 'combobox' | 'location' | 'file' | 'radio' | 'checkboxes' | 'unsupported';
 
 export interface Block {
   /** The page's label without its required marker. */
@@ -40,11 +49,16 @@ const inputs: Record<Exclude<Control, 'unsupported'>, string> = {
   combobox: 'input[role=combobox]',
   location: 'input[role=combobox]',
   file: 'input[type=file]',
+  radio: 'input[type=radio]',
+  checkboxes: 'input[type=checkbox]',
 };
 
-async function controlOf(root: Locator): Promise<Control> {
+async function controlOf(root: Locator, groups: boolean): Promise<Control> {
   const has = async (selector: string) => await root.locator(selector).count() > 0;
   if (await has(inputs.file)) return 'file';
+  // Only the self-identification questions are answered with choices from a group.
+  if (groups && await has(inputs.radio)) return 'radio';
+  if (groups && await has(inputs.checkboxes)) return 'checkboxes';
   const combobox = await has(inputs.combobox);
   if (combobox && await has('input[name*=latitude i]')) return 'location';
   // The field's own input wins over a picker beside it, such as a phone number's country code.
@@ -55,17 +69,29 @@ async function controlOf(root: Locator): Promise<Control> {
   return 'unsupported';
 }
 
+/**
+ * The heading span, a group's legend or the label, whichever comes first. A label that names a
+ * radio or checkbox (wrapping it, or pointing at it by `for`) is that choice's name, not the question.
+ */
+async function captionOf(root: Locator): Promise<Locator | undefined> {
+  for (const candidate of await root.locator(':scope > span, legend, label:not(:has(input))').all()) {
+    const target = await candidate.getAttribute('for');
+    if (!target || await root.locator(`:is(${inputs.radio}, ${inputs.checkboxes})[id="${target}"]`).count() === 0) return candidate;
+  }
+  return undefined;
+}
+
 /** Every field of a section, in page order. */
-export async function scan(page: Page | Frame, selector: string): Promise<Block[]> {
+export async function scan(page: Page | Frame, selector: string, groups = false): Promise<Block[]> {
   const blocks: Block[] = [];
   for (const root of await page.locator(selector).all()) {
-    // A block without a label or heading span falls back to its own first line of text.
-    const caption = root.locator(':scope > span, label').first();
-    const text = normalize((await caption.count() > 0 ? await caption.innerText() : await root.innerText()).split('\n')[0]!);
+    // A block without a caption falls back to its own first line of text.
+    const caption = await captionOf(root);
+    const text = normalize((caption ? await caption.innerText() : await root.innerText()).split('\n')[0]!);
     const label = text.replace(/\s*\*$/, '');
     // A trailing asterisk, or the control's own required flag.
     const required = label !== text || await root.locator('[aria-required=true], [required]').count() > 0;
-    blocks.push({ label, key: normalizeQuestionKey(label), required, control: await controlOf(root), root });
+    blocks.push({ label, key: normalizeQuestionKey(label), required, control: await controlOf(root, groups), root });
   }
   return blocks;
 }
@@ -102,6 +128,8 @@ async function valueFor({ label, key, control }: Block, profile: Profile): Promi
 
 const pendingTypes: Record<Exclude<Control, 'unsupported'>, PendingQuestion['type']> = {
   text: 'text', textarea: 'textarea', select: 'select', combobox: 'select', location: 'text', file: 'file',
+  // One box is ticked, like a radio, so the answer saved for it is one choice rather than a list.
+  radio: 'radio', checkboxes: 'radio',
 };
 
 /**
@@ -110,6 +138,12 @@ const pendingTypes: Record<Exclude<Control, 'unsupported'>, PendingQuestion['typ
  */
 async function optionsOf(ctx: FillContext, { root, control }: Block): Promise<string[] | undefined> {
   if (control === 'select') return await root.locator('option:not([value=""])').allInnerTexts();
+  if (control === 'radio' || control === 'checkboxes') {
+    // Each choice's own name: a question title written as a <label> is not a choice.
+    const labels: string[] = [];
+    for (const choice of await root.locator(inputs[control]).all()) labels.push(normalize(await choiceLabel(ctx, choice)));
+    return labels;
+  }
   if (control !== 'combobox') return undefined;
   const input = root.locator(inputs.combobox);
   try {
@@ -121,6 +155,31 @@ async function optionsOf(ctx: FillContext, { root, control }: Block): Promise<st
     if (error instanceof GuardStop && error.actionClass !== 'safe') throw error;
     return undefined;
   }
+}
+
+/**
+ * A choice from a group: the option whose own name is the answer. A required question whose answer
+ * no option offers is asked for, not skipped. Boxes ticked before are cleared only once the chosen
+ * one is verified, so a failed choice never destroys the person's earlier answer.
+ */
+async function chosen(ctx: FillContext, block: Block, selector: string, value: string | boolean): Promise<Filled> {
+  const { key, label, required, root } = block;
+  const boxes = root.locator(selector);
+  const status = { ...await fillRadio(ctx, { key, radios: boxes, value }), label };
+  if (status.status === 'skipped' && required) {
+    return { pending: { key, label, type: 'radio', required, options: await optionsOf(ctx, block) as string[] } };
+  }
+  if (status.status === 'filled') {
+    // Any other box ticked before is cleared, so the form never carries two answers.
+    // A filled choice was matched, so the match is an option.
+    const { index: kept } = matchOption(value, await optionsOf(ctx, block) as string[]) as { index: number };
+    for (const [index, box] of (await boxes.all()).entries()) {
+      if (index !== kept && await box.isChecked()) {
+        await ctx.guard(box, { kind: 'setChecked', checked: false });
+      }
+    }
+  }
+  return { status };
 }
 
 export async function fillBlock(ctx: FillContext, block: Block, profile: Profile): Promise<Filled> {
@@ -144,6 +203,9 @@ export async function fillBlock(ctx: FillContext, block: Block, profile: Profile
       // Greenhouse clears the input once it takes the file: only the shown name confirms it.
       return done(await fillFile(ctx, { key, input, file: String(value), confirmation: root.locator('.filename') }));
     case 'select': return done(await fillSelect(ctx, { key, select: input, value }));
+    case 'radio': return await chosen(ctx, block, inputs.radio, value);
+    // One box, chosen like a radio.
+    case 'checkboxes': return await chosen(ctx, block, inputs.checkboxes, value);
     case 'combobox':
       return done(await fillCombobox(ctx, {
         key, input, listbox: root.locator('[role=listbox]'), selected: root.locator('.select__single-value'),

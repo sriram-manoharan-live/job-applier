@@ -1,3 +1,31 @@
 <section data-automation-id="applyFlowVoluntaryDisclosuresPage">
   <h2>Voluntary Disclosures</h2>
+
+  <div data-automation-id="formField-gender" data-widget="dropdown" data-name="gender" data-required
+       data-options="Select One|Male|Female|Not Declared">
+    <label id="gender-label">Gender <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="gender" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="gender-label">Select One</button>
+  </div>
+
+  <div data-automation-id="formField-hispanicOrLatino" data-widget="dropdown" data-name="hispanicOrLatino" data-required
+       data-options="Select One|Yes|No|I don't wish to answer">
+    <label id="hispanic-label">Are you Hispanic or Latino? <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="hispanicOrLatino" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="hispanic-label">Select One</button>
+  </div>
+
+  <div data-automation-id="formField-ethnicityDropdown" data-widget="dropdown" data-name="ethnicityDropdown" data-required
+       data-options="Select One|Asian (Not Hispanic or Latino) (United States of America)|White (Not Hispanic or Latino) (United States of America)|I do not wish to self-identify">
+    <label id="ethnicity-label">Please select the ethnicity which most accurately describes how you identify yourself. <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="ethnicityDropdown" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="ethnicity-label">Select One</button>
+  </div>
+
+  <div data-automation-id="formField-veteranStatus" data-widget="dropdown" data-name="veteranStatus" data-required
+       data-options="Select One|I am not a protected veteran|I identify as one or more of the classifications of protected veteran|I don't wish to answer">
+    <label id="veteran-label">Veteran Status <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="veteranStatus" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="veteran-label">Select One</button>
+  </div>
+
+  <div data-automation-id="formField-agreementCheckbox" data-widget="checkbox" data-name="agreementCheckbox" data-required>
+    <label><input type="checkbox" data-automation-id="agreementCheckbox"> I have read and agree to the terms and conditions <span aria-hidden="true">*</span></label>
+  </div>
 </section>

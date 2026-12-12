@@ -44,6 +44,14 @@
     $('custom_fields').append(languages);
   }
 
+  // Radios and checkboxes report the label of what is checked, under the group's name.
+  for (const element of document.querySelectorAll('input[type=radio], input[type=checkbox]')) {
+    element.addEventListener('change', () => {
+      model[element.name] = [...document.querySelectorAll(`input[name="${element.name}"]:checked`)]
+        .map((box) => box.parentElement.textContent.trim()).join('|');
+    });
+  }
+
   // Plain controls report through events, as framework-managed inputs do.
   for (const element of document.querySelectorAll('input[type=text], input[type=email], input[type=tel], textarea, select')) {
     for (const type of ['input', 'change']) {
@@ -75,6 +83,8 @@
         value.textContent = label;
       }
       model[input.id] = label;
+      // Some answers reveal a follow-up question.
+      if (shell.dataset.reveals) $(shell.dataset.reveals).hidden = label !== 'No';
     };
     const open = () => {
       const query = input.value.trim().toLowerCase();

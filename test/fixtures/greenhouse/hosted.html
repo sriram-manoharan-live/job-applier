@@ -89,6 +89,59 @@
       </div>
     </div>
 
+    <!-- Voluntary self-identification (EEO) and the newer demographic questions. -->
+    <div id="eeoc_fields">
+      <div class="field">
+        <label for="gender">Gender</label>
+        <div class="select-shell" data-options='["Male","Female","Decline To Self Identify"]'>
+          <input id="gender" role="combobox" aria-expanded="false" aria-controls="gender-listbox" autocomplete="off">
+          <ul id="gender-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value"></div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="hispanic_ethnicity">Are you Hispanic/Latino?</label>
+        <!-- Picking "No" reveals the race question, as the real form does. -->
+        <div class="select-shell" data-options='["Yes","No","Decline To Self Identify"]' data-reveals="race-field">
+          <input id="hispanic_ethnicity" role="combobox" aria-expanded="false" aria-controls="hispanic-listbox" autocomplete="off">
+          <ul id="hispanic-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value"></div>
+        </div>
+      </div>
+      <div class="field" id="race-field" hidden>
+        <label for="race">Race</label>
+        <div class="select-shell" data-options='["Asian","White","Decline To Self Identify"]'>
+          <input id="race" role="combobox" aria-expanded="false" aria-controls="race-listbox" autocomplete="off">
+          <ul id="race-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value"></div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="veteran_status">Veteran Status</label>
+        <select id="veteran_status">
+          <option value="">Select...</option>
+          <option value="1">I am a veteran</option>
+          <option value="2">I am not a protected veteran</option>
+          <option value="3">I don't wish to answer</option>
+        </select>
+      </div>
+      <div class="field">
+        <span>Disability Status</span>
+        <label><input type="radio" name="disability_status" value="1"> Yes, I have a disability</label>
+        <label><input type="radio" name="disability_status" value="2"> No, I do not have a disability</label>
+        <label><input type="radio" name="disability_status" value="3"> I do not want to answer</label>
+      </div>
+    </div>
+
+    <div id="demographic_questions">
+      <div class="field">
+        <span>How would you describe your gender identity?</span>
+        <label><input type="checkbox" name="gender_identity" value="1"> Woman</label>
+        <label><input type="checkbox" name="gender_identity" value="2"> Man</label>
+        <label><input type="checkbox" name="gender_identity" value="3"> I prefer not to answer</label>
+      </div>
+    </div>
+
     <p>
       <button type="button" id="send-code">Send verification code</button>
       <a href="#" id="resend-code">Resend code</a>

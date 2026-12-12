@@ -389,7 +389,7 @@ describe('My Experience: waiting for the resume parser', () => {
 });
 
 describe('My Experience in the whole flow', () => {
-  it('walks from My Information through My Experience and stops at the next unwritten step', async () => {
+  it('walks from My Information through My Experience and asks at Application Questions', async () => {
     const page = (await openFixture('/workday/apply.html')).page;
     const results: StepResult[] = [];
     let error: unknown;
@@ -411,8 +411,9 @@ describe('My Experience in the whole flow', () => {
     } catch (caught) {
       error = caught;
     }
-    expect(results.map((result) => result.kind === 'filled' && result.step)).toEqual(['my-information', 'my-experience']);
-    expect((error as Error).message).toBe('Workday step not implemented: application-questions');
+    expect(results.map((result) => result.kind === 'filled' && result.step)).toEqual(['my-information', 'my-experience', false]);
+    expect(results[2]).toMatchObject({ kind: 'needs-input', step: 'application-questions' });
+    expect(error).toBeUndefined();
     expect(await clicks(page)).not.toContain('submit');
     expect(sorted((await panels(page)).experience, 'title')).toEqual(expectedExperience);
   });
