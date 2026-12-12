@@ -69,15 +69,25 @@ async function controlOf(root: Locator, groups: boolean): Promise<Control> {
   return 'unsupported';
 }
 
+/**
+ * The heading span, a group's legend or the label, whichever comes first. A label that names a
+ * radio or checkbox (wrapping it, or pointing at it by `for`) is that choice's name, not the question.
+ */
+async function captionOf(root: Locator): Promise<Locator | undefined> {
+  for (const candidate of await root.locator(':scope > span, legend, label:not(:has(input))').all()) {
+    const target = await candidate.getAttribute('for');
+    if (!target || await root.locator(`:is(${inputs.radio}, ${inputs.checkboxes})[id="${target}"]`).count() === 0) return candidate;
+  }
+  return undefined;
+}
+
 /** Every field of a section, in page order. */
 export async function scan(page: Page | Frame, selector: string, groups = false): Promise<Block[]> {
   const blocks: Block[] = [];
   for (const root of await page.locator(selector).all()) {
-    // The heading span, a group's legend or the label, whichever comes first; a block without
-    // any falls back to its own first line of text. A label wrapping a choice is that choice's
-    // name, never the question.
-    const caption = root.locator(':scope > span, legend, label:not(:has(input))').first();
-    const text = normalize((await caption.count() > 0 ? await caption.innerText() : await root.innerText()).split('\n')[0]!);
+    // A block without a caption falls back to its own first line of text.
+    const caption = await captionOf(root);
+    const text = normalize((caption ? await caption.innerText() : await root.innerText()).split('\n')[0]!);
     const label = text.replace(/\s*\*$/, '');
     // A trailing asterisk, or the control's own required flag.
     const required = label !== text || await root.locator('[aria-required=true], [required]').count() > 0;
@@ -147,6 +157,31 @@ async function optionsOf(ctx: FillContext, { root, control }: Block): Promise<st
   }
 }
 
+/**
+ * A choice from a group: the option whose own name is the answer. A required question whose answer
+ * no option offers is asked for, not skipped. Boxes ticked before are cleared only once the chosen
+ * one is verified, so a failed choice never destroys the person's earlier answer.
+ */
+async function chosen(ctx: FillContext, block: Block, selector: string, value: string | boolean): Promise<Filled> {
+  const { key, label, required, root } = block;
+  const boxes = root.locator(selector);
+  const status = { ...await fillRadio(ctx, { key, radios: boxes, value }), label };
+  if (status.status === 'skipped' && required) {
+    return { pending: { key, label, type: 'radio', required, options: await optionsOf(ctx, block) as string[] } };
+  }
+  if (status.status === 'filled') {
+    // Any other box ticked before is cleared, so the form never carries two answers.
+    // A filled choice was matched, so the match is an option.
+    const { index: kept } = matchOption(value, await optionsOf(ctx, block) as string[]) as { index: number };
+    for (const [index, box] of (await boxes.all()).entries()) {
+      if (index !== kept && await box.isChecked()) {
+        await ctx.guard(box, { kind: 'setChecked', checked: false });
+      }
+    }
+  }
+  return { status };
+}
+
 export async function fillBlock(ctx: FillContext, block: Block, profile: Profile): Promise<Filled> {
   const { key, label, control, required, root } = block;
   const done = (status: FieldStatus): Filled => ({ status: { ...status, label } });
@@ -168,20 +203,9 @@ export async function fillBlock(ctx: FillContext, block: Block, profile: Profile
       // Greenhouse clears the input once it takes the file: only the shown name confirms it.
       return done(await fillFile(ctx, { key, input, file: String(value), confirmation: root.locator('.filename') }));
     case 'select': return done(await fillSelect(ctx, { key, select: input, value }));
-    case 'radio': return done(await fillRadio(ctx, { key, radios: root.locator(inputs.radio), value }));
-    // One box, chosen like a radio: the one whose own name is the answer (a decline option, or the
-    // person's own words), read again once ticked. Any other box ticked before (by the person, or
-    // on a page filled earlier) is cleared first, so the form never carries two answers.
-    case 'checkboxes': {
-      const boxes = root.locator(inputs.checkboxes);
-      const match = matchOption(value, await optionsOf(ctx, block) as string[]);
-      if (match.kind === 'option') {
-        for (const [index, box] of (await boxes.all()).entries()) {
-          if (index !== match.index && await box.isChecked()) await ctx.guard(box, { kind: 'setChecked', checked: false });
-        }
-      }
-      return done(await fillRadio(ctx, { key, radios: boxes, value }));
-    }
+    case 'radio': return await chosen(ctx, block, inputs.radio, value);
+    // One box, chosen like a radio.
+    case 'checkboxes': return await chosen(ctx, block, inputs.checkboxes, value);
     case 'combobox':
       return done(await fillCombobox(ctx, {
         key, input, listbox: root.locator('[role=listbox]'), selected: root.locator('.select__single-value'),

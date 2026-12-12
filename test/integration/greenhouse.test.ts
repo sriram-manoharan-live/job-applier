@@ -493,6 +493,28 @@ describe('Greenhouse self-identification questions', () => {
       boxes.map((box) => (box as unknown as { value: string }).value))).toEqual(['1']);
   });
 
+  it('asks for a required choice question whose profile answer no option offers, and keeps the earlier box when the choice fails', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    await page.locator('#demographic_questions').evaluate((block) => block.insertAdjacentHTML('beforeend',
+      '<div class="field"><span>Veteran Status *</span>' +
+      '<label><input type="radio" name="vet_radio" value="1"> Veteran</label>' +
+      '<label><input type="radio" name="vet_radio" value="2"> Not a veteran</label></div>'));
+    const results = await runSteps({ page, guard: dryRunGuard(), profile: await voluntaryProfile({ veteran: 'Maybe' }) });
+    expect(results.at(-1)).toEqual({
+      kind: 'needs-input', step: 'questions',
+      questions: [{ key: 'veteran status', label: 'Veteran Status', type: 'radio', required: true, options: ['Veteran', 'Not a veteran'] }],
+    });
+    // A choice that cannot be made leaves the box the person ticked before.
+    await page.locator('input[name=gender_identity]').evaluateAll((boxes) => boxes.forEach((box) => {
+      const input = box as unknown as { checked: boolean; disabled: boolean; value: string };
+      input.checked = input.value === '2';
+      input.disabled = input.value === '3';
+    }));
+    await runSteps({ page, guard: dryRunGuard(), profile: await voluntaryProfile({ veteran: 'Maybe', gender: 'Decline' }) });
+    expect(await page.locator('input[name=gender_identity]:checked').evaluateAll((boxes) =>
+      boxes.map((box) => (box as unknown as { value: string }).value))).toEqual(['2']);
+  });
+
   it('does not flag an expected question the form keeps hidden as missing', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
     const withHints = { ...hints(), expectedQuestions: [{ label: 'Race', required: true, source: 'compliance' as const }] };
@@ -502,13 +524,13 @@ describe('Greenhouse self-identification questions', () => {
     expect(await page.locator('#race-field').isVisible()).toBe(false);
   });
 
-  it('reads each choice by its own name, takes a legend as the question, and skips hidden and repeated questions', async () => {
+  it('reads each choice by its own name, takes a legend as the question, and skips hidden questions and answers repeated ones', async () => {
     const { page } = await openFixture('/greenhouse/hosted.html');
     await page.locator('#demographic_questions').evaluate((block) => block.insertAdjacentHTML('beforeend',
       // A title in a plain paragraph: the first choice's label is not taken as the question.
       '<div class="field"><p>Protected veteran status</p>' +
-      '<label><input type="checkbox" name="veteran_check" value="1"> Yes</label>' +
-      '<label><input type="checkbox" name="veteran_check" value="2"> No</label></div>' +
+      '<input type="checkbox" id="vc1" name="veteran_check" value="1"><label for="vc1">Yes</label>' +
+      '<input type="checkbox" id="vc2" name="veteran_check" value="2"><label for="vc2">No</label></div>' +
       '<fieldset class="field"><legend>Voluntary self-identification of disability</legend>' +
       '<label><input type="radio" name="disability_check" value="1"> Yes</label>' +
       '<label><input type="radio" name="disability_check" value="2"> No</label></fieldset>' +
@@ -530,10 +552,10 @@ describe('Greenhouse self-identification questions', () => {
     expect(fields).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: 'protected veteran status', status: 'filled' }),
       expect.objectContaining({ key: 'voluntary self identification of disability', status: 'filled' }),
-      expect.objectContaining({ key: 'gender', status: 'skipped', reason: 'duplicate question' }),
     ]));
-    expect(fields.filter((field) => field.key === 'gender').map((field) => field.status)).toEqual(['filled', 'skipped']);
-    expect(await page.locator('#gender_again').inputValue()).toBe('');
+    // A repeated question is answered every time it is asked.
+    expect(fields.filter((field) => field.key === 'gender').map((field) => field.status)).toEqual(['filled', 'filled']);
+    expect(await page.locator('#gender_again').inputValue()).toBe('Female');
     expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
   });
 });
