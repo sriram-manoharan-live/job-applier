@@ -78,40 +78,86 @@ async function dryRun(context: StepContext, creating: boolean): Promise<StepFill
   throw new Error('The guard let an account action through in a dry run');
 }
 
+/** A click the guard refused in a live run (a native form submit, an unverifiable control) blocks the step. */
+const refused = (context: StepContext): StepFill =>
+  blocked(`The ${context.tenantHost} account form could not be used safely. Sign in in the browser window, then run it again.`);
+
+const verifyYourself = (tenantHost: string): string =>
+  `The account on ${tenantHost} needs its email verified. Click the link in the email yourself, then run it again.`;
+
 async function signIn(context: StepContext, creating: boolean, password: string): Promise<StepFill> {
-  const { root, fill } = context;
-  if (creating) {
-    await fill.guard(locate(root, selectors.toSignIn), { kind: 'click' });
-    await settles(fill, async () => !await shown(root, selectors.verifyPassword).isVisible());
+  const { root, fill, tenantHost } = context;
+  try {
+    if (creating) {
+      await fill.guard(locate(root, selectors.toSignIn), { kind: 'click' });
+      await settles(fill, async () => !await shown(root, selectors.verifyPassword).isVisible());
+    }
+    const fields = await fillForm(context, false, password);
+    await fill.guard(locate(root, selectors.signIn), { kind: 'click' });
+    const answer = await answerOf(context);
+    if (answer === 'left') return { fields, advanced: true };
+    if (answer === 'notice') return blocked(verifyYourself(tenantHost));
+    return blocked(
+      `Signing in to ${tenantHost} with the saved password failed. If that password is stale, remove the Keychain ` +
+      `item "job-applier:${tenantHost}" (Keychain Access, or: security delete-generic-password -s ` +
+      `'job-applier:${tenantHost}'). Sign in in the browser window, then run it again.`,
+    );
+  } catch (error) {
+    if (error instanceof GuardStop) return refused(context);
+    throw error;
   }
-  const fields = await fillForm(context, false, password);
-  await fill.guard(locate(root, selectors.signIn), { kind: 'click' });
-  return await answerOf(context) === 'left'
-    ? { fields, advanced: true }
-    : blocked(`Signing in to ${context.tenantHost} with the saved password failed. Sign in in the browser window, then run it again.`);
 }
 
-/** Only after the candidate said yes. The password is saved before it is typed, so it is never lost. */
+/**
+ * Only after the candidate said yes. The password is saved before it is typed, so it is never lost;
+ * it is removed again wherever the account was surely not created.
+ */
 async function createAccount(context: StepContext, creating: boolean): Promise<StepFill> {
   const { root, fill, account, tenantHost } = context;
+  const keychain = account!.keychain();
   const password = generateTenantPassword();
-  await account!.keychain().setPassword(tenantHost, password);
-  if (!creating) await fill.guard(locate(root, selectors.toCreate), { kind: 'click' });
-  const fields = await fillForm(context, true, password);
-  if (await locate(root, selectors.consent).count() > 0) {
-    fields.push(await fillCheckbox(fill, { key: 'account.consent', checkbox: locate(root, selectors.consent), value: true }));
+  await keychain.setPassword(tenantHost, password);
+  const forget = () => keychain.deletePassword(tenantHost);
+  let fields: FieldStatus[];
+  let since: Date;
+  let clicked = false;
+  try {
+    if (!creating) await fill.guard(locate(root, selectors.toCreate), { kind: 'click' });
+    fields = await fillForm(context, true, password);
+    if (await locate(root, selectors.consent).count() > 0) {
+      fields.push(await fillCheckbox(fill, { key: 'account.consent', checkbox: locate(root, selectors.consent), value: true }));
+    }
+    since = new Date();
+    clicked = true;
+    await fill.guard(locate(root, selectors.createSubmit), { kind: 'click' });
+  } catch (error) {
+    // Before Create Account nothing was sent, so the password goes. A failed click itself may still
+    // have reached the tenant (a refused native submit runs the page's click handlers), so it stays.
+    if (!clicked) await forget();
+    if (error instanceof GuardStop) return refused(context);
+    throw error;
   }
-  const since = new Date();
-  await fill.guard(locate(root, selectors.createSubmit), { kind: 'click' });
   const answer = await answerOf(context);
   if (answer === 'left') return { fields, advanced: true };
-  if (answer === 'error') return blocked(`${tenantHost} did not accept the new account. Create it in the browser window.`);
+  if (answer === 'error') {
+    await forget();
+    return blocked(`${tenantHost} did not accept the new account. Create it in the browser window.`);
+  }
   // Q5: a verification link is the candidate's to open; only who sent it and what it is about is shown.
   const found = await account!.verificationEmail(since);
   return blocked(found.kind === 'link'
     ? `The account on ${tenantHost} needs its email verified. Open the email from ${plain(found.sender)} with the ` +
       `subject "${plain(found.subject)}" and click its link yourself, then run it again.`
-    : `The account on ${tenantHost} needs its email verified. Click the link in the email yourself, then run it again.`);
+    : verifyYourself(tenantHost));
+}
+
+/** The Keychain's password for the tenant, or why there is none to use. */
+async function savedPassword(context: StepContext): Promise<{ password: string | null } | { unavailable: true }> {
+  try {
+    return { password: await context.account!.keychain().getPassword(context.tenantHost) };
+  } catch {
+    return { unavailable: true };
+  }
 }
 
 // Sign-in, create-account and guest apply have buttons of their own, so `fill` reports `advanced`
@@ -122,18 +168,23 @@ const step: WorkdayStep = {
   marker,
   selectors,
   async fill(context): Promise<StepFill> {
-    const { root, fill, mode, account, tenantHost } = context;
+    const { root, fill, mode, account, tenantHost, profile } = context;
     if (await isVisible(context, selectors.guest)) {
       await fill.guard(locate(root, selectors.guest), { kind: 'click' });
-      await settles(fill, async () => !await isVisible(context, marker));
+      if (!await settles(fill, async () => !await isVisible(context, marker))) {
+        return blocked(`Applying as a guest on ${tenantHost} did not get past the sign-in page. Go on in the browser window.`);
+      }
       return { fields: [{ key: 'account', step: fill.step, status: 'skipped', reason: 'guest apply' }], advanced: true };
     }
     const creating = await shown(root, selectors.verifyPassword).isVisible();
     if (mode === 'dry-run') return dryRun(context, creating);
     if (!account) return blocked(`Sign in to ${tenantHost} in the browser window, then run it again.`);
-    const saved = await account.keychain().getPassword(tenantHost);
-    if (saved !== null) return signIn(context, creating, saved);
-    if (!await account.confirmCreate(tenantHost)) {
+    const saved = await savedPassword(context);
+    if ('unavailable' in saved) {
+      return blocked(`The Keychain could not be used for ${tenantHost}. Sign in in the browser window, then run it again.`);
+    }
+    if (saved.password !== null) return signIn(context, creating, saved.password);
+    if (!await account.confirmCreate(tenantHost, profile.contact.email)) {
       return blocked(`There is no saved account for ${tenantHost} and creating one was not confirmed.`);
     }
     return createAccount(context, creating);

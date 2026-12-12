@@ -4,6 +4,7 @@ import type { Frame, Locator, Page } from 'playwright';
 import type { SubmitAuthorization } from './browser/authorization.ts';
 import type { ActionGuard } from './browser/guard.ts';
 import type { EmailCodeResult } from './email/index.ts';
+import type { TenantKeychain } from './secrets/index.ts';
 
 export type AtsName = 'workday' | 'greenhouse' | 'ashby' | 'jobvite';
 
@@ -74,9 +75,9 @@ export type RunMode = 'dry-run' | 'live';
  */
 export interface AccountServices {
   /** The per-tenant password store; it throws where no Keychain exists. */
-  keychain(): { getPassword(tenantHost: string): Promise<string | null>; setPassword(tenantHost: string, password: string): Promise<void> };
-  /** The candidate's explicit yes to creating an account on this tenant. */
-  confirmCreate(tenantHost: string): Promise<boolean>;
+  keychain(): TenantKeychain;
+  /** The candidate's explicit yes to creating an account for `email` on this tenant, accepting its terms. */
+  confirmCreate(tenantHost: string, email: string): Promise<boolean>;
   /** The ATS's account verification mail sent after `since` (R21, Q5). */
   verificationEmail(since: Date): Promise<EmailCodeResult>;
 }

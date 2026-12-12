@@ -18,6 +18,8 @@ export const dangerousActions: readonly ActionMatcher[] = [
   { class: 'submit', selector: `[data-automation-id="${common.next.automationId}"]`, name: /\bsubmit\b/i },
   { class: 'create-account', selector: '[data-automation-id="createAccountSubmitButton"]' },
   { class: 'sign-in', selector: '[data-automation-id="signInSubmitButton"]' },
+  // The step falls back to the button's name when a tenant lacks the id; so does the guard.
+  { class: 'sign-in', role: 'button', name: /^\s*(?:sign|log)[\s-]*in\s*$/i },
 ];
 
 export function createWorkdayDriver({ stepsDirectory, timeoutMs = 15_000 }: WorkdayDriverOptions = {}): AtsDriver {

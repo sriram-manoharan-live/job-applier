@@ -3,6 +3,7 @@ import type { Logger } from '../log/index.ts';
 export interface KeychainEntry {
   getPassword(): string | null | Promise<string | null>;
   setPassword(password: string): void | Promise<void>;
+  deletePassword(): boolean | Promise<boolean>;
 }
 
 type EntryFactory = (service: string, account: string) => KeychainEntry | Promise<KeychainEntry>;
@@ -15,6 +16,8 @@ export interface KeychainOptions {
 export interface TenantKeychain {
   getPassword(tenantHost: string): Promise<string | null>;
   setPassword(tenantHost: string, password: string): Promise<void>;
+  /** Forgets the tenant's password, e.g. for an account the tenant never created. */
+  deletePassword(tenantHost: string): Promise<void>;
 }
 
 async function nativeEntry(service: string, account: string): Promise<KeychainEntry> {
@@ -48,6 +51,14 @@ export function createTenantKeychain({ createEntry, logger }: KeychainOptions = 
         await entry.setPassword(password);
       } catch {
         throw new Error('Could not write the tenant password to Keychain');
+      }
+    },
+    async deletePassword(tenantHost) {
+      try {
+        const entry = await entryFor(tenantHost);
+        await entry.deletePassword();
+      } catch {
+        throw new Error('Could not remove the tenant password from Keychain');
       }
     },
   };

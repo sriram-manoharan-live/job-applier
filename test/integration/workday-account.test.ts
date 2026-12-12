@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createActionGuard } from '../../src/browser/guard.ts';
+import { createActionGuard, GuardStop } from '../../src/browser/guard.ts';
 import { createWorkdayDriver, dangerousActions } from '../../src/drivers/workday/index.ts';
 import { createLogger, memorySink } from '../../src/log/index.ts';
 import { normalizeQuestionKey, ProfileSchema } from '../../src/profile/index.ts';
@@ -80,6 +80,18 @@ const open = async (query = '') => (await openFixture(`/workday/apply.html?step=
 const tenantService = 'job-applier:127.0.0.1';
 const detailOf = (results: StepResult[]) => (results.at(-1) as Extract<StepResult, { kind: 'blocked' }>).detail;
 
+/** A live guard that, on its `nth` click (1-based), throws `failure` instead of clicking. */
+function failingGuard(nth: number, failure: Error): RunContext['guard'] {
+  const original = guardFor('live');
+  let count = 0;
+  return (async (target, action, token) => {
+    count += 1;
+    if (count === nth) throw failure;
+    return original(target, action, token);
+  }) as RunContext['guard'];
+}
+const nativeSubmit = () => new GuardStop('submit', 'native form submit');
+
 /** A live run's account tools over an in-memory keyring, with the real redacting logger. */
 function liveAccount(seed?: string, overrides: Partial<AccountServices> = {}) {
   const saved = new Map<string, string>(seed ? [[tenantService, seed]] : []);
@@ -90,6 +102,7 @@ function liveAccount(seed?: string, overrides: Partial<AccountServices> = {}) {
     createEntry: (service) => ({
       getPassword: () => saved.get(service) ?? null,
       setPassword: (password) => { saved.set(service, password); },
+      deletePassword: () => saved.delete(service),
     }),
   });
   const account: AccountServices = {
@@ -126,6 +139,15 @@ describe('the signed-out account wall in a dry run', () => {
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ msg: expect.stringContaining('create-account') }));
   });
 
+  it('refuses a Sign In button found only by its name', async () => {
+    const page = await open('&bare=1');
+    expect(await page.locator('[data-automation-id="signInSubmitButton"]').count()).toBe(0);
+    const { results, error } = await drive(runContext(page, 'dry-run'));
+    expect(error).toBeUndefined();
+    expect(results).toEqual([expect.objectContaining({ kind: 'blocked', reason: 'account-required' })]);
+    expect(await clicks(page)).toEqual([]);
+  });
+
   it('would fail loudly if a guard ever let the click through', async () => {
     const page = await open();
     const lax = createActionGuard({ mode: 'live', logger: { warn }, dangerousActions });
@@ -150,6 +172,13 @@ describe('guest apply', () => {
     });
     expect(results[1]).toMatchObject({ step: 'my-information' });
     expect(await clicks(page)).toEqual(['guest', ...nexts(5)]);
+  });
+
+  it('stops when guest apply does not leave the sign-in page', async () => {
+    const page = await open('&guest=1');
+    const idle = vi.fn(async () => undefined) as unknown as RunContext['guard'];
+    const { results } = await drive(runContext(page, 'dry-run', { guard: idle }));
+    expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('as a guest') }]);
   });
 });
 
@@ -199,13 +228,46 @@ describe('a live run', () => {
     expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('failed') }]);
     expect(detailOf(results)).not.toContain('Saved-Pass-1!');
     expect(await clicks(page)).toEqual(['sign-in']);
+    expect(detailOf(results)).toContain("security delete-generic-password -s 'job-applier:127.0.0.1'");
+  });
+
+  it('asks the candidate to verify when signing in shows a verification notice', async () => {
+    const page = await open('&notice=1');
+    const { results } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account }));
+    expect(detailOf(results)).toContain('Click the link in the email yourself');
+    expect(await clicks(page)).toEqual(['sign-in']);
+  });
+
+  it('blocks, never reporting review, when the guard refuses the sign-in click', async () => {
+    const page = await open();
+    const guard = failingGuard(1, nativeSubmit());
+    const { results, error } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account, guard }));
+    expect(error).toBeUndefined();
+    expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('could not be used safely') }]);
+    expect(await clicks(page)).toEqual([]);
+  });
+
+  it('rethrows a sign-in error that is not a guard stop', async () => {
+    const page = await open();
+    const guard = failingGuard(1, new Error('page crashed'));
+    const { error } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account, guard }));
+    expect(error).toMatchObject({ message: 'page crashed' });
+  });
+
+  it('stops when the Keychain cannot be used', async () => {
+    const account: AccountServices = { ...liveAccount().account, keychain: () => { throw new Error('no Keychain here'); } };
+    const page = await open();
+    const { results, error } = await drive(runContext(page, 'live', { account }));
+    expect(error).toBeUndefined();
+    expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('Keychain could not be used') }]);
+    expect(await clicks(page)).toEqual([]);
   });
 
   it('creates no account unless the candidate confirms', async () => {
     const { account, saved } = liveAccount(undefined, { confirmCreate: vi.fn(async () => false) });
     const page = await open();
     const { results } = await drive(runContext(page, 'live', { account }));
-    expect(account.confirmCreate).toHaveBeenCalledWith('127.0.0.1');
+    expect(account.confirmCreate).toHaveBeenCalledWith('127.0.0.1', 'taylor@example.com');
     expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('not confirmed') }]);
     expect(saved.size).toBe(0);
     expect(await clicks(page)).toEqual([]);
@@ -253,7 +315,7 @@ describe('a live run', () => {
 
   it('reports a refused account without reading mail', async () => {
     // The fixture refuses a new account when the two passwords differ.
-    const { account } = liveAccount();
+    const { account, saved } = liveAccount();
     const page = await open();
     await page.locator('[data-automation-id="createAccountLink"]').click();
     await page.locator('[data-automation-id="verifyPassword"]:visible').waitFor();
@@ -265,10 +327,40 @@ describe('a live run', () => {
     const { results } = await drive(runContext(page, 'live', { account, guard }));
     expect(detailOf(results)).toContain('did not accept the new account');
     expect(account.verificationEmail).not.toHaveBeenCalled();
+    // The tenant has no such account, so its password is forgotten.
+    expect(saved.size).toBe(0);
+  });
+
+  it('forgets the password and blocks when the guard refuses a click before Create Account', async () => {
+    const { account, saved } = liveAccount();
+    const page = await open();
+    const { results, error } = await drive(runContext(page, 'live', { account, guard: failingGuard(1, nativeSubmit()) }));
+    expect(error).toBeUndefined();
+    expect(detailOf(results)).toContain('could not be used safely');
+    expect(saved.size).toBe(0);
+    expect(await clicks(page)).toEqual([]);
+  });
+
+  it('forgets the password and rethrows any other error before Create Account', async () => {
+    const { account, saved } = liveAccount();
+    const page = await open();
+    const { error } = await drive(runContext(page, 'live', { account, guard: failingGuard(1, new Error('page crashed')) }));
+    expect(error).toMatchObject({ message: 'page crashed' });
+    expect(saved.size).toBe(0);
+  });
+
+  it('keeps the password when the Create Account click itself is refused, since the page may have sent it', async () => {
+    const { account, saved } = liveAccount();
+    const page = await open();
+    const { results } = await drive(runContext(page, 'live', { account, guard: failingGuard(3, nativeSubmit()) }));
+    expect(detailOf(results)).toContain('could not be used safely');
+    expect(saved.size).toBe(1);
   });
 
   it('refuses to create an account when the password cannot be saved first', async () => {
-    const keychain = { getPassword: async () => null, setPassword: async () => { throw new Error('Keychain locked'); } };
+    const keychain = {
+      getPassword: async () => null, setPassword: async () => { throw new Error('Keychain locked'); }, deletePassword: vi.fn(),
+    };
     const account: AccountServices = { ...liveAccount().account, keychain: () => keychain };
     const page = await open();
     const { results, error } = await drive(runContext(page, 'live', { account }));

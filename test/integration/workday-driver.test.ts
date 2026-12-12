@@ -380,7 +380,7 @@ describe('the navigator on its own', () => {
     const page = await newPage();
     await page.setContent(`<section data-automation-id="applyFlowMyInfoPage">x</section>
       <button data-automation-id="bottom-navigation-next-button">Save and Continue</button>
-      <button data-automation-id="ownNext" onclick="document.querySelector('section').remove()">Sign In</button>`);
+      <button data-automation-id="ownNext" onclick="document.querySelector('section').remove()">Continue</button>`);
     const step = { ...fakeStep(async () => ({ fields: [] })), next: byId('ownNext') };
     expect(await advance(page, step, ctx())).toEqual({ kind: 'advanced' });
   });

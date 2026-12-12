@@ -11,6 +11,8 @@
 //   ?guest=1          offer guest apply
 //   ?password=<text>  the only password sign-in accepts (else any non-empty one)
 //   ?verify=1         creating an account asks for an email verification instead of continuing
+//   ?notice=1         signing in asks for an email verification instead of continuing
+//   ?bare=1           the Sign In button has no automation id, only its name
 // Like Workday, Next validates after a delay and leaves the last errors up until then.
 (() => {
   const fixture = window.__fixture;
@@ -250,6 +252,11 @@
       form('create').hidden = kind !== 'create';
     };
     const click = (id, action) => slot.querySelector(selector(id)).addEventListener('click', action);
+    const verifyNotice = () => {
+      const message = element('div', 'verifyEmailMessage');
+      message.textContent = 'Check your email to verify your account.';
+      slot.append(message);
+    };
     const showError = (text) => {
       slot.querySelector(selector('errorMessage'))?.remove();
       const message = element('div', 'errorMessage', { role: 'alert' });
@@ -272,6 +279,10 @@
         showError('Error: The email address or password is incorrect');
         return;
       }
+      if (params.get('notice')) {
+        verifyNotice();
+        return;
+      }
       await load('my-information');
     });
     click('createAccountSubmitButton', async () => {
@@ -283,13 +294,12 @@
       }
       fixture.accountCreated = { password: fixture.model.createPassword };
       if (params.get('verify')) {
-        const message = element('div', 'verifyEmailMessage');
-        message.textContent = 'Check your email to verify your account.';
-        slot.append(message);
+        verifyNotice();
         return;
       }
       await load('my-information');
     });
+    if (params.get('bare')) slot.querySelector(selector('signInSubmitButton')).removeAttribute('data-automation-id');
   }
 
   next.addEventListener('click', async () => {

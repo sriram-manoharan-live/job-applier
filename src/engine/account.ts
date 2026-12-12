@@ -21,13 +21,13 @@ export function createAccountServices({ driver, logger, emailClient, io }: Accou
   let keychain: ReturnType<typeof createTenantKeychain> | undefined;
   return {
     keychain: () => (keychain ??= createTenantKeychain({ logger })),
-    async confirmCreate(tenantHost) {
+    async confirmCreate(tenantHost, email) {
       if (!io?.isTTY) return false;
       const asker = createLineAsker(io);
       try {
         const answer = await asker.ask(
-          `No saved ${plain(driver.ats)} account for ${plain(tenantHost)}. Create one with a generated password ` +
-          'stored only in your Keychain? [yes/no]: ',
+          `No saved ${plain(driver.ats)} account for ${plain(tenantHost)}. Create one for ${plain(email)} with a ` +
+          'generated password stored only in your Keychain, accepting the site\'s account terms and privacy notice? [yes/no]: ',
         );
         return /^\s*y(?:es)?\s*$/i.test(answer ?? '');
       } finally {

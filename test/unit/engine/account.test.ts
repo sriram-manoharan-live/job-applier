@@ -37,15 +37,16 @@ describe('the account services of a live run', () => {
     'asks on the terminal and takes %j as %s', async (typed, expected) => {
       const io = terminal(typed);
       const services = createAccountServices({ driver: driver(), logger, emailClient, io });
-      expect(await services.confirmCreate('tenant.test')).toBe(expected);
+      expect(await services.confirmCreate('tenant.test', 'taylor@example.com')).toBe(expected);
       expect(io.output.write).toHaveBeenCalledWith(expect.stringContaining('tenant.test'));
+      expect(io.output.write).toHaveBeenCalledWith(expect.stringMatching(/taylor@example\.com.*terms and privacy notice/));
     },
   );
 
   it('never confirms without a terminal, and does not even ask', async () => {
     const io = terminal('yes\n', false);
-    expect(await createAccountServices({ driver: driver(), logger, emailClient, io }).confirmCreate('tenant.test')).toBe(false);
-    expect(await createAccountServices({ driver: driver(), logger, emailClient }).confirmCreate('tenant.test')).toBe(false);
+    expect(await createAccountServices({ driver: driver(), logger, emailClient, io }).confirmCreate('tenant.test', 'taylor@example.com')).toBe(false);
+    expect(await createAccountServices({ driver: driver(), logger, emailClient }).confirmCreate('tenant.test', 'taylor@example.com')).toBe(false);
     expect(io.output.write).not.toHaveBeenCalled();
   });
 
