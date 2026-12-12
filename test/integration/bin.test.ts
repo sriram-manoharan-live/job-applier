@@ -52,9 +52,9 @@ describe('bin/apply.ts', () => {
         workAuthorization: { authorizedUS: true, requiresSponsorship: false },
         voluntary: { gender: 'Decline', race: 'Decline', hispanicLatino: 'Decline', veteran: 'Decline', disability: 'Decline' },
       }), { mode: 0o600 });
-      await expect(run(process.execPath, [BIN, 'status', 'app-1'], {
+      await expect(run(process.execPath, [BIN, 'submit', 'app-1'], {
         env: { ...process.env, JOB_APPLIER_HOME: home },
-      })).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('not implemented: status') });
+      })).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('No stored application has that ID') });
     } finally { await rm(temp, { recursive: true, force: true }); }
   });
 });

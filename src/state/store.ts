@@ -138,6 +138,24 @@ export class ApplicationStore {
     }
   }
 
+  /** Every stored application, newest first. Unreadable state is reported, not thrown. */
+  async list(): Promise<{ appId: string; state?: ApplicationState }[]> {
+    await privateDirectory(this.home.applications);
+    const found: { appId: string; state?: ApplicationState }[] = [];
+    for (const appId of (await readdir(this.home.applications)).sort()) {
+      if (!appIdSchema.safeParse(appId).success) continue;
+      try {
+        const state = await this.load(appId);
+        // A pruned application keeps its directory and log, but no state.
+        if (state) found.push({ appId, state });
+      } catch {
+        found.push({ appId });
+      }
+    }
+    const updated = (entry: { state?: ApplicationState }) => entry.state?.updatedAt ?? '';
+    return found.sort((a, b) => updated(b).localeCompare(updated(a)));
+  }
+
   private async requireState(appId: string): Promise<ApplicationState> {
     const state = await this.load(appId);
     if (!state) throw new Error('Application state is missing');

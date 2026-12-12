@@ -1,0 +1,23 @@
+<section data-automation-id="applyFlowSelfIdentifyPage">
+  <h2>Self Identify</h2>
+  <p>Voluntary Self-Identification of Disability (form CC-305)</p>
+
+  <div data-automation-id="formField-name" data-widget="text" data-name="name" data-required>
+    <label for="cc-name">Name <span aria-hidden="true">*</span></label>
+    <input id="cc-name" type="text" data-automation-id="name">
+  </div>
+
+  <div data-automation-id="formField-dateSignedOn" data-widget="date" data-name="dateSignedOn" data-required>
+    <label>Date <span aria-hidden="true">*</span></label>
+    <input data-automation-id="dateSectionMonth-input" aria-label="Month" type="text">
+    <input data-automation-id="dateSectionDay-input" aria-label="Day" type="text">
+    <input data-automation-id="dateSectionYear-input" aria-label="Year" type="text">
+  </div>
+
+  <div data-automation-id="formField-disabilityStatus" data-widget="checkboxes" data-name="disabilityStatus" data-required>
+    <label>Disability Status <span aria-hidden="true">*</span></label>
+    <label><input type="checkbox" value="yes"> Yes, I have a disability, or have had one in the past</label>
+    <label><input type="checkbox" value="no"> No, I do not have a disability and have not had one in the past</label>
+    <label><input type="checkbox" value="decline"> I do not want to answer</label>
+  </div>
+</section>

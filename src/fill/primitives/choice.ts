@@ -16,8 +16,8 @@ export interface CheckboxField {
   value: boolean;
 }
 
-/** The radio's accessible name (its label or aria-label), else its value. */
-async function radioLabel(ctx: FillContext, radio: Locator): Promise<string> {
+/** The radio's or checkbox's accessible name (its label or aria-label), else its value. */
+export async function choiceLabel(ctx: FillContext, radio: Locator): Promise<string> {
   const [node] = await radio.ariaSnapshotJSON({ ...timeoutOf(ctx), depth: 1 }) as { name?: string }[];
   return node?.name || await radio.getAttribute('value', timeoutOf(ctx)) || '';
 }
@@ -26,14 +26,14 @@ export function fillRadio(ctx: FillContext, { key, radios, value, ...settings }:
   return attempt(ctx, key, async () => {
     await radios.first().waitFor({ state: 'attached', ...timeoutOf(ctx) });
     const labels: string[] = [];
-    for (const radio of await radios.all()) labels.push(await radioLabel(ctx, radio));
+    for (const radio of await radios.all()) labels.push(await choiceLabel(ctx, radio));
     const match = matchOption(value, labels, settings);
     if (match.kind !== 'option') return skipped(ctx, key, matchReason(match));
     const chosen = radios.nth(match.index);
     await ctx.guard(chosen, { kind: 'check' });
     // The label is read again so a group that reordered cannot pass with another radio checked.
     return verified(ctx, key, await settles(ctx, async () =>
-      await chosen.isChecked(timeoutOf(ctx)) && await radioLabel(ctx, chosen) === match.option));
+      await chosen.isChecked(timeoutOf(ctx)) && await choiceLabel(ctx, chosen) === match.option));
   });
 }
 

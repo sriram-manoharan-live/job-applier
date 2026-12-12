@@ -88,7 +88,7 @@ const optionNames = (nodes: (AriaNode | string)[]): string[] => nodes.flatMap((n
  * Accessible names of the options, once the list is non-empty and has stayed unchanged for
  * `quietMs`. A list that never settles reads as empty.
  */
-async function readOptions(ctx: FillContext, listbox: Locator): Promise<string[]> {
+export async function readOptions(ctx: FillContext, listbox: Locator): Promise<string[]> {
   let previous = '';
   let since = 0;
   let labels: string[] = [];

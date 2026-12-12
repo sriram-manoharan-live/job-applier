@@ -35,8 +35,8 @@
       "Will you now or in the future require sponsorship for employment visa status?"
     ]
   },
-  { "path": "voluntary.gender", "labels": ["Gender", "Gender identity", "What is your gender?"] },
-  { "path": "voluntary.race", "labels": ["Race", "Race/Ethnicity", "What is your race?"] },
+  { "path": "voluntary.gender", "labels": ["Gender", "Gender identity", "What is your gender?", "How would you describe your gender identity?"] },
+  { "path": "voluntary.race", "labels": ["Race", "Race/Ethnicity", "What is your race?", "How would you describe your racial/ethnic background?"] },
   { "path": "voluntary.hispanicLatino", "labels": ["Hispanic/Latino", "Are you Hispanic/Latino?", "Are you Hispanic or Latino?", "Hispanic or Latino"] },
   { "path": "voluntary.veteran", "labels": ["Veteran status", "Protected veteran status", "Are you a protected veteran?"] },
   { "path": "voluntary.disability", "labels": ["Disability", "Disability status", "Voluntary self-identification of disability"] },
