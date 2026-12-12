@@ -51,7 +51,12 @@ const quoted = (text: string): string => text.replace(/["\\]/g, '\\$&');
  */
 export async function fieldsOf({ root }: StepContext, marker: Selector): Promise<PageField[]> {
   const page = locate(root, marker);
-  const ids = await Promise.all((await page.locator(`[data-automation-id^="${containerPrefix}"]`).all()).map(idOf));
+  const shown: Locator[] = [];
+  // A conditional question the page has not revealed is no question yet.
+  for (const container of await page.locator(`[data-automation-id^="${containerPrefix}"]`).all()) {
+    if (await container.isVisible()) shown.push(container);
+  }
+  const ids = await Promise.all(shown.map(idOf));
   const seen = new Map<string, number>();
   return ids.map((id) => {
     const place = seen.get(id) ?? 0;
@@ -177,11 +182,12 @@ function fillAs(
 
 /** The month and year through the widget, and the day too when the field has one. */
 async function fillDateParts(ctx: FillContext, container: Locator, key: string, value: string): Promise<FieldStatus> {
-  const status = await fillDate(ctx, { key, container, value });
   const day = within(container, byId('dateSectionDay-input'));
   const given = /^\d{4}-\d{2}-(\d{2})$/.exec(value)?.[1];
-  if (status.status !== 'filled' || await day.count() === 0) return status;
-  return given ? await fillText(ctx, { key, input: day, value: given }) : skipped(ctx, key, 'the date has no day');
+  // Nothing is written until the whole date can be.
+  if (await day.count() > 0 && !given) return skipped(ctx, key, 'the date has no day');
+  const status = await fillDate(ctx, { key, container, value });
+  return given && status.status === 'filled' && await day.count() > 0 ? await fillText(ctx, { key, input: day, value: given }) : status;
 }
 
 const pendingTypes: Record<Exclude<Kind, 'unsupported'>, PendingQuestion['type']> = {

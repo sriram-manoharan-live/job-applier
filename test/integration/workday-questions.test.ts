@@ -422,6 +422,15 @@ describe('Voluntary Disclosures as tenants vary it', () => {
     expect(await clicks(page)).toEqual([]);
   });
 
+  it('leaves a conditional question alone while the page keeps it hidden', async () => {
+    const page = await open('application-questions');
+    await page.locator('[data-automation-id="formField-notes"]').waitFor();
+    await page.evaluate(`document.querySelector('[data-automation-id="formField-notes"]').insertAdjacentHTML('afterend',
+      '<div data-automation-id="formField-hiddenAsk" hidden><label for="h">Explain *</label><input id="h" type="text" required></div>')`);
+    const { results } = await drive(driver, runContext(page));
+    expect(results.map((result) => result.kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+  });
+
   it('keeps fields that share an id apart', async () => {
     const page = await open('application-questions');
     await page.locator('[data-automation-id="formField-notes"]').waitFor();
