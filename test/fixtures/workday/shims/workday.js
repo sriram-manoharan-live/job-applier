@@ -1,6 +1,7 @@
 // Workday-style widgets and a signed-in multi-step shell, all synthetic. The model changes only
 // when the shims see events (see ../../generic/shims/model.js), and validation reads the model.
-//   ?step=<name>      start on that step              ?nomarker=<name>  render that step without its marker
+//   ?step=<name>      start on that step (else the draft's step)
+//   ?nomarker=<name>  render that step without its marker
 //   ?inject=<field>   clear the field on the first Next, so it errors once (a fixer can recover)
 //   ?reject=<field>   report the field as invalid on every Next (a fixer cannot recover)
 //   ?bounce=<name>    after the first valid Next on that step, render the same step again
@@ -63,7 +64,7 @@
 
   const wires = {
     text(field, name) {
-      const input = field.querySelector('input');
+      const input = field.querySelector('input, textarea');
       fixture.register(name, input);
       for (const type of ['input', 'change']) input.addEventListener(type, () => fixture.set(name, input.value));
       clearers.set(name, () => {
@@ -89,18 +90,33 @@
         fixture.set(name, false);
       });
     },
+    checkboxes(field, name) {
+      const boxes = [...field.querySelectorAll('input[type="checkbox"]')];
+      fixture.register(name, field);
+      for (const box of boxes) {
+        box.addEventListener('change', () =>
+          fixture.set(name, boxes.filter((one) => one.checked).map((one) => one.value).join(',')));
+      }
+      clearers.set(name, () => {
+        for (const box of boxes) box.checked = false;
+        fixture.set(name, '');
+      });
+    },
     date(field, name) {
       const month = field.querySelector(selector('dateSectionMonth-input'));
       const year = field.querySelector(selector('dateSectionYear-input'));
+      const day = field.querySelector(selector('dateSectionDay-input')); // optional
       fixture.register(name, month);
       const update = () => {
-        const valid = /^(0[1-9]|1[0-2])$/.test(month.value) && /^(19|20)\d\d$/.test(year.value);
-        fixture.set(name, valid ? `${month.value}/${year.value}` : '');
+        const valid = /^(0[1-9]|1[0-2])$/.test(month.value) && /^(19|20)\d\d$/.test(year.value) &&
+          (!day || /^(0[1-9]|[12]\d|3[01])$/.test(day.value));
+        fixture.set(name, valid ? [month.value, day?.value, year.value].filter(Boolean).join('/') : '');
       };
-      for (const input of [month, year]) for (const type of ['input', 'change']) input.addEventListener(type, update);
+      for (const input of [month, year, day ?? month]) for (const type of ['input', 'change']) input.addEventListener(type, update);
       clearers.set(name, () => {
         month.value = '';
         year.value = '';
+        if (day) day.value = '';
         fixture.set(name, '');
       });
     },
@@ -143,9 +159,9 @@
     },
     dropdown(field, name) {
       const button = field.querySelector(selector(name));
-      const labels = field.dataset.options ? field.dataset.options.split('|') : [];
       fixture.register(name, button);
       button.addEventListener('click', () => {
+        const labels = field.dataset.options ? field.dataset.options.split('|') : [];
         const wasOpen = owner === button;
         closeAll();
         if (wasOpen) return;
@@ -199,13 +215,15 @@
   const next = document.getElementById('next');
   if (!slot || !next) return; // the widgets page has no shell
 
-  let step = params.get('step') ?? 'my-information';
+  // Like Workday, the application is a draft: a visit without ?step= carries on where the last one stopped.
+  let step = params.get('step') ?? window.localStorage.getItem('workday-draft') ?? 'my-information';
   let injected = !params.get('inject');
   let bounced = !params.get('bounce');
   let serverRejected = !params.get('serverreject');
 
   async function load(name) {
     step = name;
+    window.localStorage.setItem('workday-draft', name);
     closeAll();
     slot.replaceChildren(); // like a real single-page app, the marker is gone while the next page loads
     next.textContent = name === 'review' ? 'Submit' : 'Save and Continue';

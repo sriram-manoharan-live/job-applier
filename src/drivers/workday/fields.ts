@@ -1,0 +1,180 @@
+import type { Locator } from 'playwright';
+import { getProfileValue, matchOption, matchQuestion } from '../../fill/match/index.ts';
+import { attempt, matchReason, normalize, skipped, type FillContext } from '../../fill/primitives/core.ts';
+import { fillCheckbox, fillText } from '../../fill/primitives/index.ts';
+import { normalizeQuestionKey, type Profile } from '../../profile/index.ts';
+import type { FieldStatus, PendingQuestion } from '../../types.ts';
+import { common, within } from './selectors.ts';
+import type { StepContext } from './steps/types.ts';
+import { dropdownOptions, fillCheck, fillChoice, fillDropdown, fillPrompt, promptOptions } from './widgets.ts';
+
+/** What the profile can hold for a question. */
+export type Value = string | boolean;
+
+/** The kinds of control a Workday field can hold, read from the field's own DOM. */
+export type Kind = 'dropdown' | 'prompt' | 'radio' | 'checkbox' | 'checkboxes' | 'text' | 'unsupported';
+
+/** The profile's answer to a question as the page words it, or nothing when it has none. */
+export function answerFor(label: string, profile: Profile): Value | undefined {
+  const match = matchQuestion(label, profile);
+  const value = match.kind === 'path' ? getProfileValue(profile, match.path)
+    : match.kind === 'answer' ? profile.answers[match.answerKey] : undefined;
+  return typeof value === 'string' || typeof value === 'boolean' ? value : undefined;
+}
+
+const requiredMark = /\s*\*\s*$/;
+
+/** The field's label as the page shows it, and whether the page insists on an answer. */
+export async function describeField(container: Locator, fallback: string): Promise<{ label: string; required: boolean }> {
+  // Workday labels a radio group with a legend, other fields with a label.
+  const labels = container.locator('label, legend');
+  const text = await labels.count() > 0 ? await labels.first().innerText() : '';
+  const required = requiredMark.test(text) || await container.locator('[aria-required="true"], [required]').count() > 0;
+  return { label: normalize(text.replace(requiredMark, '')) || fallback, required };
+}
+
+const textControl = 'textarea, input[type="text"], input:not([type])';
+const popupButton = '[aria-haspopup="listbox"]';
+
+export async function kindOf(container: Locator): Promise<Kind> {
+  if (await container.locator(popupButton).count() > 0) {
+    return await within(container, common.selectedItem).count() > 0 ? 'prompt' : 'dropdown';
+  }
+  if (await container.getByRole('radio').count() > 0) return 'radio';
+  const boxes = await container.getByRole('checkbox').count();
+  if (boxes > 1) return 'checkboxes';
+  if (boxes === 1) return 'checkbox';
+  return await container.locator(textControl).count() > 0 ? 'text' : 'unsupported';
+}
+
+const labelsOf = async (container: Locator, input: 'radio' | 'checkbox'): Promise<string[]> =>
+  (await container.locator(`label:has(input[type="${input}"])`).allInnerTexts()).map(normalize);
+
+/** What the candidate can pick from, read from the widget itself. */
+async function optionsOf({ root, fill }: StepContext, kind: Kind, container: Locator): Promise<string[]> {
+  const button = container.locator(popupButton).first();
+  switch (kind) {
+    case 'dropdown': return await dropdownOptions(fill, root, button);
+    case 'prompt': return await promptOptions(fill, root, button);
+    case 'radio': return await labelsOf(container, 'radio');
+    default: return await labelsOf(container, 'checkbox');
+  }
+}
+
+const declined = /\b(decline|not declared|do(?: not|n['’]t) (?:wish|want)|prefer not|choose not)\b/i;
+const affirmative = /^(yes\b|i identify as\b)/i;
+const negative = /^(no\b|i am not\b)/i;
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Workday words its choices at length ("No, I do not have a disability…", "I am not a protected
+ * veteran", "Asian (Not Hispanic or Latino) (United States of America)"). When the matcher finds
+ * nothing for a value, a decline, a yes or a no is looked for by how such options start or read,
+ * and any value by what the option begins with. One hit or none: a choice is never guessed.
+ */
+export function chooseOption(value: string, options: readonly string[]): string {
+  if (matchOption(value, options).kind !== 'none') return value;
+  const only = (accept: (option: string) => boolean): string | undefined => {
+    const hits = options.filter(accept);
+    return hits.length === 1 ? hits[0] : undefined;
+  };
+  const is = (word: string): boolean => matchOption(value, [word]).kind === 'option';
+  const pattern = is('Decline') ? declined : is('Yes') ? affirmative : is('No') ? negative : undefined;
+  const prefix = new RegExp(`^${escapeRegExp(value.trim())}\\b`, 'i');
+  return (pattern && only((option) => pattern.test(option))) ?? only((option) => prefix.test(option)) ?? value;
+}
+
+const asText = (value: Value): string => typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value;
+
+/** A group of checkboxes that is one choice (CC-305): tick the matching one, clear the others. */
+function fillGroup(ctx: FillContext, container: Locator, key: string, value: Value): Promise<FieldStatus> {
+  return attempt(ctx, key, async () => {
+    const boxes = container.getByRole('checkbox');
+    const match = matchOption(value, await labelsOf(container, 'checkbox'));
+    if (match.kind !== 'option') return skipped(ctx, key, matchReason(match));
+    for (const [index, box] of (await boxes.all()).entries()) {
+      if (index !== match.index && await box.isChecked()) await ctx.guard(box, { kind: 'uncheck' });
+    }
+    return await fillCheckbox(ctx, { key, checkbox: boxes.nth(match.index), value: true });
+  });
+}
+
+function fillAs(
+  { root, fill }: StepContext, kind: Kind, container: Locator, key: string, value: Value,
+): Promise<FieldStatus> {
+  const button = container.locator(popupButton).first();
+  switch (kind) {
+    case 'dropdown': return fillDropdown(fill, root, { key, button, value });
+    case 'prompt':
+      return fillPrompt(fill, root, { key, trigger: button, selected: within(container, common.selectedItem), value: asText(value) });
+    case 'radio': return fillChoice(fill, { key, container, value });
+    case 'checkboxes': return fillGroup(fill, container, key, value);
+    case 'checkbox':
+      return typeof value === 'boolean' ? fillCheck(fill, { key, container, value })
+        : Promise.resolve(skipped(fill, key, 'not a yes or no answer'));
+    default: return fillText(fill, { key, input: container.locator(textControl).first(), value: asText(value) });
+  }
+}
+
+const pendingTypes: Record<Exclude<Kind, 'unsupported'>, PendingQuestion['type']> = {
+  dropdown: 'select', prompt: 'select', checkboxes: 'select', radio: 'radio', checkbox: 'checkbox', text: 'text',
+};
+
+export interface FieldSpec {
+  /** The field's `formField-*` container. */
+  container: Locator;
+  /** The key of the field's status; the question key (the normalized label) when omitted. */
+  key?: string;
+  /** The label to assume when the page shows none. */
+  fallback?: string;
+  /** What to enter for the field the page labels so, or nothing when the profile has no answer. */
+  value(label: string): Value | undefined;
+}
+
+/**
+ * Fills one field from the profile. A field with no answer is left alone when optional, and
+ * becomes a question for the candidate when required. A required control it cannot read is
+ * reported, never guessed. A field the page does not have is nothing.
+ */
+export async function fillOne(context: StepContext, spec: FieldSpec): Promise<FieldStatus | PendingQuestion | undefined> {
+  const { container } = spec;
+  if (await container.count() === 0) return undefined;
+  const { label, required } = await describeField(container, spec.fallback ?? '');
+  const questionKey = normalizeQuestionKey(label);
+  const key = spec.key ?? questionKey;
+  const kind = await kindOf(container);
+  if (kind === 'unsupported' || !label) {
+    return required
+      ? { key: key || 'unlabelled', step: context.fill.step, status: 'mismatch', reason: 'required control not understood', label }
+      : undefined;
+  }
+  const value = spec.value(label);
+  if (value === undefined) {
+    if (!required) return undefined;
+    const options = kind === 'text' || kind === 'checkbox' ? [] : await optionsOf(context, kind, container);
+    return { key: questionKey, label, required: true, type: pendingTypes[kind], ...(options.length > 0 && { options }) };
+  }
+  let status = await fillAs(context, kind, container, key, value);
+  if (status.status === 'skipped' && typeof value === 'string') {
+    const adapted = chooseOption(value, await optionsOf(context, kind, container));
+    if (adapted !== value) status = await fillAs(context, kind, container, key, adapted);
+  }
+  return { ...status, label };
+}
+
+const isQuestion = (outcome: FieldStatus | PendingQuestion): outcome is PendingQuestion => 'required' in outcome;
+
+/** Fills the fields of a step in order: the questions the candidate must answer, else what was filled. */
+export async function fillFields(
+  context: StepContext, specs: readonly FieldSpec[],
+): Promise<{ fields: FieldStatus[] } | { questions: PendingQuestion[] }> {
+  const fields: FieldStatus[] = [];
+  const questions: PendingQuestion[] = [];
+  for (const spec of specs) {
+    const outcome = await fillOne(context, spec);
+    if (!outcome) continue;
+    if (isQuestion(outcome)) questions.push(outcome);
+    else fields.push(outcome);
+  }
+  return questions.length > 0 ? { questions } : { fields };
+}

@@ -1,3 +1,42 @@
 <section data-automation-id="applyFlowPrimaryQuestionsPage">
   <h2>Application Questions</h2>
+
+  <div data-automation-id="formField-authorized" data-widget="dropdown" data-name="authorized" data-required
+       data-options="Select One|Yes|No">
+    <label id="authorized-label">Are you legally authorized to work in the United States? <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="authorized" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="authorized-label">Select One</button>
+  </div>
+
+  <div data-automation-id="formField-sponsorship" data-widget="radio" data-name="sponsorship" data-required>
+    <label id="sponsorship-label">Will you now or in the future require sponsorship? <span aria-hidden="true">*</span></label>
+    <div role="radiogroup" aria-labelledby="sponsorship-label">
+      <label><input type="radio" name="sponsorship" value="yes"> Yes</label>
+      <label><input type="radio" name="sponsorship" value="no"> No</label>
+    </div>
+  </div>
+
+  <div data-automation-id="formField-adult" data-widget="radio" data-name="adult" data-required>
+    <label id="adult-label">Are you at least 18 years of age? <span aria-hidden="true">*</span></label>
+    <div role="radiogroup" aria-labelledby="adult-label">
+      <label><input type="radio" name="adult" value="yes"> Yes</label>
+      <label><input type="radio" name="adult" value="no"> No</label>
+    </div>
+  </div>
+
+  <div data-automation-id="formField-mondayStart" data-widget="prompt" data-name="mondayStart" data-required
+       data-options="Immediately|In two weeks|In a month">
+    <label id="start-label">When could you start? <span aria-hidden="true">*</span></label>
+    <button type="button" data-automation-id="mondayStart" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="start-label">Search</button>
+    <div data-automation-id="selectedItem"></div>
+  </div>
+
+  <div data-automation-id="formField-notes" data-widget="text" data-name="notes">
+    <label for="notes">Anything else we should know?</label>
+    <textarea id="notes" data-automation-id="notes"></textarea>
+  </div>
+
+  <div data-automation-id="formField-referral" data-widget="text" data-name="referral">
+    <label for="referral">Referral code</label>
+    <input id="referral" type="text" data-automation-id="referral">
+  </div>
 </section>

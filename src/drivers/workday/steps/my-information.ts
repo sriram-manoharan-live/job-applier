@@ -1,16 +1,15 @@
 import type { Locator } from 'playwright';
-import { matchQuestion, getProfileValue } from '../../../fill/match/question.ts';
 import type { OptionDomain } from '../../../fill/match/index.ts';
 import { normalize } from '../../../fill/primitives/core.ts';
 import { fillText } from '../../../fill/primitives/index.ts';
-import { normalizeQuestionKey, type Profile } from '../../../profile/index.ts';
+import { normalizeQuestionKey } from '../../../profile/index.ts';
 import type { FieldStatus, PendingQuestion } from '../../../types.ts';
+import { answerFor, describeField } from '../fields.ts';
 import { byId, common, fieldContainer, locate, within, type Selector } from '../selectors.ts';
 import { dropdownOptions, fillChoice, fillDropdown, fillPrompt, promptOptions } from '../widgets.ts';
 import type { StepContext, StepFill, WorkdayStep } from './types.ts';
 
 type Kind = 'text' | 'prompt' | 'dropdown' | 'radio';
-type Value = string | boolean;
 
 interface Field {
   key: string;
@@ -49,25 +48,6 @@ const fields: readonly Field[] = [
   { key: 'phoneExtension', id: 'phone-extension', kind: 'text', label: 'Phone Extension' },
 ];
 
-/** The profile's answer to a question as the page words it, or nothing when it has none. */
-function answerFor(label: string, profile: Profile): Value | undefined {
-  const match = matchQuestion(label, profile);
-  const value = match.kind === 'path' ? getProfileValue(profile, match.path)
-    : match.kind === 'answer' ? profile.answers[match.answerKey] : undefined;
-  return typeof value === 'string' || typeof value === 'boolean' ? value : undefined;
-}
-
-const requiredMark = /\s*\*\s*$/;
-
-/** The field's label as the page shows it, and whether the page insists on an answer. */
-async function describeField(container: Locator, field: Field): Promise<{ label: string; required: boolean }> {
-  // Workday labels a radio group with a legend, other fields with a label.
-  const labels = container.locator('label, legend');
-  const text = await labels.count() > 0 ? await labels.first().innerText() : '';
-  const required = requiredMark.test(text) || await container.locator('[aria-required="true"], [required]').count() > 0;
-  return { label: text.replace(requiredMark, '').trim() || field.label, required };
-}
-
 /** What the candidate can pick from, read from the widget itself. */
 function choices({ root, fill }: StepContext, field: Field, control: Locator, container: Locator): Promise<string[]> {
   return field.kind === 'prompt' ? promptOptions(fill, root, control)
@@ -80,7 +60,7 @@ async function fillField(context: StepContext, field: Field): Promise<FieldStatu
   const container = locate(root, fieldContainer(field.id));
   // A tenant may leave a field out of its form.
   if (await container.count() === 0) return undefined;
-  const { label, required } = await describeField(container, field);
+  const { label, required } = await describeField(container, field.label);
   const control = locate(root, byId(field.id));
   const raw = answerFor(label, profile);
   const value = typeof raw === 'string' && field.adapt ? field.adapt(raw) : raw;
