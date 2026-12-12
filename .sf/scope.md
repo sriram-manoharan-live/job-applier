@@ -32,7 +32,7 @@ Job Applier takes the first, human-in-the-loop position. It submits only with th
 - Answers drafted by an LLM. Unknown questions go to the candidate (see Risks, Q2).
 - Logging into LinkedIn, LinkedIn Easy Apply, or any LinkedIn automation beyond following public links [15][16].
 - Solving, bypassing or evading CAPTCHAs, Cloudflare challenges or bot checks [3].
-- Other ATSes (Lever, iCIMS, Taleo, SmartRecruiters and so on). The driver interface allows them later.
+- ~~Other ATSes~~: now in scope (R48–R51, addendum 2026-12-12).
 - ATS candidate portals such as MyGreenhouse [6]. The tool fills each employer's own form and creates no portal accounts.
 - Support for multiple users, a hosted service or cloud sync.
 - Cover-letter generation and resume tailoring.
@@ -339,6 +339,10 @@ The candidate asked for full real-apply testing. To keep fake applications out o
 - **R45: resume PDF import.** It extracts the resume locally, then uses Claude structured extraction (`claude-opus-5-5`) into profile v1. Every value needs a verified source quote, and the candidate accepts it as a diff. EEO fields are never touched.
 - **R46: AI-drafted answers, which supersedes the Q2 recommendation.** The candidate chose AI drafting. Drafts are grounded only in the candidate's own sources (profile, answers bank, resume, LinkedIn export), with verified quotes. Job and question text is treated as untrusted data, and the model gets no tools. EEO, legal, attestation and salary questions are never drafted. Nothing is filled until the candidate approves it, and approved answers join the answers bank.
 - **R47: multi-page walker.** Every ATS flow goes through all its pages via a shared walker. It identifies each page, fills, screenshots and saves state, then advances (advance vs final vs ambiguous buttons, with final detected by page markers). It waits for real transitions, handles validation after Next, guards against loops with a 25-page cap, goes back to fix fields, resumes mid-flow, and handles conditional pages. Multi-page fixtures exist for every ATS and in the mock ATS.
+- **R48: driver kit and generic driver.** A declarative `AtsSpec` and scaffolder make new portals cheap to add. A conservative generic driver handles unrecognised forms: high-confidence fields only, stopping at anything ambiguous.
+- **R49: more ATSes.** Lever, SmartRecruiters, Workable, iCIMS, Oracle Taleo and Recruiting Cloud, SAP SuccessFactors, BambooHR, Rippling, Recruitee, Teamtailor, JazzHR, Breezy, Personio, Gem, Dover, Pinpoint, UKG, ADP, Paylocity and Dayforce. Each needs fixtures, a mock-ATS flow, a live dry run and 100% tests. Account-based portals follow the Workday account rule, and e-signatures and consent checkboxes are always the candidate's call.
+- **R50: job-board resolvers.** Indeed, Glassdoor, ZipRecruiter, Dice, Built In, Wellfound and Welcome to the Jungle are resolved through public external-apply links only. In-board apply or login stops and asks.
+- **R51: multi-ATS live QA.** A dry run on a real public posting for every supported portal, published as `docs/supported-portals.md`.
 - **Not allowed:** dummy or fictional identities, throwaway-email accounts, or submissions on real employers' postings or Workday tenants.
 
 ## References

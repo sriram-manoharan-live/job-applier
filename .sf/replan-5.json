@@ -1,0 +1,206 @@
+{
+ "projectId": "local-job-applier",
+ "summary": "Replan 5 (2026-12-12): candidate asked to support other portals like the original four. Adds a driver kit with a conservative generic driver, drivers for Lever, SmartRecruiters, Workable, iCIMS, Oracle Taleo/ORC, SuccessFactors and SMB and payroll ATS packs, job-board resolvers, and live QA across all of them.",
+ "tickets": [
+  {
+   "key": "driver-kit",
+   "title": "ATS driver kit and conservative generic driver for unrecognised portals",
+   "description": "Adds R48. Make new portals cheap to add, and handle portals without a dedicated driver.\n\n- Driver kit: a declarative `AtsSpec` (URL patterns, DOM markers, iframe and embed rules, field map from label or automation-id to profile path, page markers, advance, final and dangerous button rules, verification senders, account-wall markers) plus small hooks for custom widgets. Existing drivers keep working; convert at least one (Greenhouse) to prove the kit.\n- `apply new-driver <name>` scaffolds a spec, fixture folders, a mock-ATS flow stub and test files.\n- Generic driver, used when no driver matches and the page holds an application form: it fills only fields it can match with high confidence (R11), walks pages with the multi-page walker (R47), and stops at review, at anything ambiguous, or at any account wall. It reports which fields it filled and which it left blank. In dry-run it never clicks final buttons.\n- Unknown-portal report: a non-PII capture summary (`apply capture --report`) for the candidate to share, so a dedicated driver can be added later.\n- Tests: unit tests for spec validation and matching; integration tests running the generic driver on three unfamiliar fixture forms (single-page, multi-page, iframe) to review, plus the converted Greenhouse driver passing its original tests. 100%, tagged [R48].\n\nRefs: scope R4, R7, R11, R15, R47, R48 (addendum).",
+   "acceptance": [
+    "The converted Greenhouse driver passes all its original tests on the kit",
+    "The generic driver walks three unfamiliar fixture forms to review, filling only high-confidence fields and stopping on anything ambiguous",
+    "`apply new-driver` scaffolds a working stub; 100% coverage"
+   ],
+   "estimate": 5,
+   "dependsOn": [
+    "SRI-79",
+    "SRI-63"
+   ],
+   "labels": []
+  },
+  {
+   "key": "lever",
+   "title": "Lever driver (jobs.lever.co, embedded Lever)",
+   "description": "Adds support under R49 (more ATSes). Hosted at `jobs.lever.co/<company>/<postingId>[/apply]`, often embedded on company sites. Usually one page with resume upload, name, email, phone, current company, links, custom questions, EEO survey and possible hCaptcha or reCAPTCHA (stop per R18). Public postings API `api.lever.co/v0/postings/<company>` for metadata (R8).\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R49 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R49]"
+   ],
+   "estimate": 3,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "smartrecruiters",
+   "title": "SmartRecruiters driver (jobs.smartrecruiters.com, oneclick apply)",
+   "description": "Adds support under R49 (more ATSes). Postings at `jobs.smartrecruiters.com/<Company>/<id>` and careers subdomains. The apply flow is a multi-step SPA with an optional profile import (skip it; fill from the profile), screening questions and a privacy consent checkbox (ask the candidate the first time, then remember it per company). Public Posting API for metadata.\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R49 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R49]"
+   ],
+   "estimate": 3,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "workable",
+   "title": "Workable driver (apply.workable.com)",
+   "description": "Adds support under R49 (more ATSes). `apply.workable.com/<company>/j/<shortcode>[/apply]`, single page with sections, resume parse autofill (reconcile per R13), custom questions and EEO.\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R49 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R49]"
+   ],
+   "estimate": 3,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "icims",
+   "title": "iCIMS driver (careers-*.icims.com, iframe portals)",
+   "description": "Adds support under R49 (more ATSes). `careers-<co>.icims.com/jobs/<id>/<slug>/job` and `/login`; often an iframe (`in_iframe=1`) inside company sites. It needs an email-based candidate login or account, is multi-page (profile, questions, EEO, e-signature), and offers resume parse. Account rule applies; e-signature is never auto-signed: ask the candidate.\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R49 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R49]"
+   ],
+   "estimate": 5,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "oracle",
+   "title": "Oracle Taleo and Oracle Recruiting Cloud drivers",
+   "description": "Adds support under R49 (more ATSes). Taleo: `<co>.taleo.net/careersection/...`, an account-based multi-page flow (account rule applies). Oracle Recruiting Cloud (Fusion): `*.oraclecloud.com/hcmUI/CandidateExperience/...`, an email-first flow that sends a one-time PIN by email (read via R21 or R40 with the sender allowlisted), then multi-step sections and e-signature (never auto-signed).\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R49 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R49]"
+   ],
+   "estimate": 5,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "successfactors",
+   "title": "SAP SuccessFactors driver",
+   "description": "Adds support under R49 (more ATSes). Career sites on `career*.successfactors.com` / `*.successfactors.eu` and custom domains (`jobs.<co>.com` powered by SuccessFactors). Account-based (account rule applies), a long multi-section form with resume parse, questionnaires and data-privacy consent (ask the candidate, then remember it per company).\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R49 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R49]"
+   ],
+   "estimate": 5,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "ats-pack-smb-a",
+   "title": "SMB ATS pack A: BambooHR, Rippling, Recruitee, Teamtailor",
+   "description": "Adds support under R49 (more ATSes). BambooHR `<co>.bamboohr.com/careers/<id>`; Rippling `ats.rippling.com/<co>/jobs/<id>`; Recruitee `<co>.recruitee.com/o/<slug>`; Teamtailor `<co>.teamtailor.com/jobs/<id>` and career-site domains. Mostly single-page guest apply, built on the driver kit as specs.\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R49 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R49]"
+   ],
+   "estimate": 5,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "ats-pack-smb-b",
+   "title": "SMB ATS pack B: JazzHR, Breezy, Personio, Gem, Dover, Pinpoint",
+   "description": "Adds support under R49 (more ATSes). JazzHR `<co>.applytojob.com/apply/<id>`; Breezy `<co>.breezy.hr/p/<id>`; Personio `<co>.jobs.personio.de/job/<id>` (also `.com`); Gem `jobs.gem.com/<co>/<id>`; Dover `app.dover.com/apply/<co>/<id>`; Pinpoint `<co>.pinpointhq.com/postings/<id>`. Mostly single-page guest apply, built on the driver kit as specs.\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R49 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R49]"
+   ],
+   "estimate": 5,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "ats-pack-payroll",
+   "title": "Payroll-suite ATS pack: UKG, ADP, Paylocity, Dayforce",
+   "description": "Adds support under R49 (more ATSes). UKG `recruiting.ultipro.com/<tenant>/JobBoard/...` and `recruiting2.ultipro.com`; ADP Workforce Now `workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=...`; Paylocity `recruiting.paylocity.com/Recruiting/Jobs/Details/<id>`; Dayforce `jobs.dayforcehcm.com/...`. Often account-based and multi-page; account rule applies.\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R49 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R49]"
+   ],
+   "estimate": 5,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "aggregator-resolvers",
+   "title": "Job-board link resolvers: Indeed, Glassdoor, ZipRecruiter, Dice, Built In, Wellfound, Welcome to the Jungle",
+   "description": "Adds R50. Many links come from job boards, not employers. Resolve them to the employer's ATS when it is publicly possible, and never log in.\n\n- Per board, follow only public redirects and public \"Apply on company site\" links from the job page. If applying requires that board's own account or in-board apply (Indeed Apply, ZipRecruiter 1-Click, Wellfound, Glassdoor Easy Apply), stop with `blocked:login-required` and ask the candidate for the employer link. No logins and no scraping beyond the one public page fetch (same policy as LinkedIn, R5).\n- Strip tracking parameters and detect the destination ATS (R4) including all newly supported ones.\n- Polite fetching (R19); challenge pages stop with exit 20 (R18).\n- Tests: unit tests with saved, sanitized public-page fixtures for each board (redirect chains, external-apply, in-board-apply and login cases); integration tests resolving fixture links through to fixture ATS pages. 100%, tagged [R50].\n\nRefs: scope R4, R5, R18, R19, R50 (addendum).",
+   "acceptance": [
+    "Each board's external-apply fixture resolves to the right ATS target; in-board or login-only cases stop with blocked:login-required",
+    "No login or automation beyond one public page fetch per link",
+    "Unit and integration tests at 100%, tagged [R50]"
+   ],
+   "estimate": 3,
+   "dependsOn": [
+    "driver-kit"
+   ],
+   "labels": []
+  },
+  {
+   "key": "multi-ats-live-qa",
+   "title": "Live dry-run QA across every supported ATS and job board",
+   "description": "Adds R51. Prove the new portals on real public postings before the final QA.\n\n- For each supported ATS (the original 4 plus Lever, SmartRecruiters, Workable, iCIMS, Taleo/ORC, SuccessFactors and the SMB and payroll packs), and each job board, pick one current public posting and run a dummy-profile dry run.\n- Expected outcomes: review for guest-apply portals; account-required for account-based ones; login-required for in-board apply.\n- Record per-page screenshots and step logs locally (no PII in the report) and a supported-portal matrix (ATS \u2192 status, pages walked, fields filled or total, notes) in `docs/supported-portals.md`, for the README.\n- File a bug ticket for each failure and re-test after fixes.\n\nRefs: scope R31, R47\u2013R51 (addendum).",
+   "acceptance": [
+    "Every supported ATS and board has a recorded live dry run with its expected outcome or a filed bug",
+    "docs/supported-portals.md lists each portal, its status and evidence paths, with no PII",
+    "No submit, account or code actions in any dry-run log"
+   ],
+   "estimate": 5,
+   "dependsOn": [
+    "lever",
+    "smartrecruiters",
+    "workable",
+    "icims",
+    "oracle",
+    "successfactors",
+    "ats-pack-smb-a",
+    "ats-pack-smb-b",
+    "ats-pack-payroll",
+    "aggregator-resolvers",
+    "SRI-57"
+   ],
+   "labels": []
+  }
+ ]
+}
