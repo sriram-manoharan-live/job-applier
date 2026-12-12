@@ -24,6 +24,7 @@
   "dependencies": {
     "@napi-rs/keyring": "^2.1.0",
     "fs-native-extensions": "1.6.0",
+    "parse5": "8.1.1",
     "playwright": "1.65.2",
     "undici": "^7.30.5",
     "zod": "^4.0.0"

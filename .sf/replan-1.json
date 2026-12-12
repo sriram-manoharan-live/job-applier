@@ -1,0 +1,57 @@
+{
+ "projectId": "local-job-applier",
+ "summary": "Replan 1 (2026-12-12): candidate asked for full real-apply testing. Adds mock-ATS end-to-end live-mode tests, a live submit on a candidate-owned job board, and a guided real application with the real profile. No fake applications to real employers.",
+ "tickets": [
+  {
+   "key": "mock-ats-e2e",
+   "title": "Local mock ATS for end-to-end live-mode tests: real submit, account creation, Gmail verification code",
+   "description": "Adds R32. Exercise the parts of the tool that dry-run never reaches (submit, Workday-style account creation, verification-code entry), with nothing reaching a real employer.\n\n- `test/mock-ats/`: a local HTTP server on 127.0.0.1 that serves Greenhouse-, Ashby-, Jobvite- and Workday-style apply flows. Build it from the existing sanitized fixtures and shims, and add working Submit, Create Account, Sign In and verification-code endpoints. It records every received submission in memory and answers with a confirmation page.\n- Loopback exception to the dry-run guard (R15): the dummy profile may perform guarded actions only when the target origin is the mock ATS's own loopback origin (127.0.0.1 or ::1, on the port the harness started). Hard-code this check, never make it configurable, and cover it with tests proving that any non-loopback origin is still refused, including localhost names that resolve elsewhere, redirects off loopback, and iframes.\n- Verification code, real Gmail path: on Create Account or Submit, the mock sends the code to the candidate's own Gmail. It uses `orca gmail draft` and `orca gmail send` from that account to itself, with subject `[job-applier mock] Your verification code` and a fresh random code. The tool's normal reader (R21/R22) must pick it up through a mock-only allowlist entry (the candidate's own address plus that subject), enabled only while the target is the loopback mock. Offline CI uses a faked `orca gmail` executable; the real-Gmail variant is an opt-in script `npm run e2e:mock:gmail`, run once during this ticket's QA.\n- `npm run e2e:mock` covers all four ATS flows: the needs-input questions get dummy answers through `apply resume`, then account creation, code entry, review, R17 confirmation, submit, the audit-log entry and a screenshot of every step.\n\nRefs: scope R15, R17, R20\u2013R23, R32 (addendum).",
+   "acceptance": [
+    "`npm run e2e:mock` passes: every mock ATS flow reaches a recorded submission after answering the needs-input questions with dummy answers and entering a verification code",
+    "Tests prove the dummy profile still refuses submit, create-account and send-code actions on any non-loopback origin, including redirect and iframe cases",
+    "`npm run e2e:mock:gmail` once delivers a real self-sent code email that the reader extracts; the QA report shows the step statuses and the screenshot paths, with no code values and no email bodies",
+    "100% coverage is kept; the mock server and its exception sit under test"
+   ],
+   "estimate": 5,
+   "labels": [],
+   "dependsOn": [
+    "SRI-51",
+    "SRI-56",
+    "SRI-35"
+   ]
+  },
+  {
+   "key": "owned-board-submit",
+   "title": "Live submit to a candidate-owned test job board (Greenhouse or Ashby trial) with a test identity",
+   "description": "Adds R33. Run a real submission on a live ATS without involving any employer: the candidate owns the job board, so the application only ever reaches them.\n\n- Needs the candidate: ask through a decision (sf question) for the URL of a test job on a Greenhouse or Ashby job board they own (for example a trial account). Recommended answer: an Ashby or Greenhouse trial board with one posting named `Job Applier test`. Do not start until the candidate supplies it.\n- The test identity lives in `~/.job-applier/test-owned/profile.json`. It has `\"dummy\": false`, fictional person data, and the candidate's own Gmail with plus-addressing (`<user>+jobapplier@gmail.com`) so verification codes reach Gmail. Create it with the candidate's confirmation; it never enters git.\n- Allow live mode for this profile only when the resolved target's board token or org matches the candidate-confirmed owned board, stored in `~/.job-applier/config.json`. On any other target, refuse with a clear error.\n- Run: `apply <owned job url> --profile ~/.job-applier/test-owned/profile.json`. Answer the needs-input questions with dummy answers, enter any email verification code automatically from Gmail, confirm per R17, submit, then check the application in the candidate's own ATS (the candidate confirms it, or it is read back through the board's public confirmation page). Take a screenshot of every step.\n- Never use this profile on employer postings.\n\nRefs: scope R17, R21, R33 (addendum).",
+   "acceptance": [
+    "The candidate supplied the owned board URL through a decision, and the binding is stored in ~/.job-applier/config.json",
+    "The test-owned profile is refused on any other target, including the six employer test links",
+    "One real submission completes on the owned board, with screenshots of every step, the audit-log entry and the candidate's confirmation that it arrived",
+    "The QA report has statuses and local screenshot paths only, with no PII"
+   ],
+   "estimate": 3,
+   "labels": [],
+   "dependsOn": [
+    "mock-ats-e2e",
+    "SRI-57"
+   ]
+  },
+  {
+   "key": "real-profile-apply",
+   "title": "Guided real application with the candidate's real profile to a job they choose",
+   "description": "Adds R34. The intended use, done for real once and verified: the candidate's real profile on a job they actually want.\n\n- Needs the candidate, through decisions: (1) put the real `~/.job-applier/profile.json` and `resume.pdf` in place (the agent never asks for values in chat or Linear; it only checks that the profile validates); (2) give the job link; (3) answer each needs-input question (the real answers are saved to profile.answers); (4) confirm the submit per R17 after reviewing the screenshots. Any of these can be declined, and that ends the ticket with the status recorded.\n- Workday tenants: create the account only after an explicit candidate confirmation. The password goes in the Keychain (R20), and the verification code comes from Gmail (R21).\n- At review the browser window stays open. The candidate may click Submit themselves instead of using `apply submit`.\n- Record the outcome in the audit log. Report only statuses, the ATS and local screenshot paths, never profile values or company-confidential details.\n\nRefs: scope R17, R20, R21, R34 (addendum).",
+   "acceptance": [
+    "The real profile validates without any profile value appearing in logs, chat, Linear or git",
+    "The application reaches review with every field filled or answered by the candidate, and is submitted only after the candidate's explicit confirmation (or by the candidate's own click)",
+    "Any Workday account is created only after confirmation, with the password in the Keychain and the verification code read from Gmail",
+    "The QA report has statuses and local screenshot paths only"
+   ],
+   "estimate": 3,
+   "labels": [],
+   "dependsOn": [
+    "owned-board-submit"
+   ]
+  }
+ ]
+}

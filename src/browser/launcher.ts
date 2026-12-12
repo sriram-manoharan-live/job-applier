@@ -10,6 +10,8 @@ export interface BrowserOptions {
   channel?: 'chrome';
   trace?: boolean;
   har?: boolean;
+  /** Use a disposable browser profile instead of the application's saved session. */
+  temporaryProfile?: boolean;
   /** False leaves SIGINT, SIGTERM and SIGHUP to the caller instead of Playwright exiting the process. */
   handleSignals?: boolean;
 }
@@ -22,7 +24,7 @@ export async function launchBrowser(options: BrowserOptions = {}) {
     : undefined;
   const harPath = debug && options.har ? path.join(debug, 'network.har') : undefined;
   const tracePath = debug && options.trace ? path.join(debug, 'trace.zip') : undefined;
-  const context = await chromium.launchPersistentContext(home.browser, {
+  const context = await chromium.launchPersistentContext(options.temporaryProfile ? '' : home.browser, {
     headless: options.headless ?? false,
     channel: options.channel,
     recordHar: harPath ? { path: harPath } : undefined,
