@@ -1,5 +1,5 @@
 import type { Profile } from '../../../profile/index.ts';
-import { answerFor, fieldsOf, fillFields, idOf, type FieldSpec } from '../fields.ts';
+import { answerFor, fillPage } from '../fields.ts';
 import { byId, type Selector } from '../selectors.ts';
 import type { WorkdayStep } from './types.ts';
 
@@ -45,24 +45,16 @@ const step: WorkdayStep = {
   selectors,
   async fill(context) {
     const { profile } = context;
-    const containers = await fieldsOf(context, marker);
-    const specs: FieldSpec[] = [];
-    for (const container of containers) {
-      const id = await idOf(container);
+    return await fillPage(context, marker, ({ container, id }) => {
       const disclosure = Object.hasOwn(disclosures, id) ? disclosures[id] : undefined;
-      if (disclosure) {
-        specs.push({
-          container, key: keyOf(id), fallback: disclosure.label,
-          value: (page) => answerFor(page, profile) ?? stated(profile.voluntary[disclosure.key]),
-        });
-      } else {
-        specs.push({
-          container, key: keyOf(id), ...(id === terms.id && { fallback: terms.label }),
-          value: (page) => answerFor(page, profile),
-        });
-      }
-    }
-    return await fillFields(context, specs);
+      return disclosure ? {
+        container, key: keyOf(id), fallback: disclosure.label,
+        value: (page) => answerFor(page, profile) ?? stated(profile.voluntary[disclosure.key]),
+      } : {
+        container, key: keyOf(id), ...(id === terms.id && { fallback: terms.label }),
+        value: (page) => answerFor(page, profile),
+      };
+    });
   },
 };
 

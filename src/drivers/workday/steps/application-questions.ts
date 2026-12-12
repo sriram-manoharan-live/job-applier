@@ -1,4 +1,4 @@
-import { answerFor, fieldsOf, fillFields } from '../fields.ts';
+import { answerFor, fillPage } from '../fields.ts';
 import { byId } from '../selectors.ts';
 import type { WorkdayStep } from './types.ts';
 
@@ -14,10 +14,9 @@ const step: WorkdayStep = {
   marker,
   selectors: {},
   async fill(context) {
-    const containers = await fieldsOf(context, marker);
-    return await fillFields(context, containers.map((container) => ({
+    return await fillPage(context, marker, ({ container }) => ({
       container, value: (label) => answerFor(label, context.profile),
-    })));
+    }));
   },
 };
 

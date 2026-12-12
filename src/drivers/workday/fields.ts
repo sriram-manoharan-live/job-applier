@@ -1,10 +1,11 @@
 import type { Locator } from 'playwright';
 import { getProfileValue, matchOption, matchQuestion } from '../../fill/match/index.ts';
+import { GuardStop } from '../../browser/guard.ts';
 import { attempt, matchReason, normalize, skipped, type FillContext } from '../../fill/primitives/core.ts';
 import { fillCheckbox, fillText } from '../../fill/primitives/index.ts';
 import { normalizeQuestionKey, type Profile } from '../../profile/index.ts';
 import type { FieldStatus, PendingQuestion } from '../../types.ts';
-import { common, containerPrefix, fieldContainer, locate, within, type Selector } from './selectors.ts';
+import { byId, common, containerPrefix, locate, within, type Selector } from './selectors.ts';
 import type { StepContext } from './steps/types.ts';
 import { dropdownOptions, fillCheck, fillChoice, fillDate, fillDropdown, fillPrompt, promptOptions } from './widgets.ts';
 
@@ -33,14 +34,30 @@ export async function describeField(container: Locator, fallback: string): Promi
   return { label: normalize(text.replace(requiredMark, '')) || fallback, required };
 }
 
+/** A field on a step's page: its id, and its container, told apart from any other with the same id. */
+export interface PageField {
+  id: string;
+  /** Which of the fields with this id it is, in page order. */
+  place: number;
+  container: Locator;
+}
+
+const quoted = (text: string): string => text.replace(/["\\]/g, '\\$&');
+
 /**
- * Every field container a step's page shows, each found by its own id: a question that answering
- * another one reveals does not shift the later fields onto the wrong containers.
+ * Every field container a step's page shows now, each found by its own id (and, for an id the page
+ * repeats, by its place among them): a question that answering another one reveals does not shift
+ * the later fields onto the wrong containers.
  */
-export async function fieldsOf({ root }: StepContext, marker: Selector): Promise<Locator[]> {
+export async function fieldsOf({ root }: StepContext, marker: Selector): Promise<PageField[]> {
   const page = locate(root, marker);
-  const containers = await page.locator(`[data-automation-id^="${containerPrefix}"]`).all();
-  return await Promise.all(containers.map(async (container) => within(page, fieldContainer(await idOf(container)))));
+  const ids = await Promise.all((await page.locator(`[data-automation-id^="${containerPrefix}"]`).all()).map(idOf));
+  const seen = new Map<string, number>();
+  return ids.map((id) => {
+    const place = seen.get(id) ?? 0;
+    seen.set(id, place + 1);
+    return { id, place, container: page.locator(`[data-automation-id="${quoted(containerPrefix + id)}"]`).nth(place) };
+  });
 }
 
 /** The id of a field's container, without the `formField-` prefix. */
@@ -94,7 +111,8 @@ async function optionsOf({ root, fill }: StepContext, kind: Kind, container: Loc
 async function readOptions(context: StepContext, kind: Kind, container: Locator): Promise<string[]> {
   try {
     return await optionsOf(context, kind, container);
-  } catch {
+  } catch (error) {
+    if (error instanceof GuardStop) throw error;
     return [];
   }
 }
@@ -151,10 +169,19 @@ function fillAs(
       return typeof value === 'boolean' ? fillCheck(fill, { key, container, value })
         : Promise.resolve(skipped(fill, key, 'not a yes or no answer'));
     case 'date':
-      return typeof value === 'string' ? fillDate(fill, { key, container, value })
+      return typeof value === 'string' ? fillDateParts(fill, container, key, value)
         : Promise.resolve(skipped(fill, key, 'not a date'));
     default: return fillText(fill, { key, input: container.locator(textControl).first(), value: asText(value) });
   }
+}
+
+/** The month and year through the widget, and the day too when the field has one. */
+async function fillDateParts(ctx: FillContext, container: Locator, key: string, value: string): Promise<FieldStatus> {
+  const status = await fillDate(ctx, { key, container, value });
+  const day = within(container, byId('dateSectionDay-input'));
+  const given = /^\d{4}-\d{2}-(\d{2})$/.exec(value)?.[1];
+  if (status.status !== 'filled' || await day.count() === 0) return status;
+  return given ? await fillText(ctx, { key, input: day, value: given }) : skipped(ctx, key, 'the date has no day');
 }
 
 const pendingTypes: Record<Exclude<Kind, 'unsupported'>, PendingQuestion['type']> = {
@@ -210,17 +237,39 @@ export async function fillOne(context: StepContext, spec: FieldSpec): Promise<Fi
 
 const isQuestion = (outcome: FieldStatus | PendingQuestion): outcome is PendingQuestion => 'required' in outcome;
 
+const settle = (
+  outcomes: readonly (FieldStatus | PendingQuestion)[],
+): { fields: FieldStatus[] } | { questions: PendingQuestion[] } => {
+  const questions = outcomes.filter(isQuestion);
+  return questions.length > 0 ? { questions } : { fields: outcomes.filter((outcome): outcome is FieldStatus => !isQuestion(outcome)) };
+};
+
 /** Fills the fields of a step in order: the questions the candidate must answer, else what was filled. */
 export async function fillFields(
   context: StepContext, specs: readonly FieldSpec[],
 ): Promise<{ fields: FieldStatus[] } | { questions: PendingQuestion[] }> {
-  const fields: FieldStatus[] = [];
-  const questions: PendingQuestion[] = [];
+  const outcomes: (FieldStatus | PendingQuestion)[] = [];
   for (const spec of specs) {
     const outcome = await fillOne(context, spec);
-    if (!outcome) continue;
-    if (isQuestion(outcome)) questions.push(outcome);
-    else fields.push(outcome);
+    if (outcome) outcomes.push(outcome);
   }
-  return questions.length > 0 ? { questions } : { fields };
+  return settle(outcomes);
+}
+
+/**
+ * Fills every field the page shows, and looks again after each one: an answer can reveal a question
+ * that was not there before, and that question is answered, or asked for, before Next is clicked.
+ */
+export async function fillPage(
+  context: StepContext, marker: Selector, specOf: (field: PageField) => FieldSpec,
+): Promise<{ fields: FieldStatus[] } | { questions: PendingQuestion[] }> {
+  const outcomes: (FieldStatus | PendingQuestion)[] = [];
+  const done = new Set<string>();
+  for (;;) {
+    const next = (await fieldsOf(context, marker)).find(({ id, place }) => !done.has(`${id}#${place}`));
+    if (!next) return settle(outcomes);
+    done.add(`${next.id}#${next.place}`);
+    const outcome = await fillOne(context, specOf(next));
+    if (outcome) outcomes.push(outcome);
+  }
 }
