@@ -1,6 +1,6 @@
 {
  "projectId": "local-job-applier",
- "summary": "Replan 2 (2026-12-12): candidate asked for an application board, a profile/answers portal that feeds applications, email monitoring through Gmail or Outlook, a LinkedIn connector (via the candidate's own data export, no login automation), and full unit and integration test coverage traced to requirements.",
+ "summary": "Replan 2 (2026-12-12): candidate asked for an application board, a profile/answers portal that feeds applications, email monitoring through Gmail or Outlook, a LinkedIn connector (via the candidate's own data export, no login automation), and full unit and integration test coverage traced to requirements. Also: README with generated screenshots once all work is done.",
  "tickets": [
   {
    "key": "tracker-model",
@@ -133,6 +133,23 @@
     "mail-monitor",
     "linkedin-import",
     "SRI-63"
+   ]
+  },
+  {
+   "key": "readme-screenshots",
+   "title": "README with features, usage, safety rules, QA results and committed screenshots",
+   "description": "Adds R44. Once all other work and final QA are done, update the GitHub README so the project explains itself, with screenshots.\n\n- README sections:\n  - what it does;\n  - supported ATSes and link types (with the blocked cases: LinkedIn Easy Apply, hackajob login, CAPTCHAs);\n  - install (Node 23, `npm ci`, Playwright Chromium);\n  - the profile and the `~/.job-applier` layout;\n  - CLI usage (`apply`, `resolve/detect/fill/review/submit`, `resume`, `status`, `list/mark/show`, `capture`, `prune`, `mail`, `import linkedin`, `portal`);\n  - the portal (board, detail, profile and answers editor);\n  - mail connectors (Gmail through Orca, Outlook through Graph);\n  - safety rules (dry-run, per-application confirmation, no CAPTCHA bypass, no LinkedIn automation, PII stays out of git);\n  - testing (unit, integration, mock ATS e2e, coverage gate, test matrix link);\n  - latest final QA results (pass/fail per scenario, no PII).\n- Screenshots are generated, never hand-captured: `npm run docs:screenshots` runs Playwright against the local mock ATS and the portal, seeded with a synthetic profile and tracker committed for this purpose. The synthetic data is obviously fictional, uses RFC 2606 domains and 555-01xx numbers, and passes the PII scan. It captures:\n  1. the board;\n  2. an application's detail and timeline;\n  3. the profile and answers editor;\n  4. a pending-questions prompt;\n  5. a mock Greenhouse form filled at review;\n  6. a mock Workday step;\n  7. the CLI `apply list` output.\n  It writes PNGs to `docs/screenshots/` (optimized, under 300 KB each), and the README embeds them.\n- Never commit screenshots from live sites or from `~/.job-applier`, including dummy-profile runs. The PII scan stays green.\n- Tests: a test that every image the README references exists, and a smoke test of the screenshot script against the mock (it runs in CI without updating the committed images).\n\nRefs: scope R27, R35, R44 (addendum).",
+   "acceptance": [
+    "The README covers features, install, CLI, portal, mail connectors, safety rules, testing and the latest final QA results",
+    "`npm run docs:screenshots` regenerates the seven screenshots from the mock ATS and portal with synthetic data, and the README embeds them",
+    "The PII scan passes; no image comes from a live site or ~/.job-applier; the image-reference test and the script smoke test pass"
+   ],
+   "estimate": 2,
+   "labels": [],
+   "dependsOn": [
+    "test-traceability",
+    "SRI-64",
+    "SRI-65"
    ]
   }
  ]
