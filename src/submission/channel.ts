@@ -136,10 +136,12 @@ export async function openChannel(
   if (await listening(file)) throw new Error('Another session already controls this application');
   await unlink(file).catch(() => undefined);
   const open = new Set<Socket>();
+  const serving = new Set<Promise<void>>();
   const server = net.createServer((socket) => {
     open.add(socket);
     socket.once('close', () => open.delete(socket));
-    void serve(socket, handler, requestTimeoutMs);
+    const served = serve(socket, handler, requestTimeoutMs).finally(() => serving.delete(served));
+    serving.add(served);
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
@@ -147,10 +149,13 @@ export async function openChannel(
   });
   await chmod(file, 0o600);
   return {
-    close: () => new Promise<void>((resolve) => {
-      server.close(() => { void unlink(file).catch(() => undefined).then(resolve); });
+    // A submission still running finishes, and records what it did, before the caller ends the session.
+    async close() {
+      const stopped = new Promise<void>((resolve) => { server.close(() => resolve()); });
       for (const socket of open) socket.destroy();
-    }),
+      await Promise.allSettled([stopped, ...serving]);
+      await unlink(file).catch(() => undefined);
+    },
   };
 }
 

@@ -238,7 +238,9 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
     authority: current.authority, store: app.store, home: await deps.home(), emailClient: deps.emailClient,
     now: deps.now, isAlive: deps.isAlive, busy: false, spent: false,
   };
-  const channel = await openChannel(socketPath(live.home.root, appId), (request, ask) => attemptSubmit(live, request, ask))
+  // A channel that cannot open only disables `apply submit`: the window stays open.
+  const channel = await Promise.resolve()
+    .then(() => openChannel(socketPath(live.home.root, appId), (request, ask) => attemptSubmit(live, request, ask)))
     .catch((error: unknown) => {
       app.logger.warn({ step: 'review', status: 'failed', msg: `control channel: ${messageOf(error)}` });
       // Otherwise `apply submit` would later say no session is open while this window still is.

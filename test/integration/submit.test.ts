@@ -267,4 +267,15 @@ describe('a real profile', () => {
       await new Promise<void>((resolve) => squatter.close(() => resolve()));
     }
   });
+
+  it('keeps the window open when the home folder is too deep for a socket', async () => {
+    const deep = path.join(home, 'd'.repeat(80));
+    await mkdir(deep, { recursive: true, mode: 0o700 });
+    vi.stubEnv('JOB_APPLIER_HOME', deep);
+    await writeFile(path.join(deep, 'resume.pdf'), '%PDF-1.4 fake', { mode: 0o600 });
+    const held = await holding();
+    await vi.waitFor(() => expect(held.stderr()).toContain('apply submit cannot reach this window (The home folder path is too long'));
+    expect(held.stderr()).not.toContain('Cleanup failed');
+    expect(await held.close()).toBe(0);
+  });
 });

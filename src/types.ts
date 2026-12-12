@@ -102,7 +102,14 @@ export interface SubmitContext extends RunContext {
 /** The ATS's answer to a submission. `verification` means a code from the candidate's email is needed. */
 export type SubmitResult =
   | { kind: 'submitted' }
-  | { kind: 'verification'; enter(code: string): Promise<{ kind: 'submitted' } | { kind: 'failed'; detail: string }> }
+  | {
+    kind: 'verification';
+    /**
+     * Types the code and finishes. `authorize` is one more single-use token, for a verification step whose
+     * own button the guard counts as a submit.
+     */
+    enter(code: string, authorize: SubmitContext['authorize']): Promise<{ kind: 'submitted' } | { kind: 'failed'; detail: string }>;
+  }
   | { kind: 'failed'; detail: string };
 
 export type StepResult =

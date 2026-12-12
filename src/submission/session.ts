@@ -97,7 +97,9 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
     // The click cannot be undone, so it is recorded before anything that can still go wrong.
     await audit(live, 'submitted');
     await live.store.update(live.appId, { finished: true, lastResult: { status: 'submitted', step: 'submit' } });
-    return result.kind === 'submitted' ? submitted : await verify(live, result, trigger, ask);
+    if (result.kind === 'submitted') return submitted;
+    // The application is sent whatever happens next, so the candidate is told so and can finish by hand.
+    return await verify(live, result, trigger, ask).catch((error: unknown) => unverified(errorMessage(error)));
   } catch (error) {
     return failed(errorMessage(error));
   } finally {
@@ -106,6 +108,11 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
 }
 
 const submitted: Reported = { kind: 'review', step: 'submitted', message: 'Submitted.' };
+
+const unverified = (detail: string): Reported => ({
+  kind: 'needs-input', step: 'verification',
+  message: `Submitted, but the verification step did not finish (${detail}). Enter the code from your email in the open window.`,
+});
 
 /** R21: the code from the candidate's mail, or the candidate's own, for the ATS's verification step. */
 async function verify(
@@ -132,8 +139,8 @@ async function verify(
       message: 'Submitted. Enter the verification code from your email in the open window to finish.',
     };
   }
-  const entered = await step.enter(code);
-  return entered.kind === 'submitted' ? submitted : failed(entered.detail);
+  const entered = await step.enter(code, singleUse(live));
+  return entered.kind === 'submitted' ? submitted : unverified(entered.detail);
 }
 
 /**
@@ -155,7 +162,8 @@ export async function promptSubmit(live: LiveSession, io: CommandIo, closed: Pro
       if (jobId === undefined) return;
       const outcome = await attemptSubmit(live, { company, jobId }, asker.ask);
       io.output.write(`${outcome.message}\n`);
-      if (outcome.kind === 'review') return;
+      // Only a refusal the candidate can correct by retyping asks again; after a click there is nothing to retry.
+      if (outcome.kind !== 'blocked' || live.spent || (await live.store.load(live.appId))?.finished) return;
     }
   } finally {
     asker.close();

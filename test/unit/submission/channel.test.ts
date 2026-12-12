@@ -114,6 +114,26 @@ describe('the channel', () => {
     await expect(stat(file)).rejects.toThrow();
   });
 
+  it('lets a running submission finish before close returns', async () => {
+    let finish!: () => void;
+    const finished = vi.fn();
+    const channel = await openChannel(file, async () => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      finished();
+      return { kind: 'review', step: 's' };
+    });
+    const client = requestSubmit(file, request, async () => undefined);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    let closed = false;
+    const closing = channel.close().then(() => { closed = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(closed).toBe(false);
+    finish();
+    await closing;
+    expect(finished).toHaveBeenCalled();
+    await client;
+  });
+
   it('refuses to take over a socket that something is listening on', async () => {
     await serving(async () => ({ kind: 'review', step: 's' }));
     await expect(openChannel(file, async () => ({ kind: 'review', step: 's' }))).rejects.toThrow(/already controls/);

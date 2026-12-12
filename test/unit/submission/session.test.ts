@@ -165,7 +165,7 @@ describe('the verification step', () => {
     const ask = vi.fn(noAnswer);
     const { live } = liveWith(async () => verifying(enter));
     expect(await attemptSubmit(live, right, ask)).toEqual({ kind: 'review', step: 'submitted', message: 'Submitted.' });
-    expect(enter).toHaveBeenCalledWith('482691');
+    expect(enter).toHaveBeenCalledWith('482691', expect.any(Function));
     expect(ask).not.toHaveBeenCalled();
     expect(await outcomes()).toEqual(['submitted']);
   });
@@ -190,7 +190,20 @@ describe('the verification step', () => {
     const { live } = liveWith(async () => verifying(enter), { verificationEmail: undefined });
     expect(await attemptSubmit(live, right, ask)).toMatchObject({ kind: 'review' });
     expect(ask).toHaveBeenCalledWith('Verification code from your email: ');
-    expect(enter).toHaveBeenCalledWith('135790');
+    expect(enter).toHaveBeenCalledWith('135790', expect.any(Function));
+  });
+
+  it('gives the verification step one more token of its own, for a button the guard counts as a submit', async () => {
+    const { live, issue } = liveWith(async ({ authorize }) => {
+      await authorize(locator);
+      return verifying(async (_code, again) => {
+        await again(locator);
+        await expect(again(locator)).rejects.toThrow('only be requested once');
+        return { kind: 'submitted' };
+      });
+    });
+    expect(await attemptSubmit(live, right, noAnswer)).toMatchObject({ kind: 'review', step: 'submitted' });
+    expect(issue).toHaveBeenCalledTimes(2);
   });
 
   it('leaves the step to the candidate when no code is given', async () => {
@@ -207,9 +220,21 @@ describe('the verification step', () => {
     }
   });
 
-  it('reports a code the ATS did not accept', async () => {
+  it('says the application was sent when the ATS does not accept the code, and leaves the step to the candidate', async () => {
     const { live } = liveWith(async () => verifying(async () => ({ kind: 'failed', detail: 'The code was not accepted.' })));
-    expect(await attemptSubmit(live, right, noAnswer)).toEqual({ kind: 'error', step: 'submit', message: 'The code was not accepted.' });
+    expect(await attemptSubmit(live, right, noAnswer)).toEqual({
+      kind: 'needs-input', step: 'verification',
+      message: 'Submitted, but the verification step did not finish (The code was not accepted.). Enter the code from your email in the open window.',
+    });
+    expect(await outcomes()).toEqual(['submitted']);
+  });
+
+  it('says the application was sent when the verification step throws', async () => {
+    const { live } = liveWith(async () => verifying(async () => { throw new GuardStop('safe', 'Submit authorization required'); }));
+    expect(await attemptSubmit(live, right, noAnswer)).toMatchObject({
+      kind: 'needs-input', step: 'verification', message: expect.stringContaining('Submitted, but the verification step did not finish'),
+    });
+    expect(await store.load(appId)).toMatchObject({ finished: true });
   });
 });
 
@@ -233,6 +258,34 @@ describe('promptSubmit', () => {
     expect(shown).toContain('do not match');
     expect(shown).toContain('Submitted.');
     expect(await outcomes()).toEqual(['blocked', 'submitted']);
+  });
+
+  it('does not ask again once the window has clicked, whatever came of it', async () => {
+    const t = setup(async ({ authorize }) => {
+      await authorize(locator);
+      return { kind: 'failed', detail: 'The ATS showed an error.' };
+    });
+    const done = promptSubmit(t.live, t.io, t.closed);
+    t.input.write('acme corp\n4012\n');
+    await done;
+    expect(await outcomes()).toEqual(['error']);
+  });
+
+  it('does not ask again when a refusal is not one retyping can fix', async () => {
+    const t = setup(async () => ({ kind: 'submitted' }));
+    await store.update(appId, { finished: true });
+    const done = promptSubmit(t.live, t.io, t.closed);
+    t.input.write('acme corp\n4012\n');
+    await done;
+    expect(await outcomes()).toEqual(['blocked']);
+  });
+
+  it('ends after an error before any click', async () => {
+    const t = setup(async () => { throw new Error('The ATS closed the page'); });
+    const done = promptSubmit(t.live, t.io, t.closed);
+    t.input.write('acme corp\n4012\n');
+    await done;
+    expect(await outcomes()).toEqual(['error']);
   });
 
   it('ends when the input ends, in either question', async () => {
