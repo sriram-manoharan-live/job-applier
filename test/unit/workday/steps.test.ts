@@ -40,7 +40,7 @@ describe('the Workday step registry', () => {
 
   it('fails loudly for each step nobody has written yet, naming it', async () => {
     const context = {} as StepContext;
-    const written = new Set(['my-information', 'application-questions', 'voluntary-disclosures', 'self-identify', 'review']);
+    const written = new Set(['my-information', 'my-experience', 'application-questions', 'voluntary-disclosures', 'self-identify', 'review']);
     for (const step of (await loadSteps()).filter((s) => !written.has(s.name))) {
       await expect(step.fill(context)).rejects.toThrow(`Workday step not implemented: ${step.name}`);
     }
