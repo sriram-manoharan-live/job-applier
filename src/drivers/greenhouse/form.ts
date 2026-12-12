@@ -4,10 +4,10 @@ import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Frame, Locator, Page } from 'playwright';
 import { GuardStop } from '../../browser/guard.ts';
-import { getProfileValue, matchOption, matchQuestion } from '../../fill/match/index.ts';
-import { matchReason, normalize, readOptions, skipped } from '../../fill/primitives/core.ts';
+import { getProfileValue, matchQuestion } from '../../fill/match/index.ts';
+import { normalize, readOptions } from '../../fill/primitives/core.ts';
 import {
-  fillCheckbox, fillCombobox, fillFile, fillLocation, fillRadio, fillSelect, fillText, type FillContext,
+  choiceLabel, fillCombobox, fillFile, fillLocation, fillRadio, fillSelect, fillText, type FillContext,
 } from '../../fill/primitives/index.ts';
 import { normalizeQuestionKey } from '../../profile/normalize.ts';
 import type { Profile } from '../../profile/schema.ts';
@@ -20,9 +20,10 @@ export const sections = {
   questions: '#custom_fields > .field',
   /**
    * Voluntary self-identification (gender, ethnicity, race, veteran, disability) and the newer
-   * demographic questions. A question the form has not revealed yet is hidden, so it is not listed.
+   * demographic questions. A question the form has not revealed yet is hidden (by attribute or by
+   * style), so it is not listed.
    */
-  voluntary: '#eeoc_fields > .field:not([hidden]), #demographic_questions > .field:not([hidden])',
+  voluntary: '#eeoc_fields > .field:visible, #demographic_questions > .field:visible',
 } as const;
 
 export type Control =
@@ -70,8 +71,9 @@ async function controlOf(root: Locator, groups: boolean): Promise<Control> {
 export async function scan(page: Page | Frame, selector: string, groups = false): Promise<Block[]> {
   const blocks: Block[] = [];
   for (const root of await page.locator(selector).all()) {
-    // A block without a label or heading span falls back to its own first line of text.
-    const caption = root.locator(':scope > span, label').first();
+    // The heading span, a group's legend or the label, whichever comes first; a block without
+    // any falls back to its own first line of text.
+    const caption = root.locator(':scope > span, legend, label').first();
     const text = normalize((await caption.count() > 0 ? await caption.innerText() : await root.innerText()).split('\n')[0]!);
     const label = text.replace(/\s*\*$/, '');
     // A trailing asterisk, or the control's own required flag.
@@ -122,7 +124,12 @@ const pendingTypes: Record<Exclude<Control, 'unsupported'>, PendingQuestion['typ
  */
 async function optionsOf(ctx: FillContext, { root, control }: Block): Promise<string[] | undefined> {
   if (control === 'select') return await root.locator('option:not([value=""])').allInnerTexts();
-  if (control === 'radio' || control === 'checkboxes') return (await root.locator('label').allInnerTexts()).map(normalize);
+  if (control === 'radio' || control === 'checkboxes') {
+    // Each choice's own name: a question title written as a <label> is not a choice.
+    const labels: string[] = [];
+    for (const choice of await root.locator(inputs[control]).all()) labels.push(normalize(await choiceLabel(ctx, choice)));
+    return labels;
+  }
   if (control !== 'combobox') return undefined;
   const input = root.locator(inputs.combobox);
   try {
@@ -158,13 +165,9 @@ export async function fillBlock(ctx: FillContext, block: Block, profile: Profile
       return done(await fillFile(ctx, { key, input, file: String(value), confirmation: root.locator('.filename') }));
     case 'select': return done(await fillSelect(ctx, { key, select: input, value }));
     case 'radio': return done(await fillRadio(ctx, { key, radios: root.locator(inputs.radio), value }));
-    case 'checkboxes': {
-      // One box: the one whose label is the answer (a decline option, or the person's own words).
-      const labels = (await root.locator('label').allInnerTexts()).map(normalize);
-      const match = matchOption(value, labels);
-      if (match.kind !== 'option') return done(skipped(ctx, key, matchReason(match)));
-      return done(await fillCheckbox(ctx, { key, checkbox: root.locator(inputs.checkboxes).nth(match.index), value: true }));
-    }
+    // One box, chosen like a radio: the one whose own name is the answer (a decline option, or the
+    // person's own words), read again once ticked.
+    case 'checkboxes': return done(await fillRadio(ctx, { key, radios: root.locator(inputs.checkboxes), value }));
     case 'combobox':
       return done(await fillCombobox(ctx, {
         key, input, listbox: root.locator('[role=listbox]'), selected: root.locator('.select__single-value'),

@@ -47,17 +47,28 @@ function missing(ctx: RunContext, blocks: Block[], step: string): FieldStatus[] 
 /**
  * The self-identification block, one question at a time. An answer can reveal another question
  * (Hispanic/Latino "No" shows Race) and a block is found by its position, so the page is scanned
- * again after each answer rather than trusting positions found before it.
+ * again after each answer rather than trusting positions found before it. A block is known by its
+ * label (and which repeat of it it is), so neither a reveal nor a repeated label hides a question.
  */
 async function fillVoluntary(ctx: RunContext, pending: PendingQuestion[]) {
   const seen = new Set<string>();
   const all = { blocks: [] as Block[], fields: [] as FieldStatus[] };
   for (;;) {
-    const next = (await scan(ctx.frame ?? ctx.page, sections.voluntary, true)).find(({ key }) => !seen.has(key));
-    if (!next) return all;
-    seen.add(next.key);
-    all.blocks.push(next);
-    all.fields.push(...await fillAll(ctx, 'eeo', [next], pending));
+    const blocks = await scan(ctx.frame ?? ctx.page, sections.voluntary, true);
+    // The second "Gender" is "gender#1": a repeated label is a question of its own.
+    const ids = blocks.map(({ key }, index) => `${key}#${blocks.slice(0, index).filter((other) => other.key === key).length}`);
+    const index = ids.findIndex((id) => !seen.has(id));
+    if (index < 0) return all;
+    const block = blocks[index]!;
+    seen.add(ids[index]!);
+    // The same question asked twice (in both sections, say) is answered once and the repeat is
+    // reported, never silently dropped.
+    if (all.blocks.some(({ key }) => key === block.key)) {
+      all.fields.push({ key: block.key, step: 'eeo', label: block.label, status: 'skipped', reason: 'duplicate question' });
+      continue;
+    }
+    all.blocks.push(block);
+    all.fields.push(...await fillAll(ctx, 'eeo', [block], pending));
   }
 }
 

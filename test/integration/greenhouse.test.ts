@@ -454,7 +454,8 @@ describe('Greenhouse self-identification questions', () => {
       '<div class="field"><span>Preferred contact method *</span>' +
       '<label><input type="radio" name="contact" value="1"> Email</label>' +
       '<label><input type="radio" name="contact" value="2"> Phone</label></div>' +
-      '<div class="field"><span>Which communities do you belong to? *</span>' +
+      // A title written as a label is not one of the choices.
+      '<div class="field"><label>Which communities do you belong to? *</label>' +
       '<label><input type="checkbox" name="communities" value="1"> Alpha</label>' +
       '<label><input type="checkbox" name="communities" value="2"> Beta</label></div>'));
     const results = await runSteps({ page, guard: dryRunGuard(), profile: await loadedProfile() });
@@ -466,6 +467,40 @@ describe('Greenhouse self-identification questions', () => {
       ],
     });
   });
+
+  it('reads each choice by its own name, takes a legend as the question, and skips hidden and repeated questions', async () => {
+    const { page } = await openFixture('/greenhouse/hosted.html');
+    await page.locator('#demographic_questions').evaluate((block) => block.insertAdjacentHTML('beforeend',
+      '<div class="field"><label>Are you a veteran?</label>' +
+      '<label><input type="checkbox" name="veteran_check" value="1"> Yes</label>' +
+      '<label><input type="checkbox" name="veteran_check" value="2"> No</label></div>' +
+      '<fieldset class="field"><legend>Do you have a disability?</legend>' +
+      '<label><input type="radio" name="disability_check" value="1"> Yes</label>' +
+      '<label><input type="radio" name="disability_check" value="2"> No</label></fieldset>' +
+      '<div class="field" style="display:none"><span>Hidden follow-up *</span><input type="text" id="hidden_follow_up"></div>' +
+      '<div class="field"><label for="gender_again">Gender</label>' +
+      '<select id="gender_again"><option value="">Select...</option><option>Female</option></select></div>'));
+    const profile = await voluntaryProfile({ gender: 'Female', veteran: 'No', disability: 'No' });
+    const results = await runSteps({ page, guard: dryRunGuard(), profile });
+    // The hidden required question is neither asked nor filled.
+    expect(results.at(-1)).toEqual({ kind: 'review', step: 'review' });
+    // Injected inputs are not in the fixture's model: their checked boxes are read directly.
+    const checked = (name: string) => page.locator(`input[name=${name}]:checked`).evaluateAll((boxes) =>
+      boxes.map((box) => (box as unknown as { value: string }).value));
+    expect(await checked('veteran_check')).toEqual(['2']);
+    expect(await checked('disability_check')).toEqual(['2']);
+    const eeo = results.find((result) => result.kind === 'filled' && result.step === 'eeo');
+    const fields = eeo?.kind === 'filled' ? eeo.fields : [];
+    expect(fields.map((field) => field.key)).not.toContain('hidden follow up');
+    expect(fields).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: 'are you a veteran', status: 'filled' }),
+      expect.objectContaining({ key: 'do you have a disability', status: 'filled' }),
+      expect.objectContaining({ key: 'gender', status: 'skipped', reason: 'duplicate question' }),
+    ]));
+    expect(fields.filter((field) => field.key === 'gender').map((field) => field.status)).toEqual(['filled', 'skipped']);
+    expect(await page.locator('#gender_again').inputValue()).toBe('');
+    expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
+  });
 });
 
 describe('Greenhouse embedded on a company page', () => {
@@ -473,12 +508,16 @@ describe('Greenhouse embedded on a company page', () => {
   const fixture = async (name: string) => await readFile(new URL(`../fixtures/greenhouse/${name}`, import.meta.url), 'utf8');
 
   /** The company's own page is public: what it serves, and where its Greenhouse links lead, is replaced offline. */
-  function offline(routes: (context: BrowserContext) => Promise<void>): Pick<EngineDeps, 'launch'> {
+  function offline(
+    routes: (context: BrowserContext) => Promise<void>,
+    beforeClose?: (context: BrowserContext) => Promise<void>,
+  ): Pick<EngineDeps, 'launch'> {
     return {
       launch: vi.fn<EngineDeps['launch']>(async (options) => {
         const browser = await launchBrowser(options);
         await routes(browser.context);
-        return browser;
+        // Lets a test read the page before the run closes it.
+        return beforeClose ? { ...browser, close: async () => { await beforeClose(browser.context); await browser.close(); } } : browser;
       }),
     };
   }
@@ -514,6 +553,7 @@ describe('Greenhouse embedded on a company page', () => {
 
   it('fills the application inside the cross-origin iframe the embed script inserts', async () => {
     const detected = vi.fn<typeof detect>(detect);
+    const shown: { clicks?: unknown; latitude?: string } = {};
     const engine = {
       ...deps(company()),
       detect: detected,
@@ -521,6 +561,10 @@ describe('Greenhouse embedded on a company page', () => {
         const script = await fixture('embed/job_board.js');
         await context.route('https://boards.greenhouse.io/embed/job_board/js*', (route) =>
           route.fulfill({ body: script, contentType: 'text/javascript' }));
+      }, async (context) => {
+        const frame = context.pages()[0]!.frames().find((candidate) => candidate.url().includes('/greenhouse/hosted.html'))!;
+        shown.clicks = await frame.evaluate('window.__fixture.clicks');
+        shown.latitude = await frame.locator('#job_application_latitude').inputValue();
       }),
     };
     const run = await cli(engine, [company()]);
@@ -533,6 +577,9 @@ describe('Greenhouse embedded on a company page', () => {
     }
     expect(fields.filter((field) => field.status === 'mismatch')).toEqual([]);
     expect((await state(company()))['completedSteps']).toEqual(['contact', 'location', 'questions', 'eeo']);
+    // Inside the cross-origin frame: the location's coordinates are set and nothing was clicked.
+    expect(shown.latitude).toMatch(/^-?\d/);
+    expect(shown.clicks).toEqual([]);
     for (const secret of secrets) expect(run.stdout + run.stderr).not.toContain(secret);
   });
 });
