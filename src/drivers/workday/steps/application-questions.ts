@@ -1,5 +1,5 @@
-import { answerFor, fillFields } from '../fields.ts';
-import { byId, containerPrefix, locate } from '../selectors.ts';
+import { answerFor, fieldsOf, fillFields } from '../fields.ts';
+import { byId } from '../selectors.ts';
 import type { WorkdayStep } from './types.ts';
 
 const marker = byId('applyFlowPrimaryQuestionsPage');
@@ -14,7 +14,7 @@ const step: WorkdayStep = {
   marker,
   selectors: {},
   async fill(context) {
-    const containers = await locate(context.root, marker).locator(`[data-automation-id^="${containerPrefix}"]`).all();
+    const containers = await fieldsOf(context, marker);
     return await fillFields(context, containers.map((container) => ({
       container, value: (label) => answerFor(label, context.profile),
     })));

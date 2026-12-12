@@ -4,7 +4,7 @@ import { attempt, matchReason, normalize, skipped, type FillContext } from '../.
 import { fillCheckbox, fillText } from '../../fill/primitives/index.ts';
 import { normalizeQuestionKey, type Profile } from '../../profile/index.ts';
 import type { FieldStatus, PendingQuestion } from '../../types.ts';
-import { common, within } from './selectors.ts';
+import { common, containerPrefix, locate, within, type Selector } from './selectors.ts';
 import type { StepContext } from './steps/types.ts';
 import { dropdownOptions, fillCheck, fillChoice, fillDropdown, fillPrompt, promptOptions } from './widgets.ts';
 
@@ -31,6 +31,15 @@ export async function describeField(container: Locator, fallback: string): Promi
   const text = await labels.count() > 0 ? await labels.first().innerText() : '';
   const required = requiredMark.test(text) || await container.locator('[aria-required="true"], [required]').count() > 0;
   return { label: normalize(text.replace(requiredMark, '')) || fallback, required };
+}
+
+/** Every field container a step's page shows. */
+export const fieldsOf = ({ root }: StepContext, marker: Selector): Promise<Locator[]> =>
+  locate(root, marker).locator(`[data-automation-id^="${containerPrefix}"]`).all();
+
+/** The id of a field's container, without the `formField-` prefix. */
+export async function idOf(container: Locator): Promise<string> {
+  return (await container.getAttribute('data-automation-id') as string).slice(containerPrefix.length);
 }
 
 const textControl = 'textarea, input[type="text"], input:not([type])';

@@ -1,6 +1,6 @@
 import type { Profile } from '../../../profile/index.ts';
-import { answerFor, fillFields, type FieldSpec } from '../fields.ts';
-import { byId, containerPrefix, locate } from '../selectors.ts';
+import { answerFor, fieldsOf, fillFields, idOf, type FieldSpec } from '../fields.ts';
+import { byId } from '../selectors.ts';
 import type { WorkdayStep } from './types.ts';
 
 type Voluntary = keyof Pick<Profile['voluntary'], 'gender' | 'race' | 'hispanicLatino' | 'veteran'>;
@@ -38,11 +38,11 @@ const step: WorkdayStep = {
     [terms.key]: byId(terms.id),
   },
   async fill(context) {
-    const { root, profile } = context;
-    const containers = await locate(root, marker).locator(`[data-automation-id^="${containerPrefix}"]`).all();
+    const { profile } = context;
+    const containers = await fieldsOf(context, marker);
     const specs: FieldSpec[] = [];
     for (const container of containers) {
-      const id = (await container.getAttribute('data-automation-id') as string).slice(containerPrefix.length);
+      const id = await idOf(container);
       const disclosure = Object.hasOwn(disclosures, id) ? disclosures[id] : undefined;
       if (disclosure) {
         specs.push({
