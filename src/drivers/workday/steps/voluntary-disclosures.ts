@@ -1,6 +1,6 @@
 import type { Profile } from '../../../profile/index.ts';
 import { answerFor, fieldsOf, fillFields, idOf, type FieldSpec } from '../fields.ts';
-import { byId } from '../selectors.ts';
+import { byId, type Selector } from '../selectors.ts';
 import type { WorkdayStep } from './types.ts';
 
 type Voluntary = keyof Pick<Profile['voluntary'], 'gender' | 'race' | 'hispanicLatino' | 'veteran'>;
@@ -20,6 +20,18 @@ const terms = { key: 'terms', id: 'agreementCheckbox', label: 'Terms and conditi
 
 const stated = (value: string): string | undefined => value.trim() === '' ? undefined : value;
 
+const selectors: Readonly<Record<string, Selector>> = {
+  gender: byId('gender'),
+  race: byId('ethnicityDropdown'),
+  hispanicLatino: byId('hispanicOrLatino'),
+  veteran: byId('veteranStatus'),
+  [terms.key]: byId(terms.id),
+};
+
+/** A field's status key: the one its validation errors are reported under, its own id otherwise. */
+const keyOf = (id: string): string =>
+  Object.entries(selectors).find(([, selector]) => selector.automationId === id)?.[0] ?? id;
+
 /**
  * Every field the page shows. A disclosure is answered from the profile's own questions first,
  * then from `profile.voluntary`: what it holds is the candidate's own choice, decline included,
@@ -30,13 +42,7 @@ const step: WorkdayStep = {
   name: 'voluntary-disclosures',
   order: 4,
   marker,
-  selectors: {
-    gender: byId('gender'),
-    race: byId('ethnicityDropdown'),
-    hispanicLatino: byId('hispanicOrLatino'),
-    veteran: byId('veteranStatus'),
-    [terms.key]: byId(terms.id),
-  },
+  selectors,
   async fill(context) {
     const { profile } = context;
     const containers = await fieldsOf(context, marker);
@@ -46,12 +52,12 @@ const step: WorkdayStep = {
       const disclosure = Object.hasOwn(disclosures, id) ? disclosures[id] : undefined;
       if (disclosure) {
         specs.push({
-          container, key: disclosure.key, fallback: disclosure.label,
+          container, key: keyOf(id), fallback: disclosure.label,
           value: (page) => answerFor(page, profile) ?? stated(profile.voluntary[disclosure.key]),
         });
       } else {
         specs.push({
-          container, ...(id === terms.id && { key: terms.key, fallback: terms.label }),
+          container, key: keyOf(id), ...(id === terms.id && { fallback: terms.label }),
           value: (page) => answerFor(page, profile),
         });
       }

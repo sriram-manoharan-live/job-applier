@@ -239,12 +239,12 @@ describe('the field helpers on their own', () => {
       <div data-automation-id="formField-blank"><input type="text" required></div>
       <div data-automation-id="formField-idle"><input type="text"></div>`);
     expect(await fillOne(context, { container: field(page, 'upload'), ...give('x') })).toEqual({
-      key: 'upload a file', step: 'test', status: 'mismatch', reason: 'required control not understood', label: 'Upload a file',
+      key: 'upload', step: 'test', status: 'mismatch', reason: 'required control not understood', label: 'Upload a file',
     });
     expect(await fillOne(context, { container: field(page, 'maybe'), ...give('x') })).toBeUndefined();
     // No label at all: nothing to key an answer by, so it is reported (required) or ignored (optional).
     expect(await fillOne(context, { container: field(page, 'blank'), ...give('x') })).toMatchObject({
-      key: 'unlabelled', status: 'mismatch',
+      key: 'blank', status: 'mismatch',
     });
     expect(await fillOne(context, { container: field(page, 'idle'), ...give('x') })).toBeUndefined();
   });
@@ -253,7 +253,7 @@ describe('the field helpers on their own', () => {
     const { page, context } = await contextFor(`
       <div data-automation-id="formField-consent"><label><input type="checkbox"> I consent</label></div>`);
     expect(await fillOne(context, { container: field(page, 'consent'), ...give('maybe') })).toEqual({
-      key: 'i consent', step: 'test', status: 'skipped', reason: 'not a yes or no answer', label: 'I consent',
+      key: 'consent', step: 'test', status: 'skipped', reason: 'not a yes or no answer', label: 'I consent',
     });
     expect(await fillOne(context, { container: field(page, 'consent'), ...give(true) })).toMatchObject({ status: 'filled' });
     expect(await page.getByRole('checkbox').isChecked()).toBe(true);
@@ -300,6 +300,46 @@ describe('the field helpers on their own', () => {
       .toEqual([false, false, true, false]);
   });
 
+  it('fills a split date question and asks for one as a date', async () => {
+    const { page, context } = await contextFor(`
+      <div data-automation-id="formField-start"><label>Start date *</label>
+        <input type="text" data-automation-id="dateSectionMonth-input">
+        <input type="text" data-automation-id="dateSectionYear-input"></div>`);
+    expect(await fillOne(context, { container: field(page, 'start'), ...give(undefined) })).toEqual({
+      key: normalizeQuestionKey('Start date'), label: 'Start date', required: true, type: 'date',
+    });
+    expect(await fillOne(context, { container: field(page, 'start'), ...give(true) })).toMatchObject({
+      status: 'skipped', reason: 'not a date',
+    });
+    expect(await fillOne(context, { container: field(page, 'start'), ...give('2027-01') })).toMatchObject({ key: 'start', status: 'filled' });
+    expect(await page.locator('[data-automation-id="dateSectionMonth-input"]').inputValue()).toBe('01');
+    expect(await page.locator('[data-automation-id="dateSectionYear-input"]').inputValue()).toBe('2027');
+  });
+
+  it('fills text inputs of every text-like type', async () => {
+    const { page, context } = await contextFor(`
+      <div data-automation-id="formField-salary"><label for="sal">Desired salary *</label><input id="sal" type="number"></div>`);
+    expect(await fillOne(context, { container: field(page, 'salary'), ...give('100000') })).toMatchObject({ status: 'filled' });
+    expect(await page.locator('#sal').inputValue()).toBe('100000');
+  });
+
+  it('reports a widget that fails when opened again, and asks without options rather than failing the step', async () => {
+    const { page, context } = await contextFor(`
+      <div data-automation-id="formField-pick"><label id="p">Pick *</label>
+        <button type="button" aria-haspopup="listbox" aria-labelledby="p">Select One</button></div>`);
+    // A widget that fails when it is opened again: the guard refuses every click after the first.
+    let clicked = 0;
+    const refusing: StepContext['fill']['guard'] = async (target, action) => {
+      if (++clicked > 1) throw new Error('widget gone');
+      await context.fill.guard(target, action);
+    };
+    const fast = { ...context, fill: { ...context.fill, guard: refusing, timeoutMs: 200 } };
+    expect(await fillOne(fast, { container: field(page, 'pick'), ...give(true) })).toMatchObject({ key: 'pick', status: 'mismatch' });
+    expect(await fillOne(fast, { container: field(page, 'pick'), ...give(undefined) })).toEqual({
+      key: normalizeQuestionKey('Pick'), label: 'Pick', required: true, type: 'select',
+    });
+  });
+
   it('answers a yes or no from the profile in the form’s long words', async () => {
     const { page, context } = await contextFor(`
       <div data-automation-id="formField-auth"><legend>Are you legally authorized to work here? *</legend>
@@ -327,8 +367,23 @@ describe('Voluntary Disclosures as tenants vary it', () => {
     const page = await tenantPage();
     const { results, error } = await drive(driver, runContext(page, { profile: voluntary({ race: 'Asian' }) }));
     expect(error).toBeUndefined();
-    expect(statuses(filled(results, 'voluntary-disclosures'))).toMatchObject({ race: 'filled' });
+    // Keyed by its own id, which is what a validation error on it is reported under.
+    expect(statuses(filled(results, 'voluntary-disclosures'))).toMatchObject({ ethnicityMultiselect: 'filled' });
     expect(await model(page)).toMatchObject({ ethnicityDropdown: 'Asian (Not Hispanic or Latino) (United States of America)' });
+  });
+
+  it('fills the questions after one that, once answered, reveals a follow-up', async () => {
+    const page = await open('application-questions');
+    await page.locator('[data-automation-id="formField-sponsorship"]').waitFor();
+    // Choosing on the sponsorship question inserts a new required question right after it.
+    await page.evaluate(`document.querySelector('[data-automation-id="formField-sponsorship"]').addEventListener('change', () => {
+      document.querySelector('[data-automation-id="formField-sponsorship"]').insertAdjacentHTML('afterend',
+        '<div data-automation-id="formField-followUp"><label for="fu">Which visa?</label><input id="fu" type="text"></div>');
+    }, { once: true })`);
+    const { results } = await drive(driver, runContext(page));
+    expect(filled(results, 'application-questions').fields.map(({ key }) => key))
+      .toEqual(['authorized', 'sponsorship', 'adult', 'mondayStart']);
+    expect(await model(page)).toMatchObject({ adult: 'yes', mondayStart: 'Immediately' });
   });
 
   it('asks for a required field the tenant adds that the profile cannot answer', async () => {

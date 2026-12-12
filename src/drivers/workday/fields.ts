@@ -4,15 +4,15 @@ import { attempt, matchReason, normalize, skipped, type FillContext } from '../.
 import { fillCheckbox, fillText } from '../../fill/primitives/index.ts';
 import { normalizeQuestionKey, type Profile } from '../../profile/index.ts';
 import type { FieldStatus, PendingQuestion } from '../../types.ts';
-import { common, containerPrefix, locate, within, type Selector } from './selectors.ts';
+import { common, containerPrefix, fieldContainer, locate, within, type Selector } from './selectors.ts';
 import type { StepContext } from './steps/types.ts';
-import { dropdownOptions, fillCheck, fillChoice, fillDropdown, fillPrompt, promptOptions } from './widgets.ts';
+import { dropdownOptions, fillCheck, fillChoice, fillDate, fillDropdown, fillPrompt, promptOptions } from './widgets.ts';
 
 /** What the profile can hold for a question. */
 export type Value = string | boolean;
 
 /** The kinds of control a Workday field can hold, read from the field's own DOM. */
-export type Kind = 'dropdown' | 'prompt' | 'radio' | 'checkbox' | 'checkboxes' | 'text' | 'unsupported';
+export type Kind = 'dropdown' | 'prompt' | 'radio' | 'checkbox' | 'checkboxes' | 'date' | 'text' | 'unsupported';
 
 /** The profile's answer to a question as the page words it, or nothing when it has none. */
 export function answerFor(label: string, profile: Profile): Value | undefined {
@@ -33,16 +33,24 @@ export async function describeField(container: Locator, fallback: string): Promi
   return { label: normalize(text.replace(requiredMark, '')) || fallback, required };
 }
 
-/** Every field container a step's page shows. */
-export const fieldsOf = ({ root }: StepContext, marker: Selector): Promise<Locator[]> =>
-  locate(root, marker).locator(`[data-automation-id^="${containerPrefix}"]`).all();
+/**
+ * Every field container a step's page shows, each found by its own id: a question that answering
+ * another one reveals does not shift the later fields onto the wrong containers.
+ */
+export async function fieldsOf({ root }: StepContext, marker: Selector): Promise<Locator[]> {
+  const page = locate(root, marker);
+  const containers = await page.locator(`[data-automation-id^="${containerPrefix}"]`).all();
+  return await Promise.all(containers.map(async (container) => within(page, fieldContainer(await idOf(container)))));
+}
 
 /** The id of a field's container, without the `formField-` prefix. */
 export async function idOf(container: Locator): Promise<string> {
   return (await container.getAttribute('data-automation-id') as string).slice(containerPrefix.length);
 }
 
-const textControl = 'textarea, input[type="text"], input:not([type])';
+const textControl = ['textarea', 'input:not([type])', ...['text', 'email', 'tel', 'number', 'url', 'search']
+  .map((type) => `input[type="${type}"]`)].join(', ');
+const dateControl = '[data-automation-id="dateSectionMonth-input"]';
 const popupButton = '[aria-haspopup="listbox"]';
 
 export async function kindOf(container: Locator): Promise<Kind> {
@@ -50,6 +58,7 @@ export async function kindOf(container: Locator): Promise<Kind> {
     return await within(container, common.selectedItem).count() > 0 ? 'prompt' : 'dropdown';
   }
   if (await container.getByRole('radio').count() > 0) return 'radio';
+  if (await container.locator(dateControl).count() > 0) return 'date';
   const boxes = await container.getByRole('checkbox').count();
   if (boxes > 1) return 'checkboxes';
   if (boxes === 1) return 'checkbox';
@@ -78,6 +87,15 @@ async function optionsOf({ root, fill }: StepContext, kind: Kind, container: Loc
     case 'prompt': return await promptOptions(fill, root, button);
     case 'radio': return (await labelsOf(container, 'radio')).filter(Boolean);
     default: return (await labelsOf(container, 'checkbox')).filter(Boolean);
+  }
+}
+
+/** The options, or none when the widget will not show them: the field then stays as it was reported. */
+async function readOptions(context: StepContext, kind: Kind, container: Locator): Promise<string[]> {
+  try {
+    return await optionsOf(context, kind, container);
+  } catch {
+    return [];
   }
 }
 
@@ -132,18 +150,24 @@ function fillAs(
     case 'checkbox':
       return typeof value === 'boolean' ? fillCheck(fill, { key, container, value })
         : Promise.resolve(skipped(fill, key, 'not a yes or no answer'));
+    case 'date':
+      return typeof value === 'string' ? fillDate(fill, { key, container, value })
+        : Promise.resolve(skipped(fill, key, 'not a date'));
     default: return fillText(fill, { key, input: container.locator(textControl).first(), value: asText(value) });
   }
 }
 
 const pendingTypes: Record<Exclude<Kind, 'unsupported'>, PendingQuestion['type']> = {
-  dropdown: 'select', prompt: 'select', checkboxes: 'select', radio: 'radio', checkbox: 'checkbox', text: 'text',
+  dropdown: 'select', prompt: 'select', checkboxes: 'select', radio: 'radio', checkbox: 'checkbox', date: 'date', text: 'text',
 };
 
 export interface FieldSpec {
   /** The field's `formField-*` container. */
   container: Locator;
-  /** The key of the field's status; the question key (the normalized label) when omitted. */
+  /**
+   * The key of the field's status; the container's id when omitted, which is the key the page's
+   * validation errors for the field are reported under.
+   */
   key?: string;
   /** The label to assume when the page shows none. */
   fallback?: string;
@@ -161,24 +185,24 @@ export async function fillOne(context: StepContext, spec: FieldSpec): Promise<Fi
   if (await container.count() === 0) return undefined;
   const { label, required } = await describeField(container, spec.fallback ?? '');
   const questionKey = normalizeQuestionKey(label);
-  const key = spec.key ?? questionKey;
+  const key = spec.key ?? await idOf(container);
   const kind = await kindOf(container);
   if (kind === 'unsupported' || !label) {
     return required
-      ? { key: key || 'unlabelled', step: context.fill.step, status: 'mismatch', reason: 'required control not understood', label }
+      ? { key, step: context.fill.step, status: 'mismatch', reason: 'required control not understood', label }
       : undefined;
   }
   const value = spec.value(label);
   if (value === undefined) {
     if (!required) return undefined;
-    const options = kind === 'text' || kind === 'checkbox' ? [] : await optionsOf(context, kind, container);
+    const options = kind === 'text' || kind === 'checkbox' || kind === 'date' ? [] : await readOptions(context, kind, container);
     return { key: questionKey, label, required: true, type: pendingTypes[kind], ...(options.length > 0 && { options }) };
   }
   let status = await fillAs(context, kind, container, key, value);
   if (status.status === 'skipped') {
     // A yes or no from the profile is worded as the page words it ("Yes, I am legally authorized…").
     const text = asText(value);
-    const adapted = chooseOption(text, await optionsOf(context, kind, container));
+    const adapted = chooseOption(text, await readOptions(context, kind, container));
     if (adapted !== text) status = await fillAs(context, kind, container, key, adapted);
   }
   return { ...status, label };
