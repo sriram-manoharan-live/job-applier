@@ -90,6 +90,18 @@ function failingGuard(nth: number, failure: Error): RunContext['guard'] {
     return original(target, action, token);
   }) as RunContext['guard'];
 }
+/** A live guard that silently skips its `nth` click (1-based): the page never gets it. */
+function skippingGuard(nth: number): RunContext['guard'] {
+  const original = guardFor('live');
+  let count = 0;
+  return (async (target, action, token) => {
+    count += 1;
+    if (count !== nth) return original(target, action, token);
+  }) as RunContext['guard'];
+}
+/** Removes a fixture field's widget, so the form has no such input. */
+const removeField = (page: Page, input: string) =>
+  page.locator(input).evaluate((element) => element.closest('[data-widget]')!.remove());
 const nativeSubmit = () => new GuardStop('submit', 'native form submit');
 
 /** A live run's account tools over an in-memory keyring, with the real redacting logger. */
@@ -374,6 +386,74 @@ describe('a live run', () => {
     const { results } = await drive(runContext(page, 'live', { account, guard: failingGuard(3, nativeSubmit()) }));
     expect(detailOf(results)).toContain('could not be used safely');
     expect(saved.size).toBe(1);
+  });
+
+  it('does not blame the saved password when the sign-in gets no answer in time', async () => {
+    const page = await open();
+    const { results, error } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account, guard: skippingGuard(1) }));
+    expect(error).toBeUndefined();
+    expect(detailOf(results)).toContain('got no answer in time');
+    expect(detailOf(results)).not.toContain('delete-generic-password');
+  });
+
+  it('takes no error shown before the click as the answer to the sign-in', async () => {
+    const page = await open();
+    await page.locator('[data-automation-id="signInContent"]').evaluate((content) => {
+      const message = content.ownerDocument.createElement('div');
+      message.setAttribute('data-automation-id', 'errorMessage');
+      message.textContent = 'Error: Your session has expired';
+      content.append(message);
+    });
+    const { results, error } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account }));
+    expect(error).toBeUndefined();
+    expect(results[0]).toMatchObject({ kind: 'filled', step: 'account' });
+    expect(results.at(-1)).toEqual({ kind: 'review', step: 'review' });
+  });
+
+  it('does not take a sign-in page that re-renders for one that was left', async () => {
+    const page = await open('&flicker=1');
+    const { results, error } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account }));
+    expect(error).toBeUndefined();
+    expect(detailOf(results)).toContain('with the saved password failed');
+    expect(await clicks(page)).toEqual(['sign-in']);
+  });
+
+  it('never clicks Sign In when the password did not reach its field', async () => {
+    const page = await open();
+    await removeField(page, '#sign-in-password');
+    const { results } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account }));
+    expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('could not be filled') }]);
+    expect(await clicks(page)).toEqual([]);
+  });
+
+  it('stops when the form does not go back to sign-in', async () => {
+    const page = await open('&create=1');
+    const { results } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account, guard: skippingGuard(1) }));
+    expect(detailOf(results)).toContain('could not be filled');
+    expect(await model(page)).toMatchObject({ createPassword: '' });
+    expect(await clicks(page)).toEqual([]);
+  });
+
+  it('forgets the password and creates nothing when the create form never shows', async () => {
+    const { account, saved } = liveAccount();
+    const page = await open();
+    await removeField(page, '#create-verify');
+    const { results } = await drive(runContext(page, 'live', { account }));
+    expect(detailOf(results)).toContain('could not be filled');
+    // Nothing was typed into the sign-in form standing in for it.
+    expect(await model(page)).toMatchObject({ signInPassword: '' });
+    expect(saved.size).toBe(0);
+    expect(await clicks(page)).toEqual([]);
+  });
+
+  it('forgets the password and creates nothing when a create field does not take its value', async () => {
+    const { account, saved } = liveAccount();
+    const page = await open();
+    await removeField(page, '#create-password');
+    const { results } = await drive(runContext(page, 'live', { account }));
+    expect(detailOf(results)).toContain('could not be filled');
+    expect(saved.size).toBe(0);
+    expect(await clicks(page)).toEqual([]);
   });
 
   it('refuses to create an account when the password cannot be saved first', async () => {

@@ -12,6 +12,8 @@ export interface StepContext {
   mode: RunMode;
   /** The tenant's host, from the application URL: what accounts and Keychain entries are named by. */
   tenantHost: string;
+  /** How long the page may take to answer the step's own buttons (sign-in, create account): the driver's timeout. */
+  answerTimeoutMs: number;
   /** Live runs with the real profile only. */
   account?: AccountServices;
 }

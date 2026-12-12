@@ -51,7 +51,7 @@ const open = async (query = '') => {
 const context = (page: Page, overrides: Record<string, unknown> = {}, timeoutMs = 3_000): StepContext => ({
   root: page,
   fill: { guard: guard(), step: 'my-experience', timeoutMs },
-  profile: profile(overrides), mode: 'dry-run', tenantHost: 'fixture.test',
+  profile: profile(overrides), mode: 'dry-run', tenantHost: 'fixture.test', answerTimeoutMs: 1_000,
 });
 const fillStep = async (page: Page, overrides: Record<string, unknown> = {}, timeoutMs?: number) => {
   const result = await myExperience.fill(context(page, overrides, timeoutMs));

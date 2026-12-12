@@ -56,6 +56,15 @@ export function markStale(nodes: readonly { setAttribute(name: string, value: st
   for (const node of nodes) node.setAttribute(name, '');
 }
 
+/** Marks the errors the page shows now: the answer to the next click is read from fresh ones only. */
+export async function markErrorsSeen(root: Root): Promise<void> {
+  await locateAll(root, common.errorMessage).evaluateAll(markStale, stale);
+}
+
+/** Whether the page shows an error it did not show before the last `markErrorsSeen`. */
+export const freshErrorShown = async (root: Root): Promise<boolean> =>
+  await root.locator(`[data-automation-id="${common.errorMessage.automationId}"]:not([${stale}]):visible`).count() > 0;
+
 async function readErrors(root: Root, step: WorkdayStep, freshOnly: boolean): Promise<ValidationError[]> {
   const errors: ValidationError[] = [];
   const query = `[data-automation-id="${common.errorMessage.automationId}"]${freshOnly ? `:not([${stale}])` : ''}`;
@@ -78,7 +87,7 @@ async function readErrors(root: Root, step: WorkdayStep, freshOnly: boolean): Pr
  * with nothing new, are they the answer. A page that does neither is stuck, which is an error.
  */
 export async function advance(root: Root, step: WorkdayStep, ctx: FillContext): Promise<Advance> {
-  await locateAll(root, common.errorMessage).evaluateAll(markStale, stale);
+  await markErrorsSeen(root);
   await ctx.guard(locate(root, step.next ?? common.next), { kind: 'click' });
   const seen: { outcome?: Advance } = {};
   await settles(ctx, async () => {
@@ -139,7 +148,7 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
     }
     const context: StepContext = {
       root, fill: { guard: ctx.guard, step: step.name }, profile, mode: ctx.mode,
-      tenantHost, ...(ctx.account && { account: ctx.account }),
+      tenantHost, answerTimeoutMs: timeoutMs, ...(ctx.account && { account: ctx.account }),
     };
     // The page may answer Next with errors: fill again (filling is idempotent) and give it one more go.
     let fields: FieldStatus[] | undefined;

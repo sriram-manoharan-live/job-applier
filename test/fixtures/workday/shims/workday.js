@@ -273,6 +273,15 @@
     });
     click('signInSubmitButton', async () => {
       fixture.clicks.push('sign-in');
+      if (params.get('flicker')) {
+        // A re-render: the sign-in page goes away for a moment, then comes back with an error.
+        const content = slot.querySelector(selector('signInContent'));
+        content.hidden = true;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        content.hidden = false;
+        showError('Error: Something went wrong');
+        return;
+      }
       await new Promise((resolve) => setTimeout(resolve, 200));
       const accepted = params.get('password') ?? fixture.model.signInPassword;
       if (!fixture.model.signInPassword || fixture.model.signInPassword !== accepted) {

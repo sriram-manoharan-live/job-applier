@@ -4,7 +4,8 @@ import { settles } from '../../../fill/primitives/core.ts';
 import { fillCheckbox, fillText } from '../../../fill/primitives/index.ts';
 import { generateTenantPassword } from '../../../secrets/index.ts';
 import type { AccountServices, FieldStatus } from '../../../types.ts';
-import { byId, common, locate, type Root, type Selector } from '../selectors.ts';
+import { freshErrorShown, markErrorsSeen } from '../navigator.ts';
+import { byId, locate, type Root, type Selector } from '../selectors.ts';
 import type { StepContext, StepFill, WorkdayStep } from './types.ts';
 
 /** This step's own controls. Workday's ids are unverified (scope Q3): live QA confirms them. */
@@ -51,13 +52,34 @@ async function fillForm(context: StepContext, creating: boolean, password: strin
   return fields;
 }
 
-/** The page's answer to a sign-in or sign-up: the step gone, a verification notice, an error, or nothing yet. */
-async function answerOf(context: StepContext): Promise<'left' | 'notice' | 'error' | 'none'> {
-  let seen: 'left' | 'notice' | 'error' | 'none' = 'none';
-  await settles(context.fill, async () => {
-    if (!await isVisible(context, marker)) seen = 'left';
-    else if (await isVisible(context, selectors.verifyNotice)) seen = 'notice';
-    else if (await isVisible(context, common.errorMessage)) seen = 'error';
+/** Fields that did not take their value: a form like that is never submitted. */
+const unfilled = (fields: readonly FieldStatus[]): boolean => fields.some((field) => field.status !== 'filled');
+
+/** How long the step must stay gone to count as left: Workday re-renders the sign-in page in place. */
+const leftQuietMs = 1_000;
+
+type Answer = 'left' | 'notice' | 'error' | 'none';
+
+/**
+ * Clicks a sign-in or sign-up button, then reads the page's answer: the step gone (for a while,
+ * not one re-render), a verification notice, an error that was not showing before, or nothing in time.
+ */
+async function submit(context: StepContext, button: Selector): Promise<Answer> {
+  const { root, fill, answerTimeoutMs } = context;
+  await markErrorsSeen(root);
+  await fill.guard(locate(root, button), { kind: 'click' });
+  let seen: Answer = 'none';
+  let goneSince: number | undefined;
+  await settles({ ...fill, timeoutMs: answerTimeoutMs }, async () => {
+    seen = 'none';
+    if (!await isVisible(context, marker)) {
+      goneSince ??= Date.now();
+      if (Date.now() - goneSince >= leftQuietMs) seen = 'left';
+      return seen === 'left';
+    }
+    goneSince = undefined;
+    if (await isVisible(context, selectors.verifyNotice)) seen = 'notice';
+    else if (await freshErrorShown(root)) seen = 'error';
     return seen !== 'none';
   });
   return seen;
@@ -85,18 +107,25 @@ const refused = (context: StepContext): StepFill =>
 const verifyYourself = (tenantHost: string): string =>
   `The account on ${tenantHost} needs its email verified. Click the link in the email yourself, then run it again.`;
 
+const unfillable = (tenantHost: string): StepFill =>
+  blocked(`The ${tenantHost} account form could not be filled. Sign in in the browser window, then run it again.`);
+
 async function signIn(context: StepContext, creating: boolean, password: string): Promise<StepFill> {
   const { root, fill, tenantHost } = context;
   try {
     if (creating) {
       await fill.guard(locate(root, selectors.toSignIn), { kind: 'click' });
-      await settles(fill, async () => !await shown(root, selectors.verifyPassword).isVisible());
+      if (!await settles(fill, async () => !await shown(root, selectors.verifyPassword).isVisible())) return unfillable(tenantHost);
     }
     const fields = await fillForm(context, false, password);
-    await fill.guard(locate(root, selectors.signIn), { kind: 'click' });
-    const answer = await answerOf(context);
+    // A password that never reached its field must not be blamed for the failed sign-in that follows.
+    if (unfilled(fields)) return unfillable(tenantHost);
+    const answer = await submit(context, selectors.signIn);
     if (answer === 'left') return { fields, advanced: true };
     if (answer === 'notice') return blocked(verifyYourself(tenantHost));
+    if (answer === 'none') {
+      return blocked(`Signing in to ${tenantHost} got no answer in time. Check the browser window, sign in there if needed, then run it again.`);
+    }
     return blocked(
       `Signing in to ${tenantHost} with the saved password failed. If that password is stale, remove the Keychain ` +
       `item "job-applier:${tenantHost}" (Keychain Access, or: security delete-generic-password -s ` +
@@ -108,39 +137,54 @@ async function signIn(context: StepContext, creating: boolean, password: string)
   }
 }
 
+/** Opens and fills the create-account form; undefined when it never showed or did not take every value. */
+async function createForm(context: StepContext, creating: boolean, password: string): Promise<FieldStatus[] | undefined> {
+  const { root, fill } = context;
+  if (!creating) {
+    await fill.guard(locate(root, selectors.toCreate), { kind: 'click' });
+    // The sign-in form's inputs carry the same ids: fill nothing until the create form is up.
+    if (!await settles(fill, () => shown(root, selectors.verifyPassword).isVisible())) return undefined;
+  }
+  const fields = await fillForm(context, true, password);
+  const consent = locate(root, selectors.consent);
+  if (await consent.count() > 0) {
+    fields.push(await fillCheckbox(fill, { key: 'account.consent', checkbox: consent, value: true }));
+  }
+  return unfilled(fields) ? undefined : fields;
+}
+
 /**
  * Only after the candidate said yes. The password is saved before it is typed, so it is never lost;
  * it is removed again wherever the account was surely not created.
  */
 async function createAccount(context: StepContext, creating: boolean, account: AccountServices): Promise<StepFill> {
-  const { root, fill, tenantHost } = context;
+  const { tenantHost } = context;
   const keychain = account.keychain();
   const password = generateTenantPassword();
   await keychain.setPassword(tenantHost, password);
-  let fields: FieldStatus[];
+  let fields: FieldStatus[] | undefined;
   try {
-    if (!creating) await fill.guard(locate(root, selectors.toCreate), { kind: 'click' });
-    fields = await fillForm(context, true, password);
-    const consent = locate(root, selectors.consent);
-    if (await consent.count() > 0) {
-      fields.push(await fillCheckbox(fill, { key: 'account.consent', checkbox: consent, value: true }));
-    }
+    fields = await createForm(context, creating, password);
   } catch (error) {
     // Before Create Account nothing was sent, so the password goes.
     await keychain.deletePassword(tenantHost);
     if (error instanceof GuardStop) return refused(context);
     throw error;
   }
+  if (!fields) {
+    await keychain.deletePassword(tenantHost);
+    return unfillable(tenantHost);
+  }
   const since = new Date();
+  let answer: Answer;
   try {
-    await fill.guard(locate(root, selectors.createSubmit), { kind: 'click' });
+    answer = await submit(context, selectors.createSubmit);
   } catch (error) {
     // A failed click itself may still have reached the tenant (a refused native submit runs the
     // page's click handlers), so that password stays.
     if (error instanceof GuardStop) return refused(context);
     throw error;
   }
-  const answer = await answerOf(context);
   if (answer === 'left') return { fields, advanced: true };
   if (answer === 'error') {
     await keychain.deletePassword(tenantHost);
