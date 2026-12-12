@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
-import type { Frame, Page, Response } from 'playwright';
+import type { BrowserContext, Frame, Page, Response } from 'playwright';
 import { detectChallenge } from '../browser/challenge.ts';
 import { createActionGuard, GuardStop } from '../browser/guard.ts';
 import { launchBrowser } from '../browser/launcher.ts';
 import { captureScreenshot } from '../browser/screenshots.ts';
-import type { CommandOutcome } from '../cli/commands/types.ts';
+import type { CommandIo, CommandOutcome } from '../cli/commands/types.ts';
 import { redactText } from '../cli/result.ts';
 import { detect } from '../detect/index.ts';
 import { loadDriver } from '../drivers/registry.ts';
+import { createOrcaGmailClient, type OrcaGmailClient } from '../email/index.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
 import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
 import { getJobHints } from '../metadata/index.ts';
-import { applicationProfileFingerprint, normalizeQuestionKey, type LoadedProfile } from '../profile/index.ts';
+import { applicationProfileFingerprint, isDryRun, normalizeQuestionKey, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
 import { appIdSchema } from '../state/schema.ts';
@@ -21,6 +22,9 @@ import {
   type ApplicationState, type ReleaseLock,
 } from '../state/index.ts';
 import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHints, RunContext, RunMode, StepResult, PendingQuestion } from '../types.ts';
+import { openChannel, socketPath } from '../submission/channel.ts';
+import { createSubmissionAuthority, pidAlive, type SubmissionAuthority } from '../submission/gate.ts';
+import { attemptSubmit, promptSubmit, type LiveSession } from '../submission/session.ts';
 import { signals, waitForClose } from './hold.ts';
 
 export type Stage = 'resolve' | 'detect' | 'fill' | 'review';
@@ -33,6 +37,8 @@ export interface RunOptions {
   profile: LoadedProfile;
   /** Continue the stored application, keeping its progress, instead of starting over. */
   resume?: boolean;
+  /** The terminal, for the submission prompt in the review window's own process. */
+  io?: CommandIo;
 }
 
 export interface EngineDeps {
@@ -45,10 +51,16 @@ export interface EngineDeps {
   home: () => Promise<HomePaths>;
   fingerprint: (profile: LoadedProfile) => Promise<string>;
   waitForClose: typeof waitForClose;
+  emailClient: OrcaGmailClient;
+  now: () => Date;
+  isAlive: (pid: number) => boolean;
 }
 
 const defaults: EngineDeps = {
   resolve, getJobHints, detect, loadDriver, waitForClose,
+  emailClient: createOrcaGmailClient(),
+  now: () => new Date(),
+  isAlive: pidAlive,
   acquireLock: acquireApplicationLock,
   launch: launchBrowser,
   home: () => ensureHome(resolveHomeRoot()),
@@ -79,6 +91,10 @@ interface Run {
   hints: JobHints;
   app?: Application;
   resume?: RunContext['resume'];
+  /** Set once the driver is running; the review session needs both to submit. */
+  filling?: { driver: AtsDriver; context: RunContext };
+  /** Mints the submit tokens the guard accepts; only the submission gate can reach `issue`. */
+  authority: SubmissionAuthority;
   /** Where the run is, for the result and the log. */
   step: string;
 }
@@ -133,7 +149,7 @@ export async function run(input: string, options: RunOptions, overrides: Partial
     if (!(error instanceof ApplicationLockBusy)) throw error;
     return { kind: 'error', appId, step: 'lock', message: 'Another run is already using this host or a live run is active.' };
   }
-  return drive({ options, deps, target, appId, hints, step: 'start' }, release);
+  return drive({ options, deps, target, appId, hints, step: 'start', authority: createSubmissionAuthority() }, release);
 }
 
 async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome> {
@@ -191,7 +207,7 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
     outcome.appId = current.appId;
     if (outcome.kind === 'review' && options.until === 'review' && !options.headless) {
       // The interrupt listener stays on: an interrupt during review closes the browser, which ends the hold.
-      outcome.hold = deps.waitForClose(browser.context, page).finally(close);
+      outcome.hold = hold(current, browser.context, page).finally(close);
     }
     return outcome;
   } finally {
@@ -204,6 +220,35 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
       });
     }
   }
+}
+
+/**
+ * The review window's life. A live run with the real profile also listens for `apply submit` and, on a
+ * terminal, asks for the confirmation itself (R17); anything else just waits for the window to close.
+ */
+async function hold(current: Run, context: BrowserContext, page: Page): Promise<void> {
+  const { options, deps, target, appId } = current;
+  const closed = deps.waitForClose(context, page);
+  const app = current.app!;
+  if (isDryRun(options.profile) || options.mode !== 'live') return closed;
+  // Review is reached from filling, which sets both, and the session is recorded before the browser opens.
+  const { driver, context: running } = current.filling!;
+  const live: LiveSession = {
+    sessionId: app.state.session!.id, appId, target, mode: options.mode, profile: { dummy: isDryRun(options.profile) }, driver, context: running,
+    authority: current.authority, store: app.store, home: await deps.home(), emailClient: deps.emailClient,
+    now: deps.now, isAlive: deps.isAlive, busy: false, spent: false,
+  };
+  // A channel that cannot open only disables `apply submit`: the window stays open.
+  const channel = await Promise.resolve()
+    .then(() => openChannel(socketPath(live.home.root, appId), (request, ask) => attemptSubmit(live, request, ask)))
+    .catch((error: unknown) => {
+      app.logger.warn({ step: 'review', status: 'failed', msg: `control channel: ${messageOf(error)}` });
+      // Otherwise `apply submit` would later say no session is open while this window still is.
+      options.io?.output.write(`apply submit cannot reach this window (${messageOf(error)}). Submit from this terminal or the window itself.\n`);
+    });
+  const prompting = options.io?.isTTY ? promptSubmit(live, options.io, closed).catch(ignore) : undefined;
+  await closed;
+  await Promise.allSettled([prompting, channel?.close()]);
 }
 
 /** Marks the session over, so the submission gate never trusts a closed review window. */
@@ -291,12 +336,15 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
   const { options, target, appId } = current;
   // Filling always has an application record; only detection runs without one.
   const { logger } = current.app!;
-  const guard = createActionGuard({ mode: options.mode, logger, dangerousActions: driver.dangerousActions });
+  const guard = createActionGuard({
+    mode: options.mode, logger, dangerousActions: driver.dangerousActions, consumeAuthorization: current.authority.consume,
+  });
   current.step = 'fill';
   const context: RunContext = {
     page, frame, guard, target, mode: options.mode, appId, profile: options.profile, hints: current.hints,
     ...(current.resume && { resume: current.resume }),
   };
+  current.filling = { driver, context };
   for await (const result of driver.steps(context)) {
     if (result.kind === 'blocked') return stopBlocked(current, page, result.reason, result.detail);
     current.step = result.step;

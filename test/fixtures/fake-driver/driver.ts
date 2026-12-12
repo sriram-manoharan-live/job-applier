@@ -63,3 +63,53 @@ export function fakeDriver(behavior: FakeBehavior): AtsDriver {
     verificationSenders: [],
   };
 }
+
+/** What the fake ATS shows after its Submit button: nothing more, or a verification-code step. */
+export type SubmitBehavior = 'done' | 'verification' | 'no-code-config' | 'wrong-code' | 'rejected' | 'throws' | 'twice';
+
+/**
+ * A driver for `generic/submit.html` that fills in two fields, stops at review, and can submit only
+ * through `submitApplication`, with the token the gate hands it.
+ */
+export function submittingDriver(behavior: SubmitBehavior): AtsDriver {
+  return {
+    ats: 'greenhouse',
+    matches: () => true,
+    confirm: async (page) => await page.locator('#application').count() === 1,
+    dangerousActions: [],
+    verificationSenders: ['verify@ats.example'],
+    ...(behavior !== 'no-code-config' && {
+      verificationEmail: {
+        codePattern: /^Your verification code is: (\d{6})$/,
+        linkPattern: /^Continue here: https:\/\/ats\.example\/verify\?token=[A-Za-z0-9]+$/,
+      },
+    }),
+    steps: async function* ({ page, guard, profile }) {
+      await page.locator('#fullName').fill((profile as Profile).person.firstName);
+      yield { kind: 'filled', step: 'contact', fields: [{ key: 'fullName', step: 'contact', label: 'Full name', status: 'filled' }] };
+      await guard(page.locator('#country'), { kind: 'selectOption', value: 'ca' });
+      yield { kind: 'filled', step: 'details', fields: [{ key: 'country', step: 'details', label: 'Country', status: 'filled' }] };
+      yield { kind: 'review', step: 'review' };
+    },
+    async submitApplication({ page, guard, authorize }) {
+      if (behavior === 'throws') throw new Error('The ATS closed the page');
+      const button = page.getByRole('button', { name: 'Submit', exact: true });
+      if (behavior === 'rejected') {
+        // No token: the guard refuses the click.
+        await guard(button, { kind: 'click' });
+      }
+      const token = await authorize(button);
+      if (behavior === 'twice') await authorize(button);
+      await guard(button, { kind: 'click' }, token);
+      if (behavior === 'done') return { kind: 'submitted' };
+      return {
+        kind: 'verification',
+        enter: async (code) => {
+          await page.locator('#code').fill(code);
+          await guard(page.getByRole('button', { name: 'Verify', exact: true }), { kind: 'click' });
+          return behavior === 'wrong-code' ? { kind: 'failed', detail: 'The code was not accepted.' } : { kind: 'submitted' };
+        },
+      };
+    },
+  };
+}

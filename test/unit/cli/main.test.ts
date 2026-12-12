@@ -23,7 +23,7 @@ describe('CLI command registry', () => {
   it('registers every command, with stubs for those not built yet', async () => {
     const names = Object.keys(commandRegistry) as (keyof typeof commandRegistry)[];
     expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
-    for (const name of ['submit', 'capture', 'prune'] as const) {
+    for (const name of ['capture'] as const) {
       const io = { input: process.stdin, output: { write: vi.fn() }, isTTY: false };
       const outcome = await commandRegistry[name]({
         command: name, args: [], options: {}, mode: 'dry-run', profilePath: '/p', profile, io, protect: vi.fn(),
@@ -98,9 +98,9 @@ describe('main', () => {
       await writeFile(path.join(temp, 'profile.json'), JSON.stringify(syntheticProfile()), { mode: 0o600 });
       const out = { write: vi.fn() };
       const err = { write: vi.fn() };
-      expect(await main(['submit', 'app-1', '--json'], out, err, { start: async () => undefined })).toBe(1);
-      expect(JSON.parse(out.write.mock.calls[0]?.[0] as string)).toMatchObject({ appId: null, status: 'error', step: 'submit', exitCode: 1, screenshotDir: null });
-      expect(err.write).toHaveBeenCalledWith('not implemented: submit\n');
+      expect(await main(['capture', 'https://jobs.example/1', '--json'], out, err, { start: async () => undefined })).toBe(1);
+      expect(JSON.parse(out.write.mock.calls[0]?.[0] as string)).toMatchObject({ appId: null, status: 'error', step: 'capture', exitCode: 1, screenshotDir: null });
+      expect(err.write).toHaveBeenCalledWith('not implemented: capture\n');
     } finally {
       if (previous === undefined) delete process.env['JOB_APPLIER_HOME'];
       else process.env['JOB_APPLIER_HOME'] = previous;
@@ -182,8 +182,8 @@ describe('main', () => {
 
   it('prints not-implemented errors and still returns error code', async () => {
     const run = setup();
-    expect(await main(['submit', 'app-1', '--json'], run.out, run.err, { ...run.deps, registry: commandRegistry })).toBe(1);
-    expect(run.err.write).toHaveBeenCalledWith('not implemented: submit\n');
+    expect(await main(['capture', 'https://jobs.example/1', '--json'], run.out, run.err, { ...run.deps, registry: commandRegistry })).toBe(1);
+    expect(run.err.write).toHaveBeenCalledWith('not implemented: capture\n');
     expect(JSON.parse(run.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ status: 'error', exitCode: 1 });
 
     const thrown = setup(async () => { throw new Error('Taylor Example'); });
@@ -211,8 +211,9 @@ describe('main', () => {
   it('validates all command forms and prune options', async () => {
     const invalid = [
       ['apply'], ['resolve'], ['apply', 'resolve'], ['apply', 'x', 'y'], ['apply', 'ftp://jobs.example/1'], ['apply', 'not-a-url'], ['not-a-url'],
-      ['status', 'a', 'b'], ['resume'], ['capture'], ['capture', 'a', 'b'], ['capture', 'not-a-url'], ['prune'], ['prune', '--older-than', 'x'], ['prune', 'old', '--older-than', '3'],
+      ['status', 'a', 'b'], ['resume'], ['capture'], ['capture', 'a', 'b'], ['capture', 'not-a-url'], ['prune'], ['prune', '--older-than', 'x'], ['prune', '--older-than', '0d'], ['prune', '--older-than', '0.0'], ['prune', 'old', '--older-than', '3'],
       ['https://jobs.example/1', '--older-than', '3'], ['apply', 'unknown', 'x'], ['status', '--answers', 'a.json'],
+      ['status', '--company', 'acme'], ['resolve', 'job-1', '--job-id', '1'],
     ];
     for (const args of invalid) {
       const run = setup();
@@ -223,7 +224,8 @@ describe('main', () => {
       [['detect', 'job-1'], 'detect'], [['fill', 'job-1'], 'fill'],
       [['review', 'job-1'], 'review'], [['submit', 'job-1'], 'submit'],
       [['status'], 'status'], [['resume', 'job-1'], 'resume'], [['capture', 'https://jobs.example/1'], 'capture'],
-      [['prune', '--older-than', '7'], 'prune'],
+      [['prune', '--older-than', '7'], 'prune'], [['prune', '--older-than', '90d'], 'prune'],
+      [['submit', 'job-1', '--company', 'acme', '--job-id', '1'], 'submit'],
     ] as const) {
       const run = setup();
       const invoke = vi.fn(() => ({ kind: 'review' as const, step: name }));

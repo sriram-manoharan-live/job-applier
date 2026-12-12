@@ -1,6 +1,6 @@
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { promptAnswers } from '../../../src/cli/prompt.ts';
+import { createLineAsker, promptAnswers } from '../../../src/cli/prompt.ts';
 import type { PendingQuestion } from '../../../src/types.ts';
 
 const q = (key: string, type: PendingQuestion['type'], extra: Partial<PendingQuestion> = {}): PendingQuestion =>
@@ -61,5 +61,25 @@ describe('promptAnswers', () => {
 
   it('fails when input ends early', async () => {
     await expect(promptAnswers([q('one', 'text')], io(''))).rejects.toThrow('Input ended');
+  });
+});
+
+describe('createLineAsker', () => {
+  it('asks one line at a time, keeping lines that arrive early, and ends with the input', async () => {
+    const terminal = io('first\nsecond\n');
+    const asker = createLineAsker(terminal);
+    expect(await asker.ask('One: ')).toBe('first');
+    expect(await asker.ask('Two: ')).toBe('second');
+    expect(await asker.ask('Three: ')).toBeUndefined();
+    expect(terminal.shown()).toBe('One: Two: Three: ');
+    asker.close();
+  });
+
+  it('ends a question that is waiting when it is closed', async () => {
+    const input = new PassThrough();
+    const asker = createLineAsker({ input, output: { write: vi.fn() }, isTTY: true });
+    const waiting = asker.ask('Q: ');
+    asker.close();
+    expect(await waiting).toBeUndefined();
   });
 });

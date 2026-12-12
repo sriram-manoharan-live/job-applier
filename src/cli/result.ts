@@ -13,6 +13,7 @@ export interface CliResult {
   screenshotDir: string | null;
   applications?: ApplicationSummary[];
   application?: ApplicationDetail;
+  pruned?: string[];
 }
 
 export const OUTCOME_EXIT_CODE = {

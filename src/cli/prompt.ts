@@ -6,7 +6,7 @@ import type { CommandIo } from './commands/types.ts';
 const ATTEMPTS = 3;
 
 /** Page text must not be able to move the cursor or recolour the terminal. */
-const plain = (text: string) => text.replace(/\p{Cc}/gu, ' ');
+export const plain = (text: string) => text.replace(/\p{Cc}/gu, ' ');
 
 function describe(question: PendingQuestion): string {
   const optional = question.required ? '' : ' (optional, Enter to skip)';
@@ -28,6 +28,20 @@ function chosen(question: PendingQuestion, line: string): unknown {
   // An option may itself contain a comma, so the whole line is tried as one option first.
   if (!takesMany(question) || options?.includes(line.trim())) return options?.length ? pick(line.trim()) : line;
   return line.split(',').map((entry) => entry.trim()).filter(Boolean).map(pick);
+}
+
+/** Asks one line at a time on the terminal; `undefined` once the input has ended or `close` was called. */
+export function createLineAsker(io: CommandIo) {
+  const reader = createInterface({ input: io.input, terminal: false });
+  const lines = reader[Symbol.asyncIterator]();
+  return {
+    async ask(prompt: string): Promise<string | undefined> {
+      io.output.write(prompt);
+      const next = await lines.next();
+      return next.done ? undefined : next.value;
+    },
+    close: () => reader.close(),
+  };
 }
 
 /** Asks each question on the terminal until its answer is valid. */
