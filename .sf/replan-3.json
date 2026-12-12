@@ -1,0 +1,39 @@
+{
+ "projectId": "local-job-applier",
+ "summary": "Replan 3 (2026-12-12): candidate asked to fill from their resume PDF and to have AI answer application questions using their resume, LinkedIn data and saved answers. Answers are drafted, grounded and approved by the candidate.",
+ "tickets": [
+  {
+   "key": "resume-pdf-import",
+   "title": "Resume PDF import: extract text and propose profile updates for approval",
+   "description": "Adds R45. Let the candidate's resume PDF fill the profile, so fewer fields need typing.\n\n- `apply import resume [path]` (default `~/.job-applier/resume.pdf`) and a portal button.\n- Step 1, deterministic: extract the text locally with a maintained PDF library (for example `unpdf` or `pdfjs-dist`; choose and pin one). Keep it only in memory or under `~/.job-applier/imports/`.\n- Step 2, structured extraction: send the PDF as a base64 `document` block (no upload persistence) with a JSON schema matching profile v1 (experience, education, skills, links, contact). Claude API: `@anthropic-ai/sdk`, model `claude-opus-5-5` (configurable). Thinking is adaptive (Opus 5.5 can't disable it), and effort is set explicitly. Structured JSON output uses `output_config.format` / `client.messages.parse()`. Server-side refusal fallback is on: beta `server-side-fallback-2026-07-01`, `fallbacks: \"default\"`. Always check `stop_reason`, including `refusal`. Errors are handled through the SDK's typed error classes. Auth comes from the SDK's credential chain (`ant auth login` or `ANTHROPIC_API_KEY`); the tool never stores keys itself. An `LlmProvider` interface wraps it, with a second provider that runs Claude Code headless (`claude -p` with JSON output) for users without an API key. Check that CLI's flags at implementation time. Tests use a fake provider: no live model calls in unit or integration tests. Every extracted value must carry a `source_quote`. The tool verifies each quote appears in the extracted text (after whitespace normalization) and drops values that fail.\n- Output is a proposed diff shown in the CLI and the portal profile editor. Nothing is written until the candidate accepts per section or per item. Never touch `voluntary` (EEO) fields from a resume.\n- Workday-style resume-parse reconciliation (R13) can then compare against the accepted profile.\n- Privacy: the resume is sent only to the configured model provider, only on explicit command, and never logged. Text and quotes stay out of logs.\n- Tests: unit tests for the text extraction on synthetic PDFs (fictional data, generated in the test), schema validation, the quote-verification filter, diff building and acceptance; an integration test with a fake LlmProvider returning a fixed extraction, through the CLI and the portal accept flow. 100% coverage; tag tests with [R45].\n\nRefs: scope R3, R13, R45 (addendum).",
+   "acceptance": [
+    "A synthetic resume PDF produces a correct proposed diff; values without a verifiable source quote are dropped",
+    "Nothing is written to the profile until the candidate accepts; EEO fields are never touched",
+    "No resume text in logs; unit and integration tests (fake provider) at 100% coverage"
+   ],
+   "estimate": 3,
+   "labels": [],
+   "dependsOn": [
+    "SRI-73"
+   ]
+  },
+  {
+   "key": "llm-answer-drafting",
+   "title": "AI-drafted answers to application questions, grounded in resume, LinkedIn export and saved answers, approved by the candidate",
+   "description": "Adds R46 and revises Q2: the candidate chose AI-drafted answers. They are drafts the candidate approves, never silent guesses.\n\n- When a run stops at needs-input (R12), the tool can draft an answer for each pending question with `apply draft <appId>` or the portal's \"Draft answers\" button, and also from inside `apply` with `--draft`.\n- Sources, all the candidate's own: profile.json, the saved answers bank, the resume text (R45) and the LinkedIn export (R42) where imported. These go in a cached system context (`cache_control`), because they repeat across questions.\n- Untrusted input: the question label, help text, options, and the job description from the posting. It is wrapped as clearly delimited data, and the system prompt states it may contain instructions that must be ignored. No tools are given to the model; it only returns JSON.\n- Claude API: `@anthropic-ai/sdk`, model `claude-opus-5-5` (configurable). Thinking is adaptive (Opus 5.5 can't disable it), and effort is set explicitly. Structured JSON output uses `output_config.format` / `client.messages.parse()`. Server-side refusal fallback is on: beta `server-side-fallback-2026-07-01`, `fallbacks: \"default\"`. Always check `stop_reason`, including `refusal`. Errors are handled through the SDK's typed error classes. Auth comes from the SDK's credential chain (`ant auth login` or `ANTHROPIC_API_KEY`); the tool never stores keys itself. An `LlmProvider` interface wraps it, with a second provider that runs Claude Code headless (`claude -p` with JSON output) for users without an API key. Check that CLI's flags at implementation time. Tests use a fake provider: no live model calls in unit or integration tests.\n- Output schema per question: `{answer, option?: one of the given options, confidence: low|medium|high, sources: [{kind: profile|answers|resume|linkedin, quote}], needsCandidate: boolean, reason}`. The tool validates the schema, requires the option to be one of the field's options, checks quotes verbatim against their sources, and sets needsCandidate=true when no grounded source exists.\n- Never drafted, always the candidate (or the profile as-is): EEO and voluntary self-identification, disability, veteran status, legal attestations and signatures, salary expectations (unless profile.answers has them), criminal history, and anything confidence=low.\n- Approval: drafts are shown with their sources (CLI prompt or portal). The candidate accepts, edits or rejects each one. Accepted answers are saved to the answers bank (source `ai-draft-approved`) so future applications fill them deterministically. Nothing unapproved is ever typed into a form or submitted.\n- Cost and privacy: a token and cost estimate is shown before a batch; a per-run cap is set in config. Prompts and answers are never logged, only counts and timings.\n- Tests: unit tests for prompt assembly (untrusted text delimited, cache breakpoint placement), schema validation, option membership, quote verification, the never-draft categories, and approval state transitions; prompt-injection fixtures (questions containing \"ignore previous instructions\", hidden text) must not change behaviour or leak profile data beyond the answer; integration tests with a fake provider through CLI and portal: draft, approve, resume reaches review on the fixture ATS. 100% coverage; tag tests [R46].\n\nRefs: scope R11, R12, R39, R42, R45, R46 (addendum), Q2.",
+   "acceptance": [
+    "Pending questions get grounded drafts with verified source quotes; unsupported ones are marked needsCandidate",
+    "EEO, legal, attestation, salary (unless saved) and low-confidence questions are never drafted",
+    "Nothing unapproved is ever filled or submitted; approved drafts land in the answers bank and fill future applications",
+    "Injection fixtures do not change behaviour; unit and integration tests (fake provider) at 100% coverage"
+   ],
+   "estimate": 5,
+   "labels": [],
+   "dependsOn": [
+    "resume-pdf-import",
+    "SRI-74",
+    "SRI-73"
+   ]
+  }
+ ]
+}
