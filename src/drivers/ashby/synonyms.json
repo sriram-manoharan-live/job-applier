@@ -1,0 +1,4 @@
+[
+  { "path": "links.linkedin", "labels": ["LinkedIn Profile Link"] },
+  { "path": "links.website", "labels": ["Website / Portfolio", "Personal website or portfolio"] }
+]

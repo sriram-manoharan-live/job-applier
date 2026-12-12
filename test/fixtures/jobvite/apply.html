@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Apply: Automation Engineer (Jobvite hosted fixture)</title>
+  <style>
+    [hidden] { display: none; }
+    .jv-field { margin: 0.5em 0; padding: 0; border: 0; }
+    .jv-required { color: #b00; }
+  </style>
+</head>
+<body>
+  <div class="jv-page-content">
+    <h1>Automation Engineer</h1>
+    <form class="jv-form" id="jv-application" action="/jobvite/submitted" method="post" novalidate>
+      <div class="jv-field"><label>Fields marked with * are required</label></div>
+      <div class="jv-field"><input type="text" name="trap" tabindex="-1" autocomplete="off"></div>
+      <h2>Personal Information</h2>
+      <div class="jv-field">
+        <label for="first">First Name <span class="jv-required">*</span></label>
+        <input id="first" name="firstName" type="text" required>
+      </div>
+      <div class="jv-field">
+        <label for="last">Last Name <span class="jv-required">*</span></label>
+        <input id="last" name="lastName" type="text" required>
+      </div>
+      <div class="jv-field">
+        <label for="email">Email <span class="jv-required">*</span></label>
+        <input id="email" name="email" type="email" required>
+      </div>
+      <div class="jv-field">
+        <label for="phone">Phone</label>
+        <input id="phone" name="phone" type="tel">
+      </div>
+      <div class="jv-field">
+        <label for="address">Address</label>
+        <input id="address" name="address" type="text">
+      </div>
+      <div class="jv-field">
+        <label for="city">City</label>
+        <input id="city" name="city" type="text">
+      </div>
+      <div class="jv-field">
+        <label for="state">State</label>
+        <select id="state" name="state">
+          <option value="">Select…</option>
+          <option value="NY">New York</option>
+          <option value="CA">California</option>
+        </select>
+      </div>
+      <div class="jv-field">
+        <label for="zip">Zip/Postal Code</label>
+        <input id="zip" name="zip" type="text">
+      </div>
+      <div class="jv-field">
+        <label for="country">Country</label>
+        <select id="country" name="country">
+          <option value="">Select…</option>
+          <option value="US">United States</option>
+          <option value="CA">Canada</option>
+        </select>
+      </div>
+      <div class="jv-field">
+        <label for="linkedin">LinkedIn Profile</label>
+        <input id="linkedin" name="linkedin" type="url">
+      </div>
+      <div class="jv-field">
+        <label for="website">Website</label>
+        <input id="website" name="website" type="url">
+      </div>
+
+      <h2>Documents</h2>
+      <div class="jv-field">
+        <label for="resume">Resume <span class="jv-required">*</span></label>
+        <input id="resume" name="resume" type="file" required>
+        <span class="jv-file-name" data-testid="resume-name"></span>
+      </div>
+      <div class="jv-field">
+        <label for="cover">Cover Letter</label>
+        <input id="cover" name="cover" type="file">
+        <span class="jv-file-name"></span>
+      </div>
+
+      <h2>Questions</h2>
+      <fieldset class="jv-field">
+        <legend>Are you legally authorized to work in the United States? <span class="jv-required">*</span></legend>
+        <label><input type="radio" name="authorized" value="yes" required> Yes</label>
+        <label><input type="radio" name="authorized" value="no"> No</label>
+      </fieldset>
+      <div class="jv-field">
+        <label for="sponsor">Will you now or in the future require sponsorship? <span class="jv-required">*</span></label>
+        <select id="sponsor" name="sponsor" required>
+          <option value="">Select…</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+      </div>
+      <div class="jv-field" id="jv-visa" hidden>
+        <label for="visa">Which visa type do you hold? <span class="jv-required">*</span></label>
+        <select id="visa" name="visa" required>
+          <option value="">Select…</option>
+          <option value="h1b">H-1B</option>
+          <option value="o1">O-1</option>
+        </select>
+      </div>
+      <div class="jv-field">
+        <label for="why">Why do you want to work here?</label>
+        <textarea id="why" name="why"></textarea>
+      </div>
+      <div class="jv-field">
+        <label><input id="texts" name="texts" type="checkbox"> I agree to receive text messages</label>
+      </div>
+      <div class="jv-field" id="jv-extra" hidden>
+        <label for="source">How did you hear about this job? <span class="jv-required">*</span></label>
+        <select id="source" name="source" required>
+          <option value="">Select…</option>
+          <option value="board">Job board</option>
+          <option value="referral">Employee referral</option>
+          <option value="event">Career event</option>
+        </select>
+      </div>
+      <div class="jv-field" id="jv-notes" hidden>
+        <label for="notes">Anything else we should know?</label>
+        <textarea id="notes" name="notes"></textarea>
+      </div>
+
+      <div class="jv-eeo">
+        <h2>Voluntary Self-Identification</h2>
+        <div class="jv-field">
+          <label for="gender">Gender</label>
+          <select id="gender" name="gender">
+            <option value="">Select…</option>
+            <option value="m">Male</option>
+            <option value="f">Female</option>
+            <option value="x">I don't wish to answer</option>
+          </select>
+        </div>
+        <div class="jv-field">
+          <label for="race">Race/Ethnicity</label>
+          <select id="race" name="race">
+            <option value="">Select…</option>
+            <option value="a">Asian</option>
+            <option value="w">White</option>
+            <option value="x">Decline to state</option>
+          </select>
+        </div>
+        <fieldset class="jv-field">
+          <legend>Are you Hispanic/Latino?</legend>
+          <label><input type="radio" name="hispanic" value="yes"> Yes</label>
+          <label><input type="radio" name="hispanic" value="no"> No</label>
+          <label><input type="radio" name="hispanic" value="x"> I do not wish to answer</label>
+        </fieldset>
+        <div class="jv-field">
+          <label for="veteran">Veteran Status</label>
+          <select id="veteran" name="veteran">
+            <option value="">Select…</option>
+            <option value="v">Protected veteran</option>
+            <option value="n">Not a protected veteran</option>
+            <option value="x">I decline to self-identify</option>
+          </select>
+        </div>
+        <div class="jv-field">
+          <label for="disability">Disability Status</label>
+          <select id="disability" name="disability">
+            <option value="">Select…</option>
+            <option value="y">Yes, I have a disability</option>
+            <option value="n">No, I do not have a disability</option>
+            <option value="x">I do not want to answer</option>
+          </select>
+        </div>
+      </div>
+
+      <p><button type="submit" class="jv-button">Send Application</button></p>
+    </form>
+  </div>
+  <script src="shims/form.js"></script>
+</body>
+</html>

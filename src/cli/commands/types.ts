@@ -57,6 +57,8 @@ export interface CommandOutcome {
   message?: string;
   applications?: ApplicationSummary[];
   application?: ApplicationDetail;
+  /** Applications whose stored progress `prune` removed. */
+  pruned?: string[];
   /** Settles when the browser left open at review is done with; the process stays alive until then. */
   hold?: Promise<void>;
 }

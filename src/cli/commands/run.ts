@@ -11,6 +11,7 @@ export function createRunCommand(until: Stage, deps: Partial<EngineDeps> = {}): 
       mode: context.mode,
       headless: context.options['headless'] === true,
       profile: context.profile,
+      io: context.io,
     }, deps);
   };
 }
