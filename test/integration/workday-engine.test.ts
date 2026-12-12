@@ -61,14 +61,14 @@ async function apply(applyUrl: string) {
 }
 
 describe('apply through the engine with the real Workday driver', () => {
-  it('fills My Information, records it, and stops loudly at the first step nobody has written', async () => {
+  it('fills My Information and My Experience, records them, and asks for the answers it does not have', async () => {
     const run = await apply(url());
-    expect(run.code).toBe(1);
-    expect(run.result).toMatchObject({ status: 'error', exitCode: 1 });
-    expect(run.stderr).toContain('Workday step not implemented: my-experience');
-    expect(run.state).toMatchObject({ completedSteps: ['my-information'] });
+    expect(run.code).toBe(10);
+    expect(run.result).toMatchObject({ status: 'needs-input', step: 'application-questions' });
+    expect(run.state).toMatchObject({ completedSteps: ['my-information', 'my-experience'] });
     const fields = run.state['fields'] as { key: string; label?: string; status: string }[];
-    expect(fields.map(({ status }) => status)).toEqual(Array(12).fill('filled'));
+    expect(fields.map(({ status }) => status)).toEqual(Array(17).fill('filled'));
+    expect(fields.slice(12).map(({ key }) => key)).toEqual(['resume', 'experience', 'education', 'websites', 'skills']);
     expect(fields.find(({ key }) => key === 'phoneNumber')?.label).toBe('Phone Number');
   });
 
