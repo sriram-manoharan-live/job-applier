@@ -56,7 +56,12 @@ async function fillVoluntary(ctx: RunContext, pending: PendingQuestion[]) {
   for (;;) {
     const blocks = await scan(ctx.frame ?? ctx.page, sections.voluntary, true);
     // The second "Gender" is "gender#1": a repeated label is a question of its own.
-    const ids = blocks.map(({ key }, index) => `${key}#${blocks.slice(0, index).filter((other) => other.key === key).length}`);
+    const repeats = new Map<string, number>();
+    const ids = blocks.map(({ key }) => {
+      const repeat = repeats.get(key) ?? 0;
+      repeats.set(key, repeat + 1);
+      return `${key}#${repeat}`;
+    });
     const index = ids.findIndex((id) => !seen.has(id));
     if (index < 0) return all;
     const block = blocks[index]!;
