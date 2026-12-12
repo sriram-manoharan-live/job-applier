@@ -334,13 +334,36 @@ describe('the Jobvite driver', () => {
 
   it('ignores radio option labels and button inputs when reading a field', async () => {
     const odd = (html: string) => html
-      .replace(/<legend>Are you legally authorized[^]*?<\/legend>/, '<span>Are you legally authorized to work in the United States?</span>')
+      .replace('<legend>Are you Hispanic/Latino?</legend>', '<span>Are you Hispanic/Latino?</span>')
       .replace('<input id="website" name="website" type="url">', '<input id="website" name="website" type="url"><input type="button" value="Clear">');
     const run = await stepsOn('/jobvite/odd.html', odd, profileData());
     expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
     const keys = run.results.slice(0, 3).flatMap(keysOf);
     expect(keys).toContain('website: filled');
     expect(keys.filter((entry) => entry.startsWith('yes'))).toEqual([]);
+  });
+
+  it('fails loudly for a required control without a label and for a form without fields', async () => {
+    const unlabeled = (html: string) => html.replace(/<legend>Are you legally authorized[^]*?<\/legend>/, '<span>Authorized?</span>');
+    await expect(stepsOn('/jobvite/unlabeled.html', unlabeled, profileData())).rejects.toThrow('required Jobvite field has no label');
+    const empty = (html: string) => html.replace(/(<form[^>]*>)[^]*<\/form>/, '$1</form>');
+    await expect(stepsOn('/jobvite/empty.html', empty, profileData())).rejects.toThrow('no fields to fill');
+  });
+
+  it('keeps every later field on its own control when a follow-up question appears', async () => {
+    const run = await stepsOn('/jobvite/stable.html', (html) => html, profileData({ workAuthorization: { authorizedUS: true, requiresSponsorship: true }, answers: { ...profileData().answers as object, 'which visa type do you hold': 'H-1B' } }));
+    expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(await run.page.locator('#visa').inputValue()).toBe('h1b');
+    expect(await run.page.locator('#why').inputValue()).toBe('The robots.');
+    expect(await run.page.locator('#texts').isChecked()).toBe(true);
+    expect(await run.page.locator('#gender').inputValue()).toBe('x');
+  });
+
+  it('never attaches the resume to a document whose label only mentions it', async () => {
+    const mention = (html: string) => html.replace('<label for="cover">Cover Letter</label>', '<label for="cover">Cover letter (not your resume)</label>');
+    const run = await stepsOn('/jobvite/mention.html', mention, profileData());
+    expect(keysOf(run.results[0])).toEqual(expect.arrayContaining(['resume: filled', 'cover letter not your resume: skipped']));
+    expect(await run.page.getByTestId('resume-name').textContent()).toBe('resume.pdf');
   });
 
   it('resolves the company-site embed to the hosted page and fills it to review', async () => {

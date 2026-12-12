@@ -44,17 +44,26 @@ async function optionsOf(wrapper: Locator, kind: ControlKind): Promise<string[]>
 
 /**
  * The questions on the form that can be told apart: a field needs a label and a control. A note
- * without a control and a control without a label (a honeypot) are not questions, and are left alone.
+ * without a control and an optional control without a label (a honeypot) are not questions, and are
+ * left alone; a required one cannot be answered or asked about, so the run fails instead of passing it by.
  */
 export async function readFields(root: Frame): Promise<Field[]> {
-  const wrappers = root.locator(`${selectors.form} ${selectors.field}:visible`);
+  // Positions among every field, hidden ones included: showing a follow-up question must not shift
+  // the locators of the fields read before it.
+  const wrappers = root.locator(`${selectors.form} ${selectors.field}`);
   const fields: Field[] = [];
   for (let index = 0, count = await wrappers.count(); index < count; index += 1) {
     const wrapper = wrappers.nth(index);
+    if (!await wrapper.isVisible()) continue;
     const kind = await controlKind(wrapper);
     const text = (await wrapper.locator(selectors.label).first().allInnerTexts()).join(' ');
     const label = squash(text).replace(/\s*\*$/, '');
-    if (!kind || !label) continue;
+    if (!kind) continue;
+    if (!label) {
+      // A control nobody can name is left alone (a honeypot), unless the form insists on it.
+      if (await wrapper.locator(selectors.required).count() > 0) throw new Error('A required Jobvite field has no label');
+      continue;
+    }
     fields.push({
       key: normalizeQuestionKey(label),
       label,

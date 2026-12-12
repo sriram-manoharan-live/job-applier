@@ -32,7 +32,7 @@ describe('Jobvite driver', () => {
   it('maps each added wording to exactly one profile path', () => {
     for (const { path, labels } of jobviteSynonyms) {
       for (const label of labels) {
-        expect(matchQuestion(label, profile, jobviteTables), label).not.toMatchObject({ kind: 'ambiguous' });
+        expect(matchQuestion(label, profile, jobviteTables), label).toEqual({ kind: 'path', path });
       }
       expect(path).toMatch(/^[a-zA-Z0-9.]+$/);
     }

@@ -34,5 +34,8 @@ export const selectors = {
 /** The upload that takes the resume; any other file field (a cover letter) has no source. */
 export const resumeLabel = /(?<!\p{L})(?:r[eé]sum[eé]|cv|curriculum vitae)(?!\p{L})/iu;
 
+/** A document that is not the resume, even when its label mentions one ("Cover letter, not your resume"). */
+export const coverLabel = /cover\s+letter|portfolio|transcript/i;
+
 /** The control that sends the application. The guard refuses it in dry-run, and nothing here clicks it. */
 export const submitName = /\bsubmit\b|send application|apply now/i;

@@ -5,7 +5,7 @@ import type { Frame } from 'playwright';
 import type { LoadedProfile } from '../../profile/index.ts';
 import type { AtsDriver, FieldStatus, RunContext, StepResult } from '../../types.ts';
 import { fillField, pendingQuestion, readFields, type Answer, type Field } from './form.ts';
-import { resumeLabel, selectors, submitName } from './selectors.ts';
+import { coverLabel, resumeLabel, selectors, submitName } from './selectors.ts';
 import { jobviteTables } from './synonyms.ts';
 
 type Section = 'details' | 'questions' | 'voluntary';
@@ -25,7 +25,7 @@ interface Planned {
  */
 function plan(field: Field, profile: LoadedProfile): Planned {
   if (field.kind === 'file') {
-    return { field, section: 'details', answer: resumeLabel.test(field.label) ? profile.resumePath : undefined };
+    return { field, section: 'details', answer: resumeLabel.test(field.label) && !coverLabel.test(field.label) ? profile.resumePath : undefined };
   }
   const match = matchQuestion(field.label, profile, jobviteTables);
   if (match.kind === 'path') {
@@ -95,7 +95,9 @@ async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
   const voluntary: Planned[] = [];
   const seen = new Map<string, number>();
   // Filling can reveal follow-up questions, so the form is read again until nothing new shows.
-  for (let fresh = await readNew(root, profile, seen); fresh.length > 0; fresh = await readNew(root, profile, seen)) {
+  let fresh = await readNew(root, profile, seen);
+  if (fresh.length === 0) throw new Error('The Jobvite application form has no fields to fill');
+  for (; fresh.length > 0; fresh = await readNew(root, profile, seen)) {
     const now = [...inSection(fresh, 'details'), ...inSection(fresh, 'questions')];
     filled.push(...now);
     statuses.push(...await fillAll(ctx, now));
