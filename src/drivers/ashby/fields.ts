@@ -5,12 +5,9 @@ import {
 } from '../../fill/primitives/index.ts';
 import { attempt, matchReason, settles, skipped, timeoutOf, verified } from '../../fill/primitives/core.ts';
 import type { FieldStatus } from '../../types.ts';
-import type { Entry, Value } from './form.ts';
+import { asChoice, asList, asText, type Entry, type Value } from './form.ts';
 import { selectors } from './selectors.ts';
 
-const asText = (value: Value): string => Array.isArray(value) ? value.join(', ') : String(value);
-const asChoice = (value: Value): string | boolean => typeof value === 'boolean' ? value : asText(value);
-const asList = (value: Value): string[] => Array.isArray(value) ? value : [asText(value)];
 
 /** Ashby's yes/no is a pair of buttons, not radios: the chosen one reads `aria-pressed="true"`. */
 function fillYesNo(ctx: FillContext, key: string, node: Locator, value: string | boolean): Promise<FieldStatus> {

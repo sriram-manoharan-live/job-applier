@@ -1,5 +1,7 @@
+import { access } from 'node:fs/promises';
+import path from 'node:path';
 import type { Frame, Locator, Page } from 'playwright';
-import { getProfileValue, matchQuestion, mergeSynonyms, defaultTables } from '../../fill/match/index.ts';
+import { getProfileValue, matchOption, matchQuestion, mergeSynonyms, defaultTables } from '../../fill/match/index.ts';
 import { normalize } from '../../fill/primitives/core.ts';
 import { normalizeQuestionKey } from '../../profile/normalize.ts';
 import type { LoadedProfile, Profile } from '../../profile/index.ts';
@@ -26,6 +28,10 @@ export interface Entry {
   /** `undefined` when nothing in the profile answers it. */
   value?: Value;
 }
+
+export const asText = (value: Value): string => Array.isArray(value) ? value.join(', ') : String(value);
+export const asChoice = (value: Value): string | boolean => typeof value === 'boolean' ? value : asText(value);
+export const asList = (value: Value): string[] => Array.isArray(value) ? value : [asText(value)];
 
 const tables = mergeSynonyms(defaultTables, synonymData);
 
@@ -58,17 +64,29 @@ const resumeKey = /\b(resume|cv)\b/;
 /**
  * A file question's path. The resume comes from the loader's resolved `resumePath` (relative to the
  * profile, defaulting to resume.pdf there), then the raw profile value; any file question, the resume
- * included, can also be answered through `apply resume --answers` under its own key.
+ * included, can also be answered through `apply resume --answers` under its own key. A page chooses
+ * its questions, so only a readable absolute path is ever uploaded: a saved text answer is not one.
  */
-function fileFor(key: string, profile: Profile): Value | undefined {
+async function fileFor(key: string, profile: Profile): Promise<string | undefined> {
   const resume = resumeKey.test(key)
     ? (profile as Partial<LoadedProfile>).resumePath ?? profile.resume
     : undefined;
-  return resume ?? profile.answers[key];
+  const found = resume ?? profile.answers[key];
+  if (typeof found !== 'string' || !path.isAbsolute(found)) return undefined;
+  return access(found).then(() => found, () => undefined);
 }
 
-function answerFor(label: string, kind: Kind, profile: Profile): Pick<Entry, 'step' | 'value'> {
-  if (kind === 'file') return { step: 'resume', value: fileFor(normalizeQuestionKey(label), profile) };
+const choiceKinds = new Set<Kind>(['radio', 'select', 'yesno', 'checkbox']);
+
+/** An answer that names none of the page's options cannot be filled: better to ask than to skip. */
+function fitsOptions(kind: Kind, options: readonly string[], value: Value): boolean {
+  if (kind === 'checkbox' && typeof value === 'boolean' && options.length === 1) return true;
+  const wanted = kind === 'checkbox' ? asList(value) : [asChoice(value)];
+  return wanted.every((one) => matchOption(one, options).kind === 'option');
+}
+
+async function answerFor(label: string, kind: Kind, profile: Profile): Promise<Pick<Entry, 'step' | 'value'>> {
+  if (kind === 'file') return { step: 'resume', value: await fileFor(normalizeQuestionKey(label), profile) };
   if (fullNameKeys.has(normalizeQuestionKey(label))) {
     return { step: 'application', value: `${profile.person.firstName} ${profile.person.lastName}` };
   }
@@ -93,12 +111,13 @@ export async function scan(root: Root, profile: Profile): Promise<Entry[]> {
     if (await title.count() === 0) continue;
     const label = normalize(await title.first().innerText());
     const kind = await kindOf(node);
-    entries.push({
-      index, label, key: normalizeQuestionKey(label), kind,
-      required: await node.locator(selectors.requiredTitle).count() > 0,
-      options: await optionsOf(node, kind),
-      ...answerFor(label, kind, profile),
-    });
+    const required = await node.locator(selectors.requiredTitle).count() > 0;
+    const options = await optionsOf(node, kind);
+    const answer = await answerFor(label, kind, profile);
+    if (required && choiceKinds.has(kind) && answer.value !== undefined && !fitsOptions(kind, options, answer.value)) {
+      answer.value = undefined;
+    }
+    entries.push({ index, label, key: normalizeQuestionKey(label), kind, required, options, ...answer });
   }
   return entries;
 }
@@ -114,6 +133,12 @@ export function pendingQuestions(entries: readonly Entry[]): PendingQuestion[] {
     key: entry.key, label: entry.label, type: questionTypes[entry.kind], required: true,
     ...(entry.options.length > 0 && { options: entry.options }),
   }));
+}
+
+/** The label now shown at an entry's position; empty when the page has no such entry any more. */
+export async function labelAt(node: Locator, timeout: number): Promise<string> {
+  const title = node.locator(selectors.title).first();
+  return normalize(await title.innerText({ timeout }).catch(() => ''));
 }
 
 /** The little of the DOM the fingerprint reads (the project has no DOM lib). */

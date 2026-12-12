@@ -4,7 +4,7 @@ import type { FillContext } from '../../fill/primitives/index.ts';
 import type { Profile } from '../../profile/index.ts';
 import type { AtsDriver, FieldStatus, RunContext, StepResult } from '../../types.ts';
 import { fillEntry } from './fields.ts';
-import { fingerprintOf, pendingQuestions, scan, type Entry, type Root } from './form.ts';
+import { fingerprintOf, labelAt, pendingQuestions, scan, type Entry, type Root } from './form.ts';
 import { selectors } from './selectors.ts';
 
 export interface AshbyOptions {
@@ -41,9 +41,13 @@ export function createAshbyDriver(
   const printOf = (node: Locator): Promise<string> =>
     fingerprintOf(node, fillTimeoutMs ?? 5_000).catch(() => 'gone');
 
+  const limit = fillTimeoutMs ?? 5_000;
+
   /**
-   * One pass over the questions in `entries` order, filling each from the profile. Each
-   * question's state is taken right after its own fill, so a write that lands later shows.
+   * One pass over the questions in `entries` order, filling each from the profile. Each question's
+   * state is taken right after its own fill, so a write that lands later shows. A position that no
+   * longer holds the question that was scanned there (an answer inserted or removed a follow-up)
+   * is never written to: the pass stops and says the form is stale.
    */
   async function pass(ctx: RunContext, root: Root, entries: readonly Entry[]) {
     const fillContext: FillContext = { guard: ctx.guard, step: 'application', timeoutMs: fillTimeoutMs };
@@ -51,19 +55,23 @@ export function createAshbyDriver(
     const prints: string[] = [];
     for (const entry of entries) {
       const node = nodeOf(root, entry);
+      if (await labelAt(node, limit) !== entry.label) return { statuses, prints, stale: true };
       statuses.push(await fillEntry(fillContext, node, entry));
       prints.push(await printOf(node));
     }
-    return { statuses, prints };
+    return { statuses, prints, stale: false };
   }
 
   /**
    * Fills every question, then reads the form back after a quiet spell and fills again only what
    * the page changed since: a parse that lands late, or one field's handler rewriting another.
    * What the page still changes after `refills` rounds is reported a mismatch, never `filled`.
+   * `undefined` means the form's questions moved under it and must be scanned again.
    */
-  async function reconcile(ctx: RunContext, root: Root, entries: readonly Entry[]): Promise<FieldStatus[]> {
-    const { statuses, prints: expected } = await pass(ctx, root, entries);
+  async function reconcile(ctx: RunContext, root: Root, entries: readonly Entry[]): Promise<FieldStatus[] | undefined> {
+    const first = await pass(ctx, root, entries);
+    if (first.stale) return undefined;
+    const { statuses, prints: expected } = first;
     for (let round = 0; ; round++) {
       await root.waitForTimeout(settleMs);
       const now = await Promise.all(entries.map((entry) => printOf(nodeOf(root, entry))));
@@ -76,6 +84,7 @@ export function createAshbyDriver(
         return statuses;
       }
       const again = await pass(ctx, root, changed.map((index) => entries[index]!));
+      if (again.stale) return undefined;
       changed.forEach((index, at) => {
         statuses[index] = again.statuses[at]!;
         expected[index] = again.prints[at]!;
@@ -83,57 +92,53 @@ export function createAshbyDriver(
     }
   }
 
+  /**
+   * The parser's busy marker may go up only once the upload request returns: wait for it to appear
+   * before waiting for it to go. No marker is no parse. One that stays up is not a form to trust:
+   * whatever it writes later would land after review, so the run fails and can be started again.
+   */
+  async function awaitParse(root: Root): Promise<void> {
+    const busy = root.locator(selectors.autofillBusy);
+    if (await reaches(busy, 'attached', parseStartTimeoutMs) && !await reaches(busy, 'detached', parseTimeoutMs)) {
+      throw new Error('The resume parser is still running; run again once autofill has finished.');
+    }
+  }
+
   async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
     const root: Root = ctx.frame ?? ctx.page;
+    const profile = ctx.profile as Profile;
     // The server sends no form: wait for the page's own script to render it.
     await root.locator(selectors.entry).first().waitFor({ state: 'visible', timeout: renderTimeoutMs });
-    const entries = await scan(root, ctx.profile as Profile);
 
-    // Ask before touching anything, so a stop leaves nothing half-filled.
-    const questions = pendingQuestions(entries);
-    if (questions.length > 0) {
-      yield { kind: 'needs-input', step: 'application', questions };
-      return;
-    }
-
-    // The resume first: its parser then overwrites fields, and only a fill after it can win (R13).
-    const { statuses: uploaded } = await pass(ctx, root, entries.filter((entry) => entry.kind === 'file'));
-    if (uploaded.some((field) => field.status === 'filled')) {
-      // The marker may go up only once the upload request returns: wait for it to appear before
-      // waiting for it to go. A parse that never starts or never ends is not fatal; whatever it
-      // writes later is put back by the read-back below.
-      const busy = root.locator(selectors.autofillBusy);
-      if (await reaches(busy, 'attached', parseStartTimeoutMs)) await reaches(busy, 'detached', parseTimeoutMs);
-    }
-    yield { kind: 'filled', step: 'resume', fields: uploaded };
-
-    // The parse may re-render the form or add questions: read it again before filling.
-    const parsed = await scan(root, ctx.profile as Profile);
-    const late = pendingQuestions(parsed);
-    if (late.length > 0) {
-      yield { kind: 'needs-input', step: 'application', questions: late };
-      return;
-    }
-    // An answer can reveal or hide a follow-up question, shifting the ones after it: read the form
-    // again after each fill and, while it keeps changing, fill the new form from the top.
-    let current = parsed;
-    let final: FieldStatus[];
-    for (let round = 0; ; round++) {
-      final = await reconcile(ctx, root, current.filter((entry) => entry.kind !== 'file'));
-      const after = await scan(root, ctx.profile as Profile);
-      const revealed = pendingQuestions(after);
-      if (revealed.length > 0) {
-        yield { kind: 'needs-input', step: 'application', questions: revealed };
+    // The form is read again whenever it moved: after the resume parse, and after an answer that
+    // revealed or hid a question. Every round first asks about what the profile cannot answer, so a
+    // stop leaves nothing half-filled; files go first, since their parser overwrites fields and only
+    // a fill after it can win (R13).
+    const uploaded = new Set<string>();
+    let final: FieldStatus[] | undefined;
+    for (let round = 0; final === undefined; round++) {
+      if (round > refills + 2) throw new Error('The form kept changing and never settled.');
+      const entries = await scan(root, profile);
+      const questions = pendingQuestions(entries);
+      if (questions.length > 0) {
+        yield { kind: 'needs-input', step: 'application', questions };
         return;
       }
-      if (round === refills || sameQuestions(after, current)) break;
-      current = after;
+      const files = entries.filter((entry) => entry.kind === 'file' && !uploaded.has(entry.key));
+      if (files.length > 0 || round === 0) {
+        const done = await pass(ctx, root, files);
+        files.forEach((entry) => uploaded.add(entry.key));
+        if (done.statuses.some((field) => field.status === 'filled')) await awaitParse(root);
+        yield { kind: 'filled', step: 'resume', fields: done.statuses };
+        continue;
+      }
+      const filled = await reconcile(ctx, root, entries.filter((entry) => entry.kind !== 'file'));
+      if (filled === undefined) continue;
+      const after = await scan(root, profile);
+      if (sameQuestions(after, entries)) final = filled;
     }
     for (const step of ['application', 'voluntary'] as const) {
-      yield {
-        kind: 'filled', step,
-        fields: final.filter((field) => field.step === step),
-      };
+      yield { kind: 'filled', step, fields: final.filter((field) => field.step === step) };
     }
     // Submit is never clicked: the guard refuses it, and review is where the person decides (R16).
     yield { kind: 'review', step: 'review' };

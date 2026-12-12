@@ -13,6 +13,10 @@ import { syntheticProfile } from '../unit/profile/fixture.ts';
 const server = useFixtureServer();
 const { newPage } = useFixtureBrowser(server);
 
+/** Any real, readable file: an upload path must exist to be offered. */
+const realFile = new URL('../fixtures/ashby/application.html', import.meta.url).pathname;
+const otherFile = new URL('../fixtures/ashby/shims/data.js', import.meta.url).pathname;
+
 const profile = (extra: Record<string, unknown> = {}) => ProfileSchema.parse(syntheticProfile(extra));
 const guard = createActionGuard({ mode: 'dry-run', logger: { warn: () => undefined } });
 
@@ -52,12 +56,12 @@ describe('reading the rendered form', () => {
       entry('Where are you based', '<input role="combobox">', true),
       entry('Anything else', '<input>', false),
     ].join(''));
-    const entries = await scan(page, profile({ answers: { resume: '/tmp/resume.pdf' } }));
+    const entries = await scan(page, profile({ answers: { resume: realFile } }));
     expect(entries.map(({ key, kind, required, options, step, value }) => ({ key, kind, required, options, step, value }))).toEqual([
       { key: 'full name', kind: 'text', required: true, options: [], step: 'application', value: 'Taylor Example' },
       { key: 'misc', kind: 'text', required: true, options: [], step: 'application', value: undefined },
       { key: 'team size', kind: 'radio', required: true, options: ['Small', 'Large'], step: 'application', value: undefined },
-      { key: 'resume', kind: 'file', required: false, options: [], step: 'resume', value: '/tmp/resume.pdf' },
+      { key: 'resume', kind: 'file', required: false, options: [], step: 'resume', value: realFile },
       { key: 'phone', kind: 'text', required: false, options: [], step: 'application', value: '+1 555-0142' },
       { key: 'gender', kind: 'select', required: false, options: ['Male'], step: 'voluntary', value: 'Decline' },
       { key: 'cover letter', kind: 'textarea', required: false, options: [], step: 'application', value: undefined },
@@ -77,18 +81,36 @@ describe('reading the rendered form', () => {
 
   it('takes the resume from the profile before a saved answer, and knows Ashby label variants', async () => {
     const page = await pageWith(entry('Resume', '<input type="file">') + entry('Website / Portfolio', '<input>'));
-    const entries = await scan(page, profile({ resume: '/tmp/a.pdf', answers: { resume: '/tmp/b.pdf' }, links: { website: 'https://zebulon.example' } }));
-    expect(entries.map((found) => found.value)).toEqual(['/tmp/a.pdf', 'https://zebulon.example']);
+    const entries = await scan(page, profile({ resume: realFile, answers: { resume: otherFile }, links: { website: 'https://zebulon.example' } }));
+    expect(entries.map((found) => found.value)).toEqual([realFile, 'https://zebulon.example']);
+  });
+
+  it('accepts a required choice that names an option, including a lone consent box and a box list', async () => {
+    const page = await pageWith(
+      entry('I acknowledge the privacy notice', '<label><input type="checkbox"> I agree</label>', true)
+      + entry('Languages', '<label><input type="checkbox"> Python</label><label><input type="checkbox"> Go</label>', true),
+    );
+    const found = await scan(page, profile({ answers: { 'i acknowledge the privacy notice': true, languages: ['Go'] } }));
+    expect(found.map((one) => one.value)).toEqual([true, ['Go']]);
+    expect(pendingQuestions(found)).toEqual([]);
+  });
+
+  it('offers no file that is not a readable absolute path', async () => {
+    const page = await pageWith(entry('Resume', '<input type="file">') + entry('Cover Letter', '<input type="file">') + entry('Portfolio', '<input type="file">'));
+    const values = async (extra: Record<string, unknown>) => (await scan(page, profile(extra))).map((found) => found.value);
+    expect(await values({ resume: '/no/such/resume.pdf', answers: { 'cover letter': 'resume.pdf', portfolio: ['a', 'b'] } }))
+      .toEqual([undefined, undefined, undefined]);
+    expect(await values({ answers: { 'cover letter': otherFile } })).toEqual([undefined, otherFile, undefined]);
   });
 
   it('uploads the resolved resume only to a resume question, and other files only from their own answer', async () => {
     const page = await pageWith(entry('Resume/CV', '<input type="file">', true) + entry('Cover Letter', '<input type="file">')
       + entry('Portfolio PDF', '<input type="file">'));
-    const loaded = { ...profile({ resume: 'a.pdf', answers: { 'portfolio pdf': '/tmp/p.pdf' } }), resumePath: '/home/me/a.pdf' };
-    expect((await scan(page, loaded)).map((found) => found.value)).toEqual(['/home/me/a.pdf', undefined, '/tmp/p.pdf']);
+    const loaded = { ...profile({ resume: 'a.pdf', answers: { 'portfolio pdf': otherFile } }), resumePath: realFile };
+    expect((await scan(page, loaded)).map((found) => found.value)).toEqual([realFile, undefined, otherFile]);
     // With no resume in the profile, the answer given under the question's own key is found.
-    expect((await scan(page, profile({ answers: { 'resume cv': '/tmp/cv.pdf' } }))).map((found) => found.value))
-      .toEqual(['/tmp/cv.pdf', undefined, undefined]);
+    expect((await scan(page, profile({ answers: { 'resume cv': realFile } }))).map((found) => found.value))
+      .toEqual([realFile, undefined, undefined]);
   });
 });
 
@@ -163,17 +185,16 @@ describe('the driver on a page that misbehaves', () => {
     await expect(run(createAshbyDriver({ renderTimeoutMs: 300 }), page)).rejects.toThrow(/Timeout 300ms/);
   });
 
-  const resumeFile = new URL('../fixtures/ashby/application.html', import.meta.url).pathname; // any real file will do
+  const resumeFile = realFile;
   const answered = { resume: resumeFile, answers: { 'why do you want to work here': 'Because.' } };
   /** A resume question whose upload shows the file name, and runs `then` (page script) afterwards. */
   const upload = (then = '') => entry('Resume', '<input type="file" onchange="this.nextElementSibling.textContent = this.files[0].name; '
     + then + '"><span class="ashby-application-form-file-name"></span>');
 
-  it('carries on to review when the resume parse never finishes', async () => {
+  it('fails, to be run again, when the resume parser is still busy after the timeout', async () => {
     const page = await newPage();
     await page.goto(`${server().origin}/ashby/application.html?parse=hang`);
-    const results = await run(createAshbyDriver({ parseTimeoutMs: 500 }), page, answered);
-    expect(results.map((result) => result.kind === 'blocked' ? 'blocked' : result.step)).toEqual(['resume', 'application', 'voluntary', 'review']);
+    await expect(run(createAshbyDriver({ parseTimeoutMs: 500 }), page, answered)).rejects.toThrow(/still running/);
     expect(await page.evaluate('window.__fixture.parseApplied')).toBe(false);
   });
 
@@ -233,6 +254,9 @@ describe('the driver on a page that misbehaves', () => {
     const results = await run(createAshbyDriver({ settleMs: 50 }), page, { answers: { 'do you play chess': 'Yes' } });
     expect(results.map((result) => result.kind)).toEqual(['filled', 'needs-input']);
     expect(results[1]).toMatchObject({ questions: [{ key: 'which opening', required: true }] });
+    // The revealed question took the place of Phone: the phone number was never typed into it.
+    expect(await page.locator('input').evaluateAll((all) => all.map((input) => (input as unknown as { value: string }).value)))
+      .toEqual(['', '']);
   });
 
   it('carries on when the page removes a question it has filled', async () => {
@@ -241,6 +265,38 @@ describe('the driver on a page that misbehaves', () => {
     const results = await run(createAshbyDriver({ settleMs: 300, fillTimeoutMs: 500 }), page);
     expect(results[1]).toMatchObject({ fields: [{ key: 'email', status: 'filled' }] });
     expect(results.at(-1)).toEqual({ kind: 'review', step: 'review' });
+  });
+
+  it('asks instead of skipping when a required choice names none of the options', async () => {
+    const page = await pageWith(entry('Team size', '<label><input type="radio" name="t"> Small</label><label><input type="radio" name="t"> Large</label>', true));
+    const results = await run(createAshbyDriver(), page, { answers: { 'team size': 'Enormous' } });
+    expect(results).toEqual([{
+      kind: 'needs-input', step: 'application',
+      questions: [{ key: 'team size', label: 'Team size', type: 'radio', required: true, options: ['Small', 'Large'] }],
+    }]);
+  });
+
+  it('uploads a file question the form reveals later, and never reads a text answer as a path', async () => {
+    const reveal = entry('Portfolio PDF', '<input type="file" onchange="this.nextElementSibling.textContent = this.files[0].name"><span class="ashby-application-form-file-name"></span>', true);
+    const page = await pageWith(entry('Phone', '<input>')
+      + `<script>document.querySelector('input').addEventListener('input', () => {
+          if (document.querySelector('input[type=file]')) return;
+          document.querySelector('.ashby-application-form-container').insertAdjacentHTML('beforeend', '${reveal}');
+        });</script>`);
+    const results = await run(createAshbyDriver({ settleMs: 50, parseStartTimeoutMs: 100 }), page, { answers: { 'portfolio pdf': otherFile } });
+    expect(results.map((result) => result.kind === 'blocked' ? 'blocked' : result.step)).toEqual(['resume', 'resume', 'application', 'voluntary', 'review']);
+    expect(results[1]).toMatchObject({ fields: [{ key: 'portfolio pdf', status: 'filled' }] });
+    const text = await pageWith(entry('Why us', '<input type="file">', true));
+    expect((await run(createAshbyDriver(), text, { answers: { 'why us': 'Because it is a great place.' } }))[0])
+      .toMatchObject({ kind: 'needs-input', questions: [{ key: 'why us', type: 'file' }] });
+  });
+
+  it('fails when follow-up questions keep appearing past the budget', async () => {
+    const page = await pageWith(entry('Phone', '<input>')
+      + `<script>document.querySelector('input').addEventListener('input', () => {
+          document.querySelector('.ashby-application-form-container').insertAdjacentHTML('afterbegin', '${entry('Extra', '<input>')}');
+        });</script>`);
+    await expect(run(createAshbyDriver({ settleMs: 20, refills: 1 }), page)).rejects.toThrow(/never settled/);
   });
 
   it('works inside a frame, and with a form that has no resume question', async () => {
