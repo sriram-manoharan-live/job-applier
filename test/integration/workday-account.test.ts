@@ -291,6 +291,17 @@ describe('a live run', () => {
     for (const output of [JSON.stringify(results), sink.lines.join(''), JSON.stringify(fields)]) expect(output).not.toContain(password);
   });
 
+  it('creates the account without a consent box when the tenant has none', async () => {
+    const { account } = liveAccount();
+    const page = await open();
+    await page.locator('[data-automation-id="createAccountCheckbox"]').evaluate((box) => box.closest('[data-widget]')!.remove());
+    const { results } = await drive(runContext(page, 'live', { account }));
+    expect(await clicks(page)).toContain('create-account');
+    expect(results[0]).toMatchObject({ kind: 'filled', step: 'account' });
+    const fields = (results[0] as Extract<StepResult, { kind: 'filled' }>).fields;
+    expect(fields.map(({ key }) => key)).toEqual(['account.email', 'account.password', 'account.verifyPassword']);
+  });
+
   it('shows a verification link email\'s sender and subject, never opening it', async () => {
     const verificationEmail = vi.fn<AccountServices['verificationEmail']>(async () => ({ kind: 'link' as const, sender: 'no-reply@tenant.test', subject: 'Verify\u0007 your account' }));
     const { account, saved } = liveAccount(undefined, { verificationEmail });
@@ -347,6 +358,14 @@ describe('a live run', () => {
     const { error } = await drive(runContext(page, 'live', { account, guard: failingGuard(1, new Error('page crashed')) }));
     expect(error).toMatchObject({ message: 'page crashed' });
     expect(saved.size).toBe(0);
+  });
+
+  it('keeps the password and rethrows when the Create Account click itself fails', async () => {
+    const { account, saved } = liveAccount();
+    const page = await open();
+    const { error } = await drive(runContext(page, 'live', { account, guard: failingGuard(3, new Error('page crashed')) }));
+    expect(error).toMatchObject({ message: 'page crashed' });
+    expect(saved.size).toBe(1);
   });
 
   it('keeps the password when the Create Account click itself is refused, since the page may have sent it', async () => {

@@ -117,6 +117,7 @@ export function withErrors(fields: readonly FieldStatus[], errors: readonly Vali
 export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], timeoutMs: number): AsyncGenerator<StepResult> {
   const root = ctx.frame ?? ctx.page;
   const profile = ctx.profile as Profile;
+  const tenantHost = new URL(ctx.target.applyUrl).hostname;
   let previous: WorkdayStep | undefined;
   let previousFields: FieldStatus[] = [];
   for (;;) {
@@ -138,7 +139,7 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
     }
     const context: StepContext = {
       root, fill: { guard: ctx.guard, step: step.name }, profile, mode: ctx.mode,
-      tenantHost: new URL(ctx.target.applyUrl).hostname, ...(ctx.account && { account: ctx.account }),
+      tenantHost, ...(ctx.account && { account: ctx.account }),
     };
     // The page may answer Next with errors: fill again (filling is idempotent) and give it one more go.
     let fields: FieldStatus[] | undefined;

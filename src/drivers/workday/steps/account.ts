@@ -3,7 +3,7 @@ import { GuardStop } from '../../../browser/guard.ts';
 import { settles } from '../../../fill/primitives/core.ts';
 import { fillCheckbox, fillText } from '../../../fill/primitives/index.ts';
 import { generateTenantPassword } from '../../../secrets/index.ts';
-import type { FieldStatus } from '../../../types.ts';
+import type { AccountServices, FieldStatus } from '../../../types.ts';
 import { byId, common, locate, type Root, type Selector } from '../selectors.ts';
 import type { StepContext, StepFill, WorkdayStep } from './types.ts';
 
@@ -112,52 +112,46 @@ async function signIn(context: StepContext, creating: boolean, password: string)
  * Only after the candidate said yes. The password is saved before it is typed, so it is never lost;
  * it is removed again wherever the account was surely not created.
  */
-async function createAccount(context: StepContext, creating: boolean): Promise<StepFill> {
-  const { root, fill, account, tenantHost } = context;
-  const keychain = account!.keychain();
+async function createAccount(context: StepContext, creating: boolean, account: AccountServices): Promise<StepFill> {
+  const { root, fill, tenantHost } = context;
+  const keychain = account.keychain();
   const password = generateTenantPassword();
   await keychain.setPassword(tenantHost, password);
-  const forget = () => keychain.deletePassword(tenantHost);
   let fields: FieldStatus[];
-  let since: Date;
-  let clicked = false;
   try {
     if (!creating) await fill.guard(locate(root, selectors.toCreate), { kind: 'click' });
     fields = await fillForm(context, true, password);
-    if (await locate(root, selectors.consent).count() > 0) {
-      fields.push(await fillCheckbox(fill, { key: 'account.consent', checkbox: locate(root, selectors.consent), value: true }));
+    const consent = locate(root, selectors.consent);
+    if (await consent.count() > 0) {
+      fields.push(await fillCheckbox(fill, { key: 'account.consent', checkbox: consent, value: true }));
     }
-    since = new Date();
-    clicked = true;
+  } catch (error) {
+    // Before Create Account nothing was sent, so the password goes.
+    await keychain.deletePassword(tenantHost);
+    if (error instanceof GuardStop) return refused(context);
+    throw error;
+  }
+  const since = new Date();
+  try {
     await fill.guard(locate(root, selectors.createSubmit), { kind: 'click' });
   } catch (error) {
-    // Before Create Account nothing was sent, so the password goes. A failed click itself may still
-    // have reached the tenant (a refused native submit runs the page's click handlers), so it stays.
-    if (!clicked) await forget();
+    // A failed click itself may still have reached the tenant (a refused native submit runs the
+    // page's click handlers), so that password stays.
     if (error instanceof GuardStop) return refused(context);
     throw error;
   }
   const answer = await answerOf(context);
   if (answer === 'left') return { fields, advanced: true };
   if (answer === 'error') {
-    await forget();
+    await keychain.deletePassword(tenantHost);
     return blocked(`${tenantHost} did not accept the new account. Create it in the browser window.`);
   }
   // Q5: a verification link is the candidate's to open; only who sent it and what it is about is shown.
-  const found = await account!.verificationEmail(since);
+  const found = await account.verificationEmail(since);
   return blocked(found.kind === 'link'
     ? `The account on ${tenantHost} needs its email verified. Open the email from ${plain(found.sender)} with the ` +
       `subject "${plain(found.subject)}" and click its link yourself, then run it again.`
     : verifyYourself(tenantHost));
-}
-
-/** The Keychain's password for the tenant, or why there is none to use. */
-async function savedPassword(context: StepContext): Promise<{ password: string | null } | { unavailable: true }> {
-  try {
-    return { password: await context.account!.keychain().getPassword(context.tenantHost) };
-  } catch {
-    return { unavailable: true };
-  }
 }
 
 // Sign-in, create-account and guest apply have buttons of their own, so `fill` reports `advanced`
@@ -179,15 +173,17 @@ const step: WorkdayStep = {
     const creating = await shown(root, selectors.verifyPassword).isVisible();
     if (mode === 'dry-run') return dryRun(context, creating);
     if (!account) return blocked(`Sign in to ${tenantHost} in the browser window, then run it again.`);
-    const saved = await savedPassword(context);
-    if ('unavailable' in saved) {
+    let saved: string | null;
+    try {
+      saved = await account.keychain().getPassword(tenantHost);
+    } catch {
       return blocked(`The Keychain could not be used for ${tenantHost}. Sign in in the browser window, then run it again.`);
     }
-    if (saved.password !== null) return signIn(context, creating, saved.password);
+    if (saved !== null) return signIn(context, creating, saved);
     if (!await account.confirmCreate(tenantHost, profile.contact.email)) {
       return blocked(`There is no saved account for ${tenantHost} and creating one was not confirmed.`);
     }
-    return createAccount(context, creating);
+    return createAccount(context, creating, account);
   },
 };
 
