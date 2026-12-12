@@ -348,10 +348,20 @@ describe('a live run', () => {
       return original(target, action, token);
     }) as RunContext['guard'];
     const { results } = await drive(runContext(page, 'live', { account, guard }));
-    expect(detailOf(results)).toContain('did not accept the new account');
+    expect(detailOf(results)).toContain('showed an error after Create Account');
     expect(account.verificationEmail).not.toHaveBeenCalled();
-    // The tenant has no such account, so its password is forgotten.
-    expect(saved.size).toBe(0);
+    // An error does not prove the tenant refused the account, so its password is kept.
+    expect(saved.size).toBe(1);
+  });
+
+  it('gives the saved password to no page that left the tenant', async () => {
+    const page = await open();
+    const { account, saved } = liveAccount('Saved-Pass-1!');
+    const elsewhere = { ...runContext(page, 'live', { account }), target: { ats: 'workday' as const, tenant: 'acme', jobId: 'R1', applyUrl: 'https://other.example/apply' } };
+    const { results } = await drive(elsewhere);
+    expect(detailOf(results)).toContain('no longer on other.example');
+    expect(await model(page)).toMatchObject({ signInPassword: '' });
+    expect(saved.size).toBe(1);
   });
 
   it('forgets the password and blocks when the guard refuses a click before Create Account', async () => {

@@ -187,8 +187,13 @@ async function createAccount(context: StepContext, creating: boolean, account: A
   }
   if (answer === 'left') return { fields, advanced: true };
   if (answer === 'error') {
-    await keychain.deletePassword(tenantHost);
-    return blocked(`${tenantHost} did not accept the new account. Create it in the browser window.`);
+    // An error is not proof the account was refused (a server hiccup can follow a created account),
+    // so the password stays: a stale one is the lesser harm, and sign-in explains how to clear it.
+    return blocked(
+      `${tenantHost} showed an error after Create Account. Check the browser window: if the account exists, ` +
+      'sign in there and run again; if not, remove the Keychain item ' +
+      `"job-applier:${tenantHost}" and create it yourself.`,
+    );
   }
   // Q5: a verification link is the candidate's to open; only who sent it and what it is about is shown.
   const found = await account.verificationEmail(since);
@@ -216,6 +221,10 @@ const step: WorkdayStep = {
     }
     const creating = await shown(root, selectors.verifyPassword).isVisible();
     if (mode === 'dry-run') return dryRun(context, creating);
+    // Credentials belong to the tenant the candidate applied to: a redirect elsewhere gets nothing.
+    if (new URL(root.url()).hostname !== tenantHost) {
+      return blocked(`The page is no longer on ${tenantHost}. Check the browser window, then run it again.`);
+    }
     if (!account) return blocked(`Sign in to ${tenantHost} in the browser window, then run it again.`);
     let saved: string | null;
     try {
