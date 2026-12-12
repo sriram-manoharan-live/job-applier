@@ -6,6 +6,11 @@
 //   ?reject=<field>   report the field as invalid on every Next (a fixer cannot recover)
 //   ?bounce=<name>    after the first valid Next on that step, render the same step again
 //   ?serverreject=<field>  after the first valid Next, render the step again with an error on the field
+//   ?step=account     the signed-out state: sign-in / create-account / guest apply, with no footer Next
+//   ?create=1         show the create-account form first
+//   ?guest=1          offer guest apply
+//   ?password=<text>  the only password sign-in accepts (else any non-empty one)
+//   ?verify=1         creating an account asks for an email verification instead of continuing
 // Like Workday, Next validates after a delay and leaves the last errors up until then.
 (() => {
   const fixture = window.__fixture;
@@ -233,6 +238,58 @@
     slot.innerHTML = html;
     if (params.get('nomarker') === name) slot.firstElementChild.removeAttribute('data-automation-id');
     wire(slot);
+    next.hidden = name === 'account';
+    if (name === 'account') wireAccount();
+  }
+
+  // The account wall has buttons of its own instead of Next; each records the click it receives.
+  function wireAccount() {
+    const form = (kind) => slot.querySelector(`[data-account-form="${kind}"]`);
+    const show = (kind) => {
+      form('sign-in').hidden = kind !== 'sign-in';
+      form('create').hidden = kind !== 'create';
+    };
+    const click = (id, action) => slot.querySelector(selector(id)).addEventListener('click', action);
+    const showError = (text) => {
+      slot.querySelector(selector('errorMessage'))?.remove();
+      const message = element('div', 'errorMessage', { role: 'alert' });
+      message.textContent = text;
+      slot.append(message);
+    };
+    if (params.get('create')) show('create');
+    if (params.get('guest')) slot.querySelector(selector('guestApplyButton')).hidden = false;
+    click('createAccountLink', () => show('create'));
+    click('signInLink', () => show('sign-in'));
+    click('guestApplyButton', async () => {
+      fixture.clicks.push('guest');
+      await load('my-information');
+    });
+    click('signInSubmitButton', async () => {
+      fixture.clicks.push('sign-in');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const accepted = params.get('password') ?? fixture.model.signInPassword;
+      if (!fixture.model.signInPassword || fixture.model.signInPassword !== accepted) {
+        showError('Error: The email address or password is incorrect');
+        return;
+      }
+      await load('my-information');
+    });
+    click('createAccountSubmitButton', async () => {
+      fixture.clicks.push('create-account');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      if (!fixture.model.createPassword || fixture.model.createPassword !== fixture.model.createVerify) {
+        showError('Error: The passwords do not match');
+        return;
+      }
+      fixture.accountCreated = { password: fixture.model.createPassword };
+      if (params.get('verify')) {
+        const message = element('div', 'verifyEmailMessage');
+        message.textContent = 'Check your email to verify your account.';
+        slot.append(message);
+        return;
+      }
+      await load('my-information');
+    });
   }
 
   next.addEventListener('click', async () => {

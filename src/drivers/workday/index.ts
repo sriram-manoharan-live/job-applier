@@ -12,10 +12,12 @@ export interface WorkdayDriverOptions {
   timeoutMs?: number;
 }
 
+// Sign-in and account creation are for a live run with the saved or confirmed account (R20).
 // The last page's button reads "Submit": only the candidate may use it (R15).
 export const dangerousActions: readonly ActionMatcher[] = [
   { class: 'submit', selector: `[data-automation-id="${common.next.automationId}"]`, name: /\bsubmit\b/i },
   { class: 'create-account', selector: '[data-automation-id="createAccountSubmitButton"]' },
+  { class: 'sign-in', selector: '[data-automation-id="signInSubmitButton"]' },
 ];
 
 export function createWorkdayDriver({ stepsDirectory, timeoutMs = 15_000 }: WorkdayDriverOptions = {}): AtsDriver {

@@ -125,7 +125,7 @@ describe('a tenant with a smaller form', () => {
     await page.setContent(`<div data-automation-id="formField-addressSection_city">
       <input data-automation-id="addressSection_city" type="text"></div>`);
     const mine = (await loadSteps()).find((step) => step.name === 'my-information')!;
-    const result = await mine.fill({ root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile() });
+    const result = await mine.fill({ root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile(), mode: 'dry-run', tenantHost: 'fixture.test' });
     expect(result).toEqual({ fields: [{ key: 'city', step: 'my-information', status: 'filled', label: 'City' }] });
     expect(await locate(page, byId('addressSection_city')).inputValue()).toBe('Springfield');
   });
@@ -134,7 +134,7 @@ describe('a tenant with a smaller form', () => {
 describe('reading the page', () => {
   const mine = async () => (await loadSteps()).find((step) => step.name === 'my-information')!;
   const fillOn = async (page: Page, overrides: Record<string, unknown>) => (await mine()).fill({
-    root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile(overrides),
+    root: page, fill: { guard: guardFor(), step: 'my-information', timeoutMs: 1_500 }, profile: profile(overrides), mode: 'dry-run', tenantHost: 'fixture.test',
   });
 
   it('types only the national number, keeping digits when the country code is not certain', async () => {

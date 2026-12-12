@@ -25,6 +25,7 @@ import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHint
 import { openChannel, socketPath } from '../submission/channel.ts';
 import { createSubmissionAuthority, pidAlive, type SubmissionAuthority } from '../submission/gate.ts';
 import { attemptSubmit, promptSubmit, type LiveSession } from '../submission/session.ts';
+import { createAccountServices } from './account.ts';
 import { signals, waitForClose } from './hold.ts';
 
 export type Stage = 'resolve' | 'detect' | 'fill' | 'review';
@@ -343,6 +344,10 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
   const context: RunContext = {
     page, frame, guard, target, mode: options.mode, appId, profile: options.profile, hints: current.hints,
     ...(current.resume && { resume: current.resume }),
+    // Accounts are for a live run with the real profile only (R20); a dry run has no way to reach them.
+    ...(options.mode === 'live' && !isDryRun(options.profile) && {
+      account: createAccountServices({ driver, logger, emailClient: current.deps.emailClient, io: options.io }),
+    }),
   };
   current.filling = { driver, context };
   for await (const result of driver.steps(context)) {

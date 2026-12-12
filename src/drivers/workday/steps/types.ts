@@ -1,6 +1,6 @@
 import type { Profile } from '../../../profile/index.ts';
 import type { FillContext } from '../../../fill/primitives/index.ts';
-import type { BlockedReason, FieldStatus, PendingQuestion } from '../../../types.ts';
+import type { AccountServices, BlockedReason, FieldStatus, PendingQuestion, RunMode } from '../../../types.ts';
 import { StepNotImplemented } from '../errors.ts';
 import type { Root, Selector } from '../selectors.ts';
 
@@ -9,6 +9,11 @@ export interface StepContext {
   /** Primitives' context: the guard and the step's name. */
   fill: FillContext;
   profile: Profile;
+  mode: RunMode;
+  /** The tenant's host, from the application URL: what accounts and Keychain entries are named by. */
+  tenantHost: string;
+  /** Live runs with the real profile only. */
+  account?: AccountServices;
 }
 
 /**
@@ -16,7 +21,8 @@ export interface StepContext {
  * reason the run cannot go on by itself (a sign-in, a verification code, a CAPTCHA).
  */
 export type StepFill =
-  | { fields: FieldStatus[] }
+  /** `advanced`: the step left the page with its own button (sign-in, guest apply), so no Next is clicked. */
+  | { fields: FieldStatus[]; advanced?: boolean }
   | { questions: PendingQuestion[] }
   | { blocked: { reason: BlockedReason; detail: string } };
 

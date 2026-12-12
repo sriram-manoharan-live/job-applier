@@ -1,0 +1,279 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { Page } from 'playwright';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createActionGuard } from '../../src/browser/guard.ts';
+import { createWorkdayDriver, dangerousActions } from '../../src/drivers/workday/index.ts';
+import { createLogger, memorySink } from '../../src/log/index.ts';
+import { normalizeQuestionKey, ProfileSchema } from '../../src/profile/index.ts';
+import { createTenantKeychain } from '../../src/secrets/index.ts';
+import type { AccountServices, AtsDriver, RunContext, RunMode, StepResult } from '../../src/types.ts';
+import { useFixtureBrowser } from '../support/browser.ts';
+import { useFixtureServer } from '../support/use-fixture-server.ts';
+import { syntheticProfile } from '../unit/profile/fixture.ts';
+
+const server = useFixtureServer();
+const { openFixture } = useFixtureBrowser(server);
+
+let directory: string;
+let resume: string;
+beforeEach(async () => {
+  directory = await mkdtemp(path.join(tmpdir(), 'workday-account-'));
+  resume = path.join(directory, 'resume.pdf');
+  await writeFile(resume, '%PDF-1.4 synthetic');
+});
+afterEach(() => rm(directory, { recursive: true, force: true }));
+
+const experience = [
+  { title: 'Staff Engineer', company: 'Example Corp', location: 'Springfield', start: '2018-03', end: '2021-06', description: 'Led the platform team.' },
+  { title: 'Engineer', company: 'Sample Inc', start: '2021-07', current: true },
+];
+const education = [
+  { school: 'Example University', degree: 'Bachelor of Science', field: 'Computer Science', start: '2010', end: '2014', gpa: '3.9' },
+  { school: 'Sample College' },
+];
+const answers = {
+  [normalizeQuestionKey('How Did You Hear About Us?')]: 'Job board',
+  [normalizeQuestionKey('Have you previously worked for this company?')]: false,
+  [normalizeQuestionKey('Are you at least 18 years of age?')]: true,
+  [normalizeQuestionKey('When could you start?')]: 'Immediately',
+  [normalizeQuestionKey('I have read and agree to the terms and conditions')]: true,
+};
+const declined = { gender: 'Decline', race: 'Decline', hispanicLatino: 'Decline', veteran: 'Decline', disability: 'Decline' };
+const profile = () => ProfileSchema.parse({
+  ...syntheticProfile({
+    answers, voluntary: declined, experience, education, phoneType: 'Mobile',
+    address: { line1: 'Building 1', city: 'Springfield', state: 'NY', postalCode: '00000', country: 'United States' },
+  }),
+  resumePath: resume,
+});
+
+const warn = vi.fn();
+const guardFor = (mode: RunMode) => createActionGuard({ mode, logger: { warn }, dangerousActions });
+const driver: AtsDriver = createWorkdayDriver({ timeoutMs: 3_000 });
+
+function runContext(page: Page, mode: RunMode, overrides: Partial<RunContext> = {}): RunContext {
+  return {
+    page, guard: guardFor(mode), mode, appId: 'app', profile: profile(),
+    target: { ats: 'workday', tenant: 'acme', jobId: 'R1', applyUrl: page.url() }, ...overrides,
+  };
+}
+
+async function drive(context: RunContext) {
+  const results: StepResult[] = [];
+  let error: unknown;
+  try {
+    for await (const result of driver.steps(context)) results.push(result);
+  } catch (caught) {
+    error = caught;
+  }
+  return { results, error };
+}
+
+const model = (page: Page) => page.evaluate<Record<string, unknown>>('window.__fixture.model');
+// My Experience adds and deletes entries on its own; what matters here is how the walk moves on.
+const clicks = async (page: Page) =>
+  (await page.evaluate<string[]>('window.__fixture.clicks')).filter((click) => click !== 'add' && click !== 'delete');
+const nexts = (count: number) => Array<string>(count).fill('next');
+const open = async (query = '') => (await openFixture(`/workday/apply.html?step=account${query}`)).page;
+const tenantService = 'job-applier:127.0.0.1';
+const detailOf = (results: StepResult[]) => (results.at(-1) as Extract<StepResult, { kind: 'blocked' }>).detail;
+
+/** A live run's account tools over an in-memory keyring, with the real redacting logger. */
+function liveAccount(seed?: string, overrides: Partial<AccountServices> = {}) {
+  const saved = new Map<string, string>(seed ? [[tenantService, seed]] : []);
+  const sink = memorySink();
+  const logger = createLogger({ sink });
+  const keychain = createTenantKeychain({
+    logger,
+    createEntry: (service) => ({
+      getPassword: () => saved.get(service) ?? null,
+      setPassword: (password) => { saved.set(service, password); },
+    }),
+  });
+  const account: AccountServices = {
+    keychain: () => keychain,
+    confirmCreate: vi.fn(async () => true),
+    verificationEmail: vi.fn(async () => ({ kind: 'ask-candidate' as const })),
+    ...overrides,
+  };
+  return { account, saved, sink, logger };
+}
+
+describe('the signed-out account wall in a dry run', () => {
+  it('fills the sign-in fields with dummy values, refuses the click and stops: blocked:account-required', async () => {
+    warn.mockClear();
+    const page = await open();
+    const { results, error } = await drive(runContext(page, 'dry-run'));
+    expect(error).toBeUndefined();
+    expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('127.0.0.1') }]);
+    expect(await model(page)).toMatchObject({ signInEmail: 'taylor@example.com', signInPassword: expect.stringMatching(/.{8}/) });
+    // Neither Sign In, Create Account nor Next was clicked.
+    expect(await clicks(page)).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ msg: expect.stringContaining('sign-in') }));
+  });
+
+  it('fills the create-account fields too, and never creates the account', async () => {
+    warn.mockClear();
+    const page = await open('&create=1');
+    const { results } = await drive(runContext(page, 'dry-run'));
+    expect(results).toEqual([expect.objectContaining({ kind: 'blocked', reason: 'account-required' })]);
+    const filled = await model(page);
+    expect(filled).toMatchObject({ createEmail: 'taylor@example.com' });
+    expect(filled['createPassword']).toBe(filled['createVerify']);
+    expect(await clicks(page)).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ msg: expect.stringContaining('create-account') }));
+  });
+
+  it('would fail loudly if a guard ever let the click through', async () => {
+    const page = await open();
+    const lax = createActionGuard({ mode: 'live', logger: { warn }, dangerousActions });
+    const { error } = await drive(runContext(page, 'dry-run', { guard: lax }));
+    expect(error).toMatchObject({ message: 'The guard let an account action through in a dry run' });
+  });
+
+  it('rethrows an error that is not a guard stop', async () => {
+    const page = await open();
+    const broken = vi.fn(async () => { throw new Error('page crashed'); }) as unknown as RunContext['guard'];
+    const { error } = await drive(runContext(page, 'dry-run', { guard: broken }));
+    expect(error).toMatchObject({ message: 'page crashed' });
+  });
+});
+
+describe('guest apply', () => {
+  it.each(['dry-run', 'live'] as const)('goes on without an account in %s mode', async (mode) => {
+    const page = await open('&guest=1');
+    const { results } = await drive(runContext(page, mode, mode === 'live' ? { account: liveAccount().account } : {}));
+    expect(results[0]).toEqual({
+      kind: 'filled', step: 'account', fields: [{ key: 'account', step: 'account', status: 'skipped', reason: 'guest apply' }],
+    });
+    expect(results[1]).toMatchObject({ step: 'my-information' });
+    expect(await clicks(page)).toEqual(['guest', ...nexts(5)]);
+  });
+});
+
+describe('a live run', () => {
+  it('stops without account tools, touching nothing', async () => {
+    const page = await open();
+    const { results } = await drive(runContext(page, 'live'));
+    expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('Sign in to 127.0.0.1') }]);
+    expect(await model(page)).toMatchObject({ signInEmail: '', signInPassword: '' });
+    expect(await clicks(page)).toEqual([]);
+  });
+
+  it('signs in with the saved password and walks every step to review, with no duplicate entries', async () => {
+    const { account, saved, sink } = liveAccount('Saved-Pass-1!');
+    const page = await open('&parsed=1');
+    const { results, error } = await drive(runContext(page, 'live', { account }));
+    expect(error).toBeUndefined();
+    expect(results.map((result) => [result.kind, 'step' in result ? result.step : ''])).toEqual([
+      ['filled', 'account'], ['filled', 'my-information'], ['filled', 'my-experience'], ['filled', 'application-questions'],
+      ['filled', 'voluntary-disclosures'], ['filled', 'self-identify'], ['review', 'review'],
+    ]);
+    const fields = (results[0] as Extract<StepResult, { kind: 'filled' }>).fields;
+    expect(fields.map(({ key, status }) => [key, status])).toEqual([['account.email', 'filled'], ['account.password', 'filled']]);
+    expect(await clicks(page)).toEqual(['sign-in', ...nexts(5)]);
+    expect(await model(page)).toMatchObject({ signInEmail: 'taylor@example.com', signInPassword: 'Saved-Pass-1!' });
+    expect(account.confirmCreate).not.toHaveBeenCalled();
+    const found = await page.evaluate<{ experience: unknown[]; education: unknown[]; websites: unknown[] }>('window.__fixture.experience()');
+    expect(found.experience).toHaveLength(2);
+    expect(found.education).toHaveLength(2);
+    expect(JSON.stringify(found.experience)).not.toContain('Stale');
+    expect(saved.get(tenantService)).toBe('Saved-Pass-1!');
+    // The password is in neither the results nor the logger's output.
+    expect(JSON.stringify(results)).not.toContain('Saved-Pass-1!');
+    expect(sink.lines.join('')).not.toContain('Saved-Pass-1!');
+  });
+
+  it('signs in from the create-account form by going back to sign-in first', async () => {
+    const page = await open('&create=1');
+    const { results } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account }));
+    expect(results[0]).toMatchObject({ kind: 'filled', step: 'account' });
+    expect(await clicks(page)).toEqual(['sign-in', ...nexts(5)]);
+  });
+
+  it('stops after one failed sign-in and never retries', async () => {
+    const page = await open('&password=Another-Pass-2!');
+    const { results } = await drive(runContext(page, 'live', { account: liveAccount('Saved-Pass-1!').account }));
+    expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('failed') }]);
+    expect(detailOf(results)).not.toContain('Saved-Pass-1!');
+    expect(await clicks(page)).toEqual(['sign-in']);
+  });
+
+  it('creates no account unless the candidate confirms', async () => {
+    const { account, saved } = liveAccount(undefined, { confirmCreate: vi.fn(async () => false) });
+    const page = await open();
+    const { results } = await drive(runContext(page, 'live', { account }));
+    expect(account.confirmCreate).toHaveBeenCalledWith('127.0.0.1');
+    expect(results).toEqual([{ kind: 'blocked', reason: 'account-required', detail: expect.stringContaining('not confirmed') }]);
+    expect(saved.size).toBe(0);
+    expect(await clicks(page)).toEqual([]);
+  });
+
+  it('creates the confirmed account with a generated password kept only in the keyring, then reaches review', async () => {
+    const { account, saved, sink } = liveAccount();
+    const page = await open('&parsed=1');
+    const { results, error } = await drive(runContext(page, 'live', { account }));
+    expect(error).toBeUndefined();
+    const password = saved.get(tenantService)!;
+    expect(password).toHaveLength(20);
+    expect(results.at(-1)).toEqual({ kind: 'review', step: 'review' });
+    const fields = (results[0] as Extract<StepResult, { kind: 'filled' }>).fields;
+    expect(fields.map(({ key, status }) => [key, status])).toEqual([
+      ['account.email', 'filled'], ['account.password', 'filled'], ['account.verifyPassword', 'filled'], ['account.consent', 'filled'],
+    ]);
+    expect(await clicks(page)).toEqual(['create-account', ...nexts(5)]);
+    expect(await page.evaluate('window.__fixture.accountCreated')).toEqual({ password });
+    // Never in state, the results or the logs.
+    for (const output of [JSON.stringify(results), sink.lines.join(''), JSON.stringify(fields)]) expect(output).not.toContain(password);
+  });
+
+  it('shows a verification link email\'s sender and subject, never opening it', async () => {
+    const verificationEmail = vi.fn<AccountServices['verificationEmail']>(async () => ({ kind: 'link' as const, sender: 'no-reply@tenant.test', subject: 'Verify\u0007 your account' }));
+    const { account, saved } = liveAccount(undefined, { verificationEmail });
+    const page = await open('&verify=1');
+    const before = new Date();
+    const { results } = await drive(runContext(page, 'live', { account }));
+    expect(results).toHaveLength(1);
+    expect(detailOf(results)).toContain('Open the email from no-reply@tenant.test with the subject "Verify  your account"');
+    expect(verificationEmail.mock.calls[0]![0].getTime()).toBeGreaterThanOrEqual(before.getTime());
+    expect(detailOf(results)).not.toContain(saved.get(tenantService)!);
+    expect(await clicks(page)).toEqual(['create-account']);
+    // A later run signs in with the saved password, since the account is verified by then.
+    expect(saved.size).toBe(1);
+  });
+
+  it('asks the candidate to verify when no link was found', async () => {
+    const { account } = liveAccount();
+    const page = await open('&verify=1');
+    const { results } = await drive(runContext(page, 'live', { account }));
+    expect(detailOf(results)).toContain('Click the link in the email yourself');
+  });
+
+  it('reports a refused account without reading mail', async () => {
+    // The fixture refuses a new account when the two passwords differ.
+    const { account } = liveAccount();
+    const page = await open();
+    await page.locator('[data-automation-id="createAccountLink"]').click();
+    await page.locator('[data-automation-id="verifyPassword"]:visible').waitFor();
+    const original = createActionGuard({ mode: 'live', logger: { warn }, dangerousActions });
+    const guard = (async (target, action, token) => {
+      await page.locator('#create-verify').fill('different');
+      return original(target, action, token);
+    }) as RunContext['guard'];
+    const { results } = await drive(runContext(page, 'live', { account, guard }));
+    expect(detailOf(results)).toContain('did not accept the new account');
+    expect(account.verificationEmail).not.toHaveBeenCalled();
+  });
+
+  it('refuses to create an account when the password cannot be saved first', async () => {
+    const keychain = { getPassword: async () => null, setPassword: async () => { throw new Error('Keychain locked'); } };
+    const account: AccountServices = { ...liveAccount().account, keychain: () => keychain };
+    const page = await open();
+    const { results, error } = await drive(runContext(page, 'live', { account }));
+    expect(results).toEqual([]);
+    expect(error).toMatchObject({ message: 'Keychain locked' });
+    expect(await clicks(page)).toEqual([]);
+  });
+});

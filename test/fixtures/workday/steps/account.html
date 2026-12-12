@@ -1,3 +1,38 @@
 <section data-automation-id="signInContent">
   <h2>Sign In</h2>
+
+  <button type="button" data-automation-id="guestApplyButton" data-guest hidden>Apply as Guest</button>
+
+  <div data-automation-id="signInForm" data-account-form="sign-in">
+    <div data-widget="text" data-name="signInEmail">
+      <label for="sign-in-email">Email Address</label>
+      <input id="sign-in-email" type="text" data-automation-id="email" autocomplete="off">
+    </div>
+    <div data-widget="text" data-name="signInPassword">
+      <label for="sign-in-password">Password</label>
+      <input id="sign-in-password" type="password" data-automation-id="password" autocomplete="off">
+    </div>
+    <button type="button" data-automation-id="signInSubmitButton">Sign In</button>
+    <button type="button" data-automation-id="createAccountLink">Create Account</button>
+  </div>
+
+  <div data-automation-id="createAccountForm" data-account-form="create" hidden>
+    <div data-widget="text" data-name="createEmail">
+      <label for="create-email">Email Address</label>
+      <input id="create-email" type="text" data-automation-id="email" autocomplete="off">
+    </div>
+    <div data-widget="text" data-name="createPassword">
+      <label for="create-password">Password</label>
+      <input id="create-password" type="password" data-automation-id="password" autocomplete="off">
+    </div>
+    <div data-widget="text" data-name="createVerify">
+      <label for="create-verify">Verify New Password</label>
+      <input id="create-verify" type="password" data-automation-id="verifyPassword" autocomplete="off">
+    </div>
+    <div data-widget="checkbox" data-name="createConsent">
+      <label><input type="checkbox" data-automation-id="createAccountCheckbox"> I understand the privacy notice</label>
+    </div>
+    <button type="button" data-automation-id="createAccountSubmitButton">Create Account</button>
+    <button type="button" data-automation-id="signInLink">Back to Sign In</button>
+  </div>
 </section>

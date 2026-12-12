@@ -136,7 +136,10 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
       yield { kind: 'review', step: step.name };
       return;
     }
-    const context: StepContext = { root, fill: { guard: ctx.guard, step: step.name }, profile };
+    const context: StepContext = {
+      root, fill: { guard: ctx.guard, step: step.name }, profile, mode: ctx.mode,
+      tenantHost: new URL(ctx.target.applyUrl).hostname, ...(ctx.account && { account: ctx.account }),
+    };
     // The page may answer Next with errors: fill again (filling is idempotent) and give it one more go.
     let fields: FieldStatus[] | undefined;
     let outcome: Advance | undefined;
@@ -152,7 +155,7 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
       }
       fields = result.fields;
       yield { kind: 'filled', step: step.name, fields };
-      outcome = await advance(root, step, navigation);
+      outcome = result.advanced ? { kind: 'advanced' } : await advance(root, step, navigation);
     }
     if (outcome?.kind === 'errors') {
       yield { kind: 'filled', step: step.name, fields: withErrors(fields!, outcome.errors, step.name) };

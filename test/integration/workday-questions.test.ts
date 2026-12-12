@@ -224,7 +224,7 @@ describe('the field helpers on their own', () => {
   const contextFor = async (html: string): Promise<{ page: Page; context: StepContext }> => {
     const { page } = await openFixture('/workday/widgets.html');
     await page.evaluate(`document.body.innerHTML = ${JSON.stringify(html)}`);
-    return { page, context: { root: page, fill: { guard: guardFor(), step: 'test', timeoutMs: 1_000 }, profile: profile() } };
+    return { page, context: { root: page, fill: { guard: guardFor(), step: 'test', timeoutMs: 1_000 }, profile: profile(), mode: 'dry-run', tenantHost: 'fixture.test' } };
   };
   const field = (page: Page, id: string) => page.locator(`[data-automation-id="formField-${id}"]`);
   const give = (value: string | boolean | undefined) => ({ value: () => value });
