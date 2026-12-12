@@ -45,6 +45,33 @@ function missing(ctx: RunContext, blocks: Block[], step: string): FieldStatus[] 
 }
 
 /**
+ * The self-identification block, one question at a time. An answer can reveal another question
+ * (Hispanic/Latino "No" shows Race) and a block is found by its position, so the page is scanned
+ * again after each answer rather than trusting positions found before it. A block is known by its
+ * label (and which repeat of it it is), so neither a reveal nor a repeated label hides a question;
+ * a question asked twice is answered both times.
+ */
+async function fillVoluntary(ctx: RunContext, pending: PendingQuestion[]): Promise<FieldStatus[]> {
+  const seen = new Set<string>();
+  const fields: FieldStatus[] = [];
+  for (;;) {
+    const blocks = await scan(ctx.frame ?? ctx.page, sections.voluntary, true);
+    // The second "Gender" is "gender#1": a repeated label is a question of its own.
+    const repeats = new Map<string, number>();
+    const ids = blocks.map(({ key }) => {
+      const repeat = repeats.get(key) ?? 0;
+      repeats.set(key, repeat + 1);
+      return `${key}#${repeat}`;
+    });
+    const index = ids.findIndex((id) => !seen.has(id));
+    if (index < 0) return fields;
+    const block = blocks[index]!;
+    seen.add(ids[index]!);
+    fields.push(...await fillAll(ctx, 'eeo', [block], pending));
+  }
+}
+
+/**
  * Hosted Greenhouse keeps no draft, so a resumed run refills every step; the primitives leave
  * a field that already holds the right value alone (R23).
  */
@@ -58,13 +85,14 @@ async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
 
   yield { kind: 'filled', step: 'contact', fields: await fillAll(ctx, 'contact', main.filter((b) => b.control !== 'location'), pending) };
   yield { kind: 'filled', step: 'location', fields: await fillAll(ctx, 'location', main.filter((b) => b.control === 'location'), pending) };
-  const fields = [
-    ...await fillAll(ctx, 'questions', questions, pending),
-    ...missing(ctx, [...main, ...questions], 'questions'),
-  ];
+  const fields = await fillAll(ctx, 'questions', questions, pending);
+  const voluntary = await fillVoluntary(ctx, pending);
+  fields.push(...missing(ctx, [...main, ...questions, ...await scan(root, sections.allVoluntary)], 'questions'));
+  // One prompt lists every missing answer, including self-identification questions.
   if (pending.length > 0) yield { kind: 'needs-input', step: 'questions', questions: pending };
   else {
     yield { kind: 'filled', step: 'questions', fields };
+    yield { kind: 'filled', step: 'eeo', fields: voluntary };
     // Never clicks Submit: the person reviews the form and submits it themselves.
     yield { kind: 'review', step: 'review' };
   }
