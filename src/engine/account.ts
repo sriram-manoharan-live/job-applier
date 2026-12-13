@@ -2,7 +2,7 @@ import { createLineAsker, plain } from '../cli/prompt.ts';
 import type { CommandIo } from '../cli/commands/types.ts';
 import { readVerificationCode, type MailProvider } from '../email/index.ts';
 import type { Logger } from '../log/index.ts';
-import { mockVerificationPolicy, type MockAtsGrant } from '../browser/mock-ats.ts';
+import { verificationPolicy, type MockAtsGrant } from '../browser/mock-ats.ts';
 import { createMemoryKeychain, createTenantKeychain } from '../secrets/index.ts';
 import type { AccountServices, AtsDriver } from '../types.ts';
 
@@ -31,9 +31,7 @@ const mockStore = (grant: MockAtsGrant) => {
  */
 export function createAccountServices({ driver, logger, emailClient, io, mock }: AccountOptions): AccountServices {
   let keychain: ReturnType<typeof createTenantKeychain> | undefined;
-  const policy = mock
-    ? mockVerificationPolicy(mock)
-    : driver.verificationEmail && { senders: driver.verificationSenders, ...driver.verificationEmail };
+  const policy = verificationPolicy(driver, mock);
   return {
     keychain: () => (keychain ??= mock ? createMemoryKeychain((secret) => logger.addSecret(secret), mockStore(mock)) : createTenantKeychain({ logger })),
     async confirmCreate(tenantHost, email) {

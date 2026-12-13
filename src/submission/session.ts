@@ -5,7 +5,7 @@ import type { CommandIo } from '../cli/commands/types.ts';
 import { createLineAsker, plain } from '../cli/prompt.ts';
 import { readVerificationCode, type MailProvider } from '../email/index.ts';
 import type { HomePaths } from '../home/layout.ts';
-import { mockVerificationPolicy, type MockAtsGrant } from '../browser/mock-ats.ts';
+import { verificationPolicy, type MockAtsGrant } from '../browser/mock-ats.ts';
 import { Tracker } from '../tracker/index.ts';
 import { appendAudit, type ApplicationState, type ApplicationStore } from '../state/index.ts';
 import { stringLeaves } from '../log/index.ts';
@@ -144,9 +144,7 @@ async function verify(
 ): Promise<Reported> {
   const { driver } = live;
   // The mock's own allowlist entry replaces the driver's only on the loopback mock.
-  const policy = live.mock
-    ? mockVerificationPolicy(live.mock)
-    : driver.verificationEmail && { senders: driver.verificationSenders, ...driver.verificationEmail };
+  const policy = verificationPolicy(driver, live.mock);
   const found = policy && live.emailClient
     ? await readVerificationCode(policy, trigger, { client: live.emailClient })
     : { kind: 'ask-candidate' as const };

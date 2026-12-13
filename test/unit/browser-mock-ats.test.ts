@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 type Element = Awaited<ReturnType<Locator['elementHandle']>>;
 import {
   confineToMockOrigin, createMockAtsGrant, isLoopbackMockOrigin, MOCK_CODE_SUBJECT, mockAtsAllows, mockVerificationPolicy,
-  onMockOrigin, type MockAtsGrant,
+  onMockOrigin, verificationPolicy, type MockAtsGrant,
 } from '../../src/browser/mock-ats.ts';
 import { isVerificationCodePattern } from '../../src/email/reader.ts';
 
@@ -125,6 +125,14 @@ describe('the mock grant', () => {
     expect(isVerificationCodePattern(policy.codePattern)).toBe(true);
     expect(policy.codePattern.exec('Your job-applier mock verification code is: AB12CD')?.[1]).toBe('AB12CD');
     expect(policy.codePattern.test('Your verification code is: AB12CD')).toBe(false);
+  });
+
+  it('picks the mock policy on the mock and the driver\'s own everywhere else', () => {
+    const driver = { verificationSenders: ['no-reply@ats.example'], verificationEmail: { codePattern: /^(\d{6})$/ } };
+    const grant = createMockAtsGrant(port, 'me@mail.example');
+    expect(verificationPolicy(driver, grant)).toEqual(mockVerificationPolicy(grant));
+    expect(verificationPolicy(driver)).toEqual({ senders: ['no-reply@ats.example'], codePattern: /^(\d{6})$/ });
+    expect(verificationPolicy({ verificationSenders: [] })).toBeUndefined();
   });
 
   it('is granted only by tests: no shipped module outside its own makes a grant', async () => {

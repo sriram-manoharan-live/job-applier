@@ -138,10 +138,10 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
     });
     await vi.waitFor(() => { if (out.write.mock.calls.length === 0) throw new Error('no result yet'); }, { timeout: 170_000, interval: 100 });
     const result = JSON.parse(out.write.mock.calls[0]![0]) as Record<string, unknown>;
-    const stderr = () => err.write.mock.calls.map(([text]) => text).join('');
+    const stderr = err.write.mock.calls.map(([text]) => text).join('');
     const code = result['exitCode'] as number;
     steps.push({ step: String(result['step']), status: String(result['status']), exitCode: code });
-    return { code, result, stderr: stderr(), held };
+    return { code, result, stderr, held };
   }
 
   try {
