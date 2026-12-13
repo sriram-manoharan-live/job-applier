@@ -1,6 +1,7 @@
 import { applyCommand } from './apply.ts';
 import { captureCommand } from './capture.ts';
 import { detectCommand } from './detect.ts';
+import { draftCommand } from './draft.ts';
 import { fillCommand } from './fill.ts';
 import { importCommand } from './import.ts';
 import { portalCommand } from './portal.ts';
@@ -30,4 +31,5 @@ export const commandRegistry = {
   show: showCommand,
   portal: portalCommand,
   import: importCommand,
+  draft: draftCommand,
 };

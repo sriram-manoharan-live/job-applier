@@ -40,6 +40,12 @@ const llmSchema = z.object({
   provider: z.enum(['anthropic', 'claude-code']).default('anthropic'),
   model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/).default('claude-opus-5-5'),
   effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('high'),
+  /** `apply draft` (R46): the most one batch of drafted answers may cost, in US dollars. */
+  maxDraftCostUsd: z.number().min(0).max(100).default(2),
+  /** US dollars per million tokens, for a model the built-in table does not list or whose price changed. */
+  pricing: z.strictObject({
+    input: z.number().min(0), output: z.number().min(0), cacheRead: z.number().min(0), cacheWrite: z.number().min(0),
+  }).optional(),
 });
 
 const configSchema = z.looseObject({

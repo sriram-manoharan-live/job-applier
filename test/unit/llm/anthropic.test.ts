@@ -40,7 +40,7 @@ describe('[R45] the Anthropic provider', () => {
 
   it('reports a refusal with its category, a cut-off answer, and any other stop', async () => {
     const make = (over: Record<string, unknown>) => createAnthropicProvider({ model: 'm', effort: 'low', client: fake(async () => reply(over)).client });
-    expect((await failure(make({ stop_reason: 'refusal', stop_details: { category: 'cyber' } }))).message).toBe('The model declined to read this document (cyber)');
+    expect((await failure(make({ stop_reason: 'refusal', stop_details: { category: 'cyber' } }))).message).toBe('The model declined this request (cyber)');
     expect((await failure(make({ stop_reason: 'refusal', stop_details: null }))).kind).toBe('refused');
     expect((await failure(make({ stop_reason: 'max_tokens' }))).kind).toBe('truncated');
     expect((await failure(make({ stop_reason: 'pause_turn' }))).message).toBe('The model request failed (the model stopped early)');
@@ -68,5 +68,42 @@ describe('[R45] the Anthropic provider', () => {
     expect((await failure(credentials)).message).toContain('ant auth login');
     const other = createAnthropicProvider({ model: 'm', effort: 'low', client: fake(async () => { throw new Error('boom Avery'); }).client });
     expect((await failure(other)).message).toBe('The model request failed');
+  });
+});
+
+describe('[R46] the Anthropic provider drafting an answer', () => {
+  const draft = { instructions: 'Fixed rules.', context: '<candidate_sources>\nskills: Go\n</candidate_sources>', question: '<untrusted_question>\n{"label":"Languages?"}\n</untrusted_question>', jsonSchema: { type: 'object' } };
+
+  it('sends the rules, then the sources with the one cache breakpoint, then the question; with thinking, effort, schema and fallbacks', async () => {
+    const answer = '{"answer":"Go"}';
+    const { client, stream } = fake(async () => reply({
+      content: [{ type: 'text', text: answer }],
+      usage: { input_tokens: 30, output_tokens: 12, cache_read_input_tokens: 400, cache_creation_input_tokens: null },
+    }));
+    const provider = createAnthropicProvider({ model: 'claude-opus-5-5', effort: 'high', client });
+    expect(provider.kind).toBe('anthropic');
+    expect(await provider.draftAnswer(draft)).toEqual({ output: { answer: 'Go' }, usage: { input: 30, output: 12, cacheRead: 400, cacheWrite: 0 } });
+    const body = stream.mock.calls[0]![0];
+    expect(body).toMatchObject({
+      model: 'claude-opus-5-5', max_tokens: 8000, thinking: { type: 'adaptive' },
+      output_config: { effort: 'high', format: { type: 'json_schema', schema: { type: 'object' } } },
+      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+    });
+    expect(body['system']).toEqual([
+      { type: 'text', text: 'Fixed rules.' },
+      { type: 'text', text: draft.context, cache_control: { type: 'ephemeral' } },
+    ]);
+    // The untrusted question is only ever in the user turn, after the cached prefix.
+    expect(body['messages']).toEqual([{ role: 'user', content: [{ type: 'text', text: draft.question }] }]);
+    expect(JSON.stringify(body['system'])).not.toContain('untrusted_question');
+  });
+
+  it('reports zero usage when the API leaves it out, and checks the stop reason first', async () => {
+    const { client } = fake(async () => reply({ content: [{ type: 'text', text: '{}' }] }));
+    expect((await createAnthropicProvider({ model: 'm', effort: 'low', client }).draftAnswer(draft)).usage).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    const refused = createAnthropicProvider({ model: 'm', effort: 'low', client: fake(async () => reply({ stop_reason: 'refusal', stop_details: { category: 'cyber' } })).client });
+    await expect(refused.draftAnswer(draft)).rejects.toMatchObject({ kind: 'refused' });
+    const limited = createAnthropicProvider({ model: 'm', effort: 'low', client: fake(async () => { throw api(429); }).client });
+    await expect(limited.draftAnswer(draft)).rejects.toMatchObject({ kind: 'rate-limit' });
   });
 });
