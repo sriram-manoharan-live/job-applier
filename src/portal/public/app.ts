@@ -159,11 +159,12 @@ async function act(appId: string, done: string, action: () => Promise<unknown>):
   };
   busy(true);
   ui.actionStatus.textContent = '';
+  const mine = generation; // the view the action was started from
   let acted = false;
   try {
     await action();
     acted = true;
-    await Promise.all([loadApplications(), renderDetail(appId)]);
+    await Promise.all([loadApplications(), renderDetail(appId, mine)]);
     ui.actionStatus.textContent = done;
   } catch (error) {
     const { message } = error as Error;
@@ -236,8 +237,7 @@ function gallery(detail: Detail): HTMLElement {
   })));
 }
 
-async function renderDetail(appId: string): Promise<void> {
-  const mine = generation;
+async function renderDetail(appId: string, mine = generation): Promise<void> {
   const detail = await api<Detail>(`/api/applications/${appId}`);
   if (mine !== generation) return;
   const { application, progress } = detail;
@@ -275,18 +275,26 @@ function render(): void {
   if (route.view === 'detail') {
     // Never leave a previous application (and its action buttons) on screen under another URL.
     ui.detail.replaceChildren();
-    renderDetail(route.appId).catch((error: Error) => showError(error.message));
+    const mine = generation;
+    renderDetail(route.appId).catch((error: Error) => { if (mine === generation) showError(error.message); });
     return;
   }
+  renderListing(route.view);
+}
+
+function renderListing(view: 'board' | 'table'): void {
   const shown = filterApplications(applications, filters);
   ui.summary.textContent = summaryText(shown.length, applications.length);
-  if (route.view === 'board') renderBoard(shown);
+  if (view === 'board') renderBoard(shown);
   else renderTable(shown);
 }
 
 async function loadApplications(): Promise<void> {
   applications = (await api<{ applications: Summary[] }>('/api/applications')).applications;
   renderFilters();
+  // The user may have gone back to a listing while this was in flight: redraw it with the fresh data.
+  const route = parseRoute(location.hash);
+  if (route.view !== 'detail') renderListing(route.view);
 }
 
 async function start(): Promise<void> {
@@ -298,6 +306,10 @@ async function start(): Promise<void> {
   ui.statusFilters.addEventListener('change', readFilters);
   ui.ats.addEventListener('change', readFilters);
   ui.text.addEventListener('input', readFilters);
+  // Enter in the search box must not submit (and reload) the form.
+  byId('filters').addEventListener('submit', (event) => event.preventDefault());
+  // The skip link moves focus; changing the hash would be routed as "go to the board".
+  byId('skip').addEventListener('click', (event) => { event.preventDefault(); byId('main').focus(); });
   ui.clear.addEventListener('click', () => {
     ui.text.value = '';
     filters = NO_FILTERS;

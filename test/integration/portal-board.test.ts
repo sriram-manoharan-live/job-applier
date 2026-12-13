@@ -352,6 +352,74 @@ describe('portal board', () => {
     expect((await tracked(refresh, refresh.submitted)).status).toBe('confirmed');
     expect(await refresh.page.getByRole('button', { name: 'Mark status' }).isEnabled()).toBe(true);
   });
+
+  /** Holds every request whose URL matches until `release()`, so a test can navigate while it is in flight. */
+  const hold = async (page: Page, pattern: string) => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(pattern, async (route) => { await gate; await route.continue(); });
+    return release;
+  };
+
+  it('does not draw a finished action over a view the user has since moved to', async () => {
+    // Away to another application: the first one's refresh must not appear under the second one's URL.
+    const away = await openBoard();
+    await away.page.goto(`${away.portal.origin}/#/applications/${away.submitted}`);
+    await away.page.locator('#mark-status').waitFor();
+    const releaseStatus = await hold(away.page, '**/api/applications/*/status');
+    await away.page.getByLabel('Mark as').selectOption('interview');
+    await away.page.getByRole('button', { name: 'Mark status' }).click();
+    await away.page.evaluate(`location.hash = '#/applications/${away.ready}'`);
+    await expect.poll(() => away.page.locator('#detail-heading').textContent()).toMatch(/^Globex/);
+    releaseStatus();
+    await expect.poll(async () => (await tracked(away, away.submitted)).status).toBe('interview');
+    await expect.poll(() => away.page.locator('#action-status').textContent()).toBe('Marked as Interview');
+    expect(await away.page.locator('#detail-heading').textContent()).toMatch(/^Globex/);
+    expect(await away.page.getByText('Initech').count()).toBe(0);
+
+    // Back to the board: the card moves to its new column once the list is reloaded.
+    const back = await openBoard();
+    await back.page.goto(`${back.portal.origin}/#/applications/${back.submitted}`);
+    await back.page.locator('#mark-status').waitFor();
+    const releaseBack = await hold(back.page, '**/api/applications/*/status');
+    await back.page.getByLabel('Mark as').selectOption('interview');
+    await back.page.getByRole('button', { name: 'Mark status' }).click();
+    await back.page.evaluate("location.hash = '#/'");
+    await column(back.page, 'submitted').locator('.card').waitFor();
+    releaseBack();
+    await expect.poll(() => column(back.page, 'interview').locator('.company').allTextContents()).toEqual(['Initech']);
+    expect(await column(back.page, 'submitted').locator('.card').count()).toBe(0);
+  });
+
+  it('ignores a failed detail load once the user has moved on', async () => {
+    const board = await openBoard();
+    await board.page.locator('.card').first().waitFor();
+    const release = await hold(board.page, `**/api/applications/${'e'.repeat(64)}`);
+    await board.page.evaluate(`location.hash = '#/applications/${'e'.repeat(64)}'`);
+    await board.page.evaluate("location.hash = '#/'");
+    release();
+    await board.page.waitForResponse((response) => response.url().endsWith('e'.repeat(64)));
+    await board.page.evaluate('new Promise((resolve) => setTimeout(resolve, 100))');
+    expect(await board.page.locator('#error').isVisible()).toBe(false);
+  });
+
+  it('keeps the filters on Enter and the route on the skip link', async () => {
+    const { page } = await openBoard();
+    await page.locator('.card').first().waitFor();
+    await page.evaluate("window.name = 'still-here'");
+    await page.getByLabel('Search').fill('globex');
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate('window.name')).toBe('still-here'); // no reload
+    await expect.poll(() => page.locator('#summary').textContent()).toBe('1 of 5 tracked applications shown');
+
+    await page.getByRole('button', { name: 'Table' }).click();
+    await page.waitForURL(/#\/table$/);
+    await page.keyboard.press('Tab'); // from the page start the first stop is the skip link
+    await page.locator('#skip').focus();
+    await page.keyboard.press('Enter');
+    expect(page.url()).toMatch(/#\/table$/);
+    expect(await focusedId(page)).toBe('main');
+  });
 });
 
 /** Whether every test in the suite ran (not filtered with -t, .only or .skip). */
