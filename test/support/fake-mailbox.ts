@@ -1,4 +1,4 @@
-import { checkedQuery, senderInDomain, type MailMessage, type MailProvider, type MailQuery } from '../../src/email/provider.ts';
+import { checkedQuery, searchRefs, senderInDomain, type MailMessage, type MailProvider, type MailQuery } from '../../src/email/provider.ts';
 
 /** A mail provider over an in-memory mailbox. Messages can be delivered between passes. */
 export interface FakeMailbox extends MailProvider {
@@ -18,13 +18,16 @@ export function fakeMailbox(initial: MailMessage[] = [], id: 'gmail' | 'outlook'
     failing: new Set(),
     deliver: (...more) => messages.push(...more),
     async search(query) {
-      const { senders, senderDomains, since, limit } = checkedQuery(query);
+      const { senders, senderDomains, since, before, limit } = checkedQuery(query);
       box.queries.push(query);
-      return messages
+      // Newest first, as both real providers return them.
+      const refs = [...new Set(messages
         .filter((message) => senders.includes(message.sender) || senderDomains.some((domain) => senderInDomain(message.sender, domain)))
         .filter((message) => since === undefined || Date.parse(message.receivedAt) >= since)
-        .map((message) => message.ref)
-        .slice(0, limit);
+        .filter((message) => before === undefined || Date.parse(message.receivedAt) < before)
+        .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+        .map((message) => message.ref))];
+      return limit === undefined ? refs : searchRefs(refs.slice(0, limit), refs.length > limit);
     },
     async read(ref) {
       box.reads.push(ref);

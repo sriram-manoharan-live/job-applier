@@ -125,3 +125,13 @@ event `source: 'mail'`, `ref` = message id). Scope R36, R41.
 - `syncedThrough` cursor: after a complete pass the search starts a day before the last pass; a pass that hits `PASS_LIMIT` or fails keeps the cursor and says so (`truncated`).
 - Stored subjects also lose bare hosts; an unknown company that fell back to the ATS name is not used for matching; a damaged job URL no longer aborts the pass.
 - Declined: hidden text via stylesheet classes or colours (only watched domains reach the classifier and the outcome is still gated); title-based matching stays (dead until titles are stored, but safe); seen-eviction re-listing (needs >5000 handled messages in the window); instruction-like subjects are kept clipped for recognition, the portal (SRI-104) must render them as untrusted text.
+
+## Code review (applied)
+- Rejections and offers apply only when a verified sender is the employer's own (its domain or Workday tenant). A shared ATS domain, even the one the application went through, waits as `unverified-sender`.
+- Busy windows page back: a cut-short search stores a `backlog` (`before`, `startedAt`) and the next pass asks only for older mail (`MailQuery.before`: Gmail `before:<s>`, Graph `receivedDateTime lt`). When the backlog ends, or reaches back past the last complete pass, the window moves on to the backlog's start.
+- Providers say when a search was cut short (`SearchRefs.more`): Gmail past the limit, and Outlook when the 5-page local filter runs out with pages left. Either counts as truncated.
+- A ref whose read keeps failing holds the window back only for `MAX_READ_ATTEMPTS` (3) passes. Counts live in `mail-monitor.json` and are cleared once a read succeeds.
+- Employer domains: only known second levels (co, com, org, …) keep three labels, so `jobs.fly.io` → `fly.io`.
+- `font-size:0` no longer hides children that set their own size (MJML wrappers). Typographic apostrophes and quotes, raw or as entities, fold to plain ones.
+- A class read from a partial body (`complete: false`) is never applied: it waits as `ambiguous-class`.
+- Long domain lists are searched in chunks of 100 instead of being cut.

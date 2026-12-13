@@ -31,6 +31,10 @@ describe('Outlook query translation', () => {
       " and contains(subject,'sign-in code') and contains(subject,'Verify')",
     );
     expect(outlookFilter({ senders: [sender] }, false)).toBe('');
+    expect(outlookFilter({ senders: [sender], since, before: since + 60_000 })).toBe(
+      "receivedDateTime ge 2026-12-09T11:59:00.000Z and receivedDateTime lt 2026-12-09T12:00:00.000Z and from/emailAddress/address eq 'verify@ats.example'",
+    );
+    expect(outlookSearchParams({ senders: [sender], before: since }).get('$orderby')).toBe('receivedDateTime desc');
     // Domains are never sent to Graph: they are checked locally.
     expect(outlookFilter({ senders: [], senderDomains: ['ats.example'], since })).toBe('receivedDateTime ge 2026-12-09T11:59:00.000Z');
   });
@@ -212,7 +216,23 @@ describe('Outlook mail client against a fake Graph server', () => {
     expect(await client().search({ senders: [sender], since })).toEqual(['outlook:msg:code']);
     // A limit stops the paging once enough matches are found.
     ms.messages = [synthetic({ id: 'a' }), synthetic({ id: 'b' }), synthetic({ id: 'c' })];
-    expect(await client().search({ senders: [sender], since, limit: 1 })).toEqual(['outlook:msg:a']);
+    const limited = await client().search({ senders: [sender], since, limit: 1 });
+    expect([...limited]).toEqual(['outlook:msg:a']);
+    expect(limited.more).toBe(true);
+  });
+
+  it('says the search was cut short when the page cap ends the fallback with pages left', async () => {
+    ms.options.pageSize = 1;
+    ms.messages = [
+      ...Array.from({ length: 6 }, (_, n) => synthetic({ id: `n${n}`, from: 'news@other.example', receivedDateTime: `2026-12-09T12:0${9 - n}:00Z` })),
+      synthetic({ id: 'old', from: 'jobs@ats.example', receivedDateTime: '2026-12-09T12:00:00Z' }),
+    ];
+    const refs = await client().search({ senders: [], senderDomains: ['ats.example'], since });
+    expect([...refs]).toEqual([]);
+    expect(refs.more).toBe(true);
+    // Paging that reaches the end is complete.
+    ms.messages = [synthetic({ id: 'only', from: 'jobs@ats.example' })];
+    expect((await client().search({ senders: [], senderDomains: ['ats.example'], since })).more).toBeUndefined();
   });
 
   it('never follows a paging link to another host', async () => {

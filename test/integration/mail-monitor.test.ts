@@ -23,6 +23,8 @@ const MARKER = 'BODY-MARKER-7f3a';
 const GH = 'no-reply@us.greenhouse-mail.io';
 const ASHBY = 'no-reply@ashbyhq.com';
 const WORKDAY = 'globex@myworkday.com';
+/** Initech's own recruiters: only the employer's own verified domain can apply a rejection without the candidate. */
+const INITECH = 'talent@initech.example';
 const TARGETS: Record<string, AtsTarget> = {
   acme: { ats: 'greenhouse', jobId: '4012345', boardToken: 'acme', applyUrl: 'https://job-boards.greenhouse.io/acme/jobs/4012345' },
   initech: { ats: 'ashby', jobId: 'b2c4e6f8-0000-4000-8000-000000000001', boardToken: 'initech', applyUrl: 'https://jobs.ashbyhq.com/initech/b2c4e6f8-0000-4000-8000-000000000001/application' },
@@ -77,6 +79,7 @@ beforeEach(async () => {
   vi.stubEnv('JOB_APPLIER_HOME', path.join(root, '.job-applier'));
   home = await ensureHome(path.join(root, '.job-applier'));
   await writeFile(path.join(root, 'profile.json'), JSON.stringify(syntheticProfile({ dummy: true, answers: {} })), { mode: 0o600 });
+  await writeFile(path.join(home.root, 'config.json'), JSON.stringify({ monitor: { companyDomains: { initech: ['initech.example'] } } }), { mode: 0o600 });
   ids = await seed();
 });
 afterEach(async () => {
@@ -93,7 +96,7 @@ const story = (): MailMessage[][] => [
   ],
   [
     mail(GH, 'Acme: next steps', text('Please complete the online assessment on HackerRank.'), '2026-12-13T09:00:00.000Z'),
-    mail(ASHBY, 'Your application to Initech', text('Thank you for applying. Unfortunately we have decided to pursue other candidates.'), '2026-12-13T09:05:00.000Z'),
+    mail(INITECH, 'Your application to Initech', text('Thank you for applying. Unfortunately we have decided to pursue other candidates.'), '2026-12-13T09:05:00.000Z'),
   ],
   [
     mail(GH, 'Interview invitation: Acme', text('Please schedule your interview.'), '2026-12-13T10:00:00.000Z'),

@@ -30,6 +30,10 @@ describe('helpers', () => {
     expect(registrableDomain('careers.initech.co.uk')).toBe('initech.co.uk');
     expect(registrableDomain('acme.io')).toBe('acme.io');
     expect(registrableDomain('co.uk')).toBe('co.uk');
+    // Short names on country or short TLDs are the name itself, not a second level.
+    expect(registrableDomain('jobs.fly.io')).toBe('fly.io');
+    expect(registrableDomain('careers.sap.de')).toBe('sap.de');
+    expect(registrableDomain('careers.acme.com.au')).toBe('acme.com.au');
   });
 
   it('derives employer domains from job URLs not on ATS hosts, plus configured ones', () => {
@@ -100,8 +104,21 @@ describe('matchApplication', () => {
     const subject = 'Acme-Corp Backend Engineer: we regret to inform you';
     expect(matchApplication({ sender: 'x@myworkday.com', authenticatedSender: 'x@myworkday.com', subject }, all, settings))
       .toEqual({ kind: 'matched', appId: acme.appId, verified: false, named: true });
+  });
+
+  it('does not call a verified shared ATS domain verified even on the ATS the application used', () => {
+    // Any Greenhouse customer can send from greenhouse-mail.io and name Acme in the subject.
+    const subject = 'Acme-Corp Backend Engineer: we regret to inform you';
     expect(matchApplication({ sender: 'no-reply@greenhouse-mail.io', authenticatedSender: 'no-reply@greenhouse-mail.io', subject }, all, settings))
-      .toEqual({ kind: 'matched', appId: acme.appId, verified: true, named: true });
+      .toEqual({ kind: 'matched', appId: acme.appId, verified: false, named: true });
+  });
+
+  it('calls a verified sender verified on the employer\'s own domain or Workday tenant', () => {
+    const own = { ...settings, companyDomains: { 'Acme-Corp': ['acme.example'] } };
+    expect(matchApplication({ sender: 'talent@acme.example', authenticatedSender: 'talent@acme.example', subject: 'An update' }, all, own))
+      .toEqual({ kind: 'matched', appId: acme.appId, verified: true, named: false });
+    expect(matchApplication({ sender: 'globex@myworkday.com', authenticatedSender: 'globex@myworkday.com', subject: 'An update' }, all, settings))
+      .toEqual({ kind: 'matched', appId: globex.appId, verified: true, named: false });
   });
 
   it('does not count a company name that is only the ATS standing in for an unknown employer', () => {

@@ -3,7 +3,7 @@ import { addressDomain, senderInDomain, type MailMessage, type MailProvider } fr
 import type { Status, Tracker, TrackerEntry } from '../tracker/index.ts';
 import { classify, type MailClass } from './classify.ts';
 import { companyDomains, matchApplication, senderAddress, type MatchCandidate } from './match.ts';
-import { inboxId, seenKey, SUBJECT_KEPT, type InboxItem, type MonitorStore } from './store.ts';
+import { inboxId, MAX_READ_ATTEMPTS, seenKey, SUBJECT_KEPT, type Backlog, type InboxItem, type MonitorStore, type PassCursor } from './store.ts';
 import { normalizeSubject, plainText, withoutLinks } from './text.ts';
 
 /** Applications mail can be about: everything the employer has. */
@@ -11,8 +11,9 @@ const SENT: ReadonlySet<Status> = new Set(['submitted', 'confirmed', 'assessment
 /** Applications still waiting on the employer: these set how far back a pass looks. */
 const OPEN: ReadonlySet<Status> = new Set(['submitted', 'confirmed', 'assessment', 'interview', 'offer', 'applied-elsewhere']);
 const DAY_MS = 86_400_000;
-/** Refs one pass asks for; a backlog drains over several passes. */
+/** Refs one search asks for; a backlog is paged back through over several passes. */
 export const PASS_LIMIT = 100;
+/** Domains per search. */
 const MAX_DOMAINS = 100;
 /** Moves that cannot be undone, or that matter most: never taken on mail whose sender nobody verified. */
 const NEEDS_VERIFIED: ReadonlySet<MailClass> = new Set(['rejected', 'offer']);
@@ -67,6 +68,33 @@ const candidateOf = (entry: TrackerEntry, jobIds: ReadonlyMap<string, string>): 
 
 
 /**
+ * How the window moves on after a pass. A cut-short search pages back: the next pass looks only at mail older than
+ * the oldest message a cut-short search reached (newest first, so everything newer was seen). Once a pass gets to
+ * the end of the window, or back past where the last complete pass began, the window moves on to when the first of
+ * those passes began. A read that will be tried
+ * again holds everything where it is.
+ */
+function moveOn(
+  searches: readonly { refs: readonly string[]; truncated: boolean }[], reached: ReadonlyMap<string, number>,
+  cursor: { syncedThrough?: string; backlog?: Backlog }, started: string, retrying: boolean,
+): Pick<PassCursor, 'syncedThrough' | 'backlog'> {
+  if (retrying) return {};
+  const { backlog } = cursor;
+  const done = { syncedThrough: backlog?.startedAt ?? started, backlog: null };
+  const cut = searches.filter((search) => search.truncated);
+  if (cut.length === 0) return done;
+  // Each cut-short search must go on from where it stopped, so the furthest-back point any of them still needs.
+  const stops = cut.map((search) => Math.min(...search.refs.flatMap((ref) => reached.get(ref) ?? [])));
+  const next = Math.max(...stops);
+  // Back past where the last complete pass began: what is older was searched in full then.
+  if (cursor.syncedThrough !== undefined && next < Date.parse(cursor.syncedThrough)) return done;
+  // No message dated before the last stop: page back no further rather than loop on the same mail. (Reached times
+  // are all older than `before`, so every backlog step goes further back.)
+  if (!Number.isFinite(next)) return { backlog: null };
+  return { backlog: { before: new Date(next + 1).toISOString(), startedAt: backlog?.startedAt ?? started } };
+}
+
+/**
  * One pass over the mailbox (R41): ATS and employer mail since the oldest open application, each message classified
  * by rule and linked to an application only when that is clear. A clear class on a clear match is applied (forward
  * only); everything else that names a stage waits in the inbox. Message text is only ever matched against regexes;
@@ -84,23 +112,43 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
     return report;
   }
   const candidates = entries.map((entry) => candidateOf(entry, jobIds));
-  const domains = [...new Set([...settings.atsSenderDomains, ...candidates.flatMap((candidate) => companyDomains(candidate, settings))])]
-    .slice(0, MAX_DOMAINS);
+  const domains = [...new Set([...settings.atsSenderDomains, ...candidates.flatMap((candidate) => companyDomains(candidate, settings))])];
   const windowStart = Math.min(...open.map((entry) => Date.parse(entry.createdAt))) - DAY_MS;
   // After a complete pass only newer mail needs looking at; a day's overlap covers mail delivered late.
-  const syncedThrough = await store.syncedThrough();
-  const since = syncedThrough === undefined ? windowStart : Math.max(windowStart, Date.parse(syncedThrough) - DAY_MS);
+  const cursor = await store.cursor();
+  const since = cursor.syncedThrough === undefined ? windowStart : Math.max(windowStart, Date.parse(cursor.syncedThrough) - DAY_MS);
+  const before = cursor.backlog === undefined ? undefined : Date.parse(cursor.backlog.before);
 
-  const refs = await provider.search({ senders: [], senderDomains: domains, since, limit: PASS_LIMIT }, timeoutMs, signal);
-  report.truncated = refs.length >= PASS_LIMIT;
+  // One search per chunk of domains, so a long list of employers is never cut short.
+  const searches: { refs: readonly string[]; truncated: boolean }[] = [];
+  for (let at = 0; at < domains.length; at += MAX_DOMAINS) {
+    const query = { senders: [], senderDomains: domains.slice(at, at + MAX_DOMAINS), since, limit: PASS_LIMIT, ...(before === undefined ? {} : { before }) };
+    const refs = await provider.search(query, timeoutMs, signal);
+    searches.push({ refs, truncated: refs.more === true || refs.length >= PASS_LIMIT });
+  }
+  report.truncated = searches.some((search) => search.truncated);
   const reader = provider.createReadScope?.() ?? provider;
   const messages = new Map<string, MailMessage>();
-  for (const ref of refs) {
+  /** Each ref's newest message: how far back a cut-short search reached. */
+  const reached = new Map<string, number>();
+  const readKeys: string[] = [];
+  const failedKeys: string[] = [];
+  let blocking = 0;
+  for (const ref of new Set(searches.flatMap((search) => search.refs))) {
     try {
-      for (const message of await reader.read(ref, timeoutMs, signal)) messages.set(messageKey(message), message);
+      const read = await reader.read(ref, timeoutMs, signal);
+      for (const message of read) messages.set(messageKey(message), message);
+      // A thread can hold replies newer than the page being read: only the ones inside it say how far back it got.
+      const times = read.map((message) => Date.parse(message.receivedAt)).filter((time) => Number.isFinite(time) && (before === undefined || time < before));
+      if (times.length > 0) reached.set(ref, Math.max(...times));
+      readKeys.push(seenKey(provider.id, ref));
     } catch (error) {
       if (signal?.aborted) throw error;
       report.failed += 1;
+      const key = seenKey(provider.id, ref);
+      failedKeys.push(key);
+      // A ref that keeps failing stops holding the window back once it has had its tries.
+      if ((cursor.failures.get(key) ?? 0) + 1 < MAX_READ_ATTEMPTS) blocking += 1;
     }
   }
   const seen = await store.seen([...messages.keys()].map((key) => seenKey(provider.id, key)));
@@ -120,7 +168,7 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
       const match = matchApplication({ sender: address, subject, ...(message.authenticatedSender === undefined ? {} : { authenticatedSender: message.authenticatedSender }) }, candidates, settings);
       if (found.class === 'other') {
         // Nothing to apply or to ask about.
-      } else if (match.kind === 'matched' && !found.ambiguous && (match.verified || !NEEDS_VERIFIED.has(found.class))
+      } else if (match.kind === 'matched' && !found.ambiguous && message.complete !== false && (match.verified || !NEEDS_VERIFIED.has(found.class))
         && (match.named || !BROAD_RULES.has(found.rule!))) {
         try {
           const { entry, outcome } = await tracker.applyMail(match.appId, { ref: key, at: message.receivedAt, class: found.class, rule: found.rule! });
@@ -128,12 +176,14 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
           report.applied.push({ appId: entry.appId, class: found.class, status: entry.status, outcome });
         } catch {
           report.failed += 1;
+          blocking += 1;
           continue;
         }
       } else {
         const reason = match.kind === 'unmatched' ? (match.reason === 'no-match' ? 'unmatched' : match.reason)
           : match.kind === 'ambiguous' ? 'ambiguous-match'
-            : found.ambiguous ? 'ambiguous-class'
+            // Only part of the body arrived: what the rest says could change the class.
+            : found.ambiguous || message.complete === false ? 'ambiguous-class'
               : !match.verified && NEEDS_VERIFIED.has(found.class) ? 'unverified-sender' : 'ambiguous-match';
         items.push({
           id: inboxId(provider.id, key), provider: provider.id, ref: key,
@@ -146,8 +196,7 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
     handled.push(seenKey(provider.id, key));
   }
   report.inboxed = items.length;
-  // The window only moves on once a pass saw everything in it.
-  await store.record(handled, items, report.truncated || report.failed > 0 ? undefined : started);
+  await store.record(handled, items, { ...moveOn(searches, reached, cursor, started, blocking > 0), failed: failedKeys, read: readKeys });
   return report;
 }
 

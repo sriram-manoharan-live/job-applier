@@ -33,6 +33,20 @@ describe('MonitorStore', () => {
     expect((await stat(file())).mode & 0o777).toBe(0o600);
   });
 
+  it('keeps the window cursor, a backlog being paged through and read failure counts', async () => {
+    expect(await store.cursor()).toEqual({ failures: new Map() });
+    const backlog = { before: '2026-12-12T00:00:00.000Z', startedAt: '2026-12-13T09:00:00.000Z' };
+    await store.record([], [], { backlog, failed: ['gmail:a', 'gmail:b'] });
+    await store.record([], [], { failed: ['gmail:a'], read: ['gmail:b'] });
+    expect(await store.cursor()).toEqual({ backlog, failures: new Map([['gmail:a', 2]]) });
+    // Recording without a cursor change keeps it.
+    await store.record([], []);
+    expect((await store.cursor()).backlog).toEqual(backlog);
+    await store.record([], [], { syncedThrough: backlog.startedAt, backlog: null, read: ['gmail:a'] });
+    expect(await store.cursor()).toEqual({ syncedThrough: backlog.startedAt, failures: new Map() });
+    expect(JSON.parse(await readFile(file(), 'utf8'))).not.toHaveProperty('failures');
+  });
+
   it('bounds what it remembers', async () => {
     await store.record(Array.from({ length: MAX_SEEN + 10 }, (_, n) => `gmail:${n}`), []);
     const seen = await store.seen(['gmail:0', `gmail:${MAX_SEEN + 9}`]);

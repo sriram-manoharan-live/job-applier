@@ -59,14 +59,22 @@ describe('Gmail provider', () => {
     const signal = new AbortController().signal;
     expect(await gmail.search({ senders: [sender], since: now }, 5_000, signal)).toEqual(['r1', 'r2', 'r3']);
     expect(client.search).toHaveBeenCalledWith('from:(verify@ats.example) newer_than:1d', 5_000, signal);
-    expect(await gmail.search({ senders: [sender], limit: 2 })).toEqual(['r1', 'r2']);
+    const limited = await gmail.search({ senders: [sender], limit: 2 });
+    expect([...limited]).toEqual(['r1', 'r2']);
+    // Cut to the limit with more left: the refs say so.
+    expect(limited.more).toBe(true);
+    expect((await gmail.search({ senders: [sender], limit: 3 })).more).toBeUndefined();
     expect(await gmail.read('r1', 10, signal)).toEqual([]);
     expect(client.read).toHaveBeenCalledWith('r1', 10, signal);
     expect(gmail.partialMessagesFor?.('r1')).toEqual([]);
     gmail.clearReadState?.();
     expect(client.clearReadState).toHaveBeenCalled();
     await expect(gmail.search({ senders: [] })).rejects.toThrow('Unsupported mail query');
-    expect(client.search).toHaveBeenCalledTimes(2);
+    expect(client.search).toHaveBeenCalledTimes(3);
+  });
+
+  it('bounds a query above with before (epoch seconds, rounded up)', () => {
+    expect(gmailQuery({ senders: [sender], before: now - 1_500 }, now)).toBe(`from:(verify@ats.example) before:${Math.ceil((now - 1_500) / 1000)}`);
   });
 
   it('gives each read scope its own Orca scope', async () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { classify, MAIL_CLASSES, RULES } from '../../../src/monitor/classify.ts';
+import { plainText } from '../../../src/monitor/text.ts';
 
 /** One example per rule, matched where the rule looks. */
 const EXAMPLES: Record<string, string> = {
@@ -104,6 +105,11 @@ describe('classify', () => {
       .toEqual({ class: 'rejected', rule: 'rejected.other-candidates', ambiguous: true });
     expect(classify('Final interview feedback', 'We are pleased to offer you the role.'))
       .toEqual({ class: 'offer', rule: 'offer.pleased', ambiguous: true });
+  });
+
+  it('recognises contractions written with a typographic apostrophe', () => {
+    expect(classify('Your application to Acme', plainText('Unfortunately, we won\u2019t be moving forward with your application.')).class).toBe('rejected');
+    expect(classify('Acme', plainText('We&rsquo;ve received your application.')).class).toBe('confirmed');
   });
 
   it('ignores case', () => {

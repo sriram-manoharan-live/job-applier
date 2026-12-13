@@ -160,7 +160,7 @@ describe('apply mail sync, watch and the inbox', () => {
     const box = fakeMailbox(Array.from({ length: PASS_LIMIT }, (_, index) =>
       mail(GH, 'Acme newsletter', '', new Date(Date.parse('2026-12-13T08:00:00.000Z') + index * 1000).toISOString())));
     const outcome = await createMailCommand({ home: async () => home, provider: async () => box, now })(context(['sync']).context);
-    expect(outcome.message).toBe(`Mail: ${PASS_LIMIT} new message(s), 0 applied, 0 waiting in \`apply mail inbox\`.\n  More matching mail than one pass reads (${PASS_LIMIT}); older messages may have been skipped.`);
+    expect(outcome.message).toBe(`Mail: ${PASS_LIMIT} new message(s), 0 applied, 0 waiting in \`apply mail inbox\`.\n  More matching mail than one pass reads (${PASS_LIMIT}); older messages are read on the next passes.`);
   });
 
   it('syncs once, applying clear mail and listing the rest', async () => {

@@ -70,11 +70,14 @@ export function senderAddress(sender: string): string {
   return (angle ? angle[1]! : sender).trim().toLowerCase();
 }
 
-/** `careers.acme.co.uk` → `acme.co.uk`; good enough for employer domains, which only add to a score. */
+/** Second-level labels that country domains sell under (`co.uk`, `com.au`): the name is one label further left. */
+const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'ac', 'edu', 'gov', 'gob', 'mil', 'ne', 'or', 'go', 'ltd', 'plc', 'sch', 'nic']);
+
+/** `careers.acme.co.uk` → `acme.co.uk`, `jobs.fly.io` → `fly.io`; good enough for employer domains, which only add to a score. */
 export function registrableDomain(host: string): string {
   const labels = host.toLowerCase().split('.');
   const [second, top] = labels.slice(-2) as [string, string];
-  const keep = top.length === 2 && second.length <= 3 && labels.length > 2 ? 3 : 2;
+  const keep = top.length === 2 && SECOND_LEVEL.has(second) && labels.length > 2 ? 3 : 2;
   return labels.slice(-keep).join('.');
 }
 
@@ -119,6 +122,11 @@ interface Score {
   total: number;
   /** The part of the total the subject gave. */
   named: number;
+  /**
+   * The sender is the employer's own: one of its domains, or its Workday tenant. A shared ATS domain is not: any of
+   * the ATS's customers can send from it.
+   */
+  own: boolean;
 }
 
 function score(candidate: MatchCandidate, address: string, subject: readonly string[], rawSubject: string, settings: MatchSettings): Score {
@@ -128,25 +136,32 @@ function score(candidate: MatchCandidate, address: string, subject: readonly str
   const local = joined(address.slice(0, address.lastIndexOf('@')));
   let total = 0;
   let named = 0;
-  if (companyDomains(candidate, settings).some((known) => senderInDomain(address, known))) total += SCORES.companyDomain;
+  let own = false;
+  if (companyDomains(candidate, settings).some((known) => senderInDomain(address, known))) {
+    total += SCORES.companyDomain;
+    own = true;
+  }
   if (nameable && containsPhrase(subject, candidate.company)) named += SCORES.companyInSubject;
   const fromAts = (ATS_SENDER_DOMAINS[candidate.ats] ?? []).some((known) => senderInDomain(address, known));
   if (fromAts) total += SCORES.ats;
   // Workday writes from `<tenant>@myworkday.com`.
-  if (fromAts && nameable && local === company) total += SCORES.companyAsSender;
+  if (fromAts && nameable && local === company) {
+    total += SCORES.companyAsSender;
+    own = true;
+  }
   if (candidate.title && joined(candidate.title).length >= 4 && containsPhrase(subject, candidate.title)) named += SCORES.title;
   const { jobId } = candidate;
   if (jobId && jobId.length >= 4 && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(jobId)}(?![\\p{L}\\p{N}])`, 'iu').test(rawSubject)) {
     named += SCORES.jobId;
   }
-  return { total: total + named, named };
+  return { total: total + named, named, own };
 }
 
 /**
  * The application a message belongs to: one clear best score of at least `MATCH_SCORE`, ahead of the next by
  * `MATCH_MARGIN`. Close calls are ambiguous; a sender the provider verified as someone else is never matched. A
- * match is verified only when the provider verified the sender and the sender's domain belongs to the matched
- * application, so the caller can hold back final moves on anything else.
+ * match is verified only when the provider verified the sender and the sender is the matched application's employer
+ * (its own domain or Workday tenant), so the caller can hold back final moves on anything else.
  */
 export function matchApplication(message: MatchMessage, candidates: readonly MatchCandidate[], settings: MatchSettings): MatchResult {
   const address = senderAddress(message.sender);
@@ -156,9 +171,8 @@ export function matchApplication(message: MatchMessage, candidates: readonly Mat
   const subject = words(message.subject);
   const ranked = candidates
     .map((candidate) => {
-      const { total, named } = score(candidate, address, subject, message.subject, settings);
-      // `own`: the sender's domain belongs to this application (its employer or the ATS it was made through).
-      return { appId: candidate.appId, score: total, named: named > 0, own: total > named };
+      const { total, named, own } = score(candidate, address, subject, message.subject, settings);
+      return { appId: candidate.appId, score: total, named: named > 0, own };
     })
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score);
@@ -166,7 +180,8 @@ export function matchApplication(message: MatchMessage, candidates: readonly Mat
   if (best && best.score >= MATCH_SCORE && (!next || best.score - next.score >= MATCH_MARGIN)) {
     return {
       kind: 'matched', appId: best.appId, named: best.named,
-      // A verified sender on a shared ATS domain proves only the ATS; any of its customers could have written.
+      // A verified sender on a shared ATS domain proves only the ATS: any of its customers, even one on the same ATS
+      // as this application, could have written. Only the employer's own domain or tenant counts.
       verified: message.authenticatedSender !== undefined && best.own,
     };
   }

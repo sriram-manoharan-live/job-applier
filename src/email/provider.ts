@@ -12,6 +12,8 @@ export interface MailQuery {
   subjectTerms?: readonly string[];
   /** Epoch milliseconds: only mail received after this. A coarse server-side window. */
   since?: number;
+  /** Epoch milliseconds: only mail received before this. Lets a caller page back through a busy window. */
+  before?: number;
   /** Most refs to return; without it the adapter's own page size or paging applies. */
   limit?: number;
 }
@@ -35,11 +37,18 @@ export interface MailMessage {
   links?: readonly MailLink[];
 }
 
+/** Refs, newest first. `more`: the provider stopped before the end of what matched (a limit or a page cap). */
+export type SearchRefs = readonly string[] & { readonly more?: boolean };
+
+/** Refs marked as cut short when `more` holds. */
+export const searchRefs = (refs: readonly string[], more: boolean): SearchRefs =>
+  more ? Object.assign([...refs], { more: true }) : refs;
+
 export interface MailProvider {
   readonly id: MailProviderId;
   /** A client with its own read state, for one polling run. */
   createReadScope?(): MailProvider;
-  search(query: MailQuery, timeoutMs?: number, signal?: AbortSignal): Promise<readonly string[]>;
+  search(query: MailQuery, timeoutMs?: number, signal?: AbortSignal): Promise<SearchRefs>;
   read(ref: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly MailMessage[]>;
   partialMessagesFor?(ref: string): readonly MailMessage[];
   clearReadState?(): void;
@@ -78,7 +87,7 @@ export const MAX_LIMIT = 100;
 /** Validates a query; throws (fail closed) on anything an adapter could not translate safely. */
 export function checkedQuery(
   query: MailQuery,
-): Required<Pick<MailQuery, "senders" | "subjectTerms" | "senderDomains">> & Pick<MailQuery, "since" | "limit"> {
+): Required<Pick<MailQuery, "senders" | "subjectTerms" | "senderDomains">> & Pick<MailQuery, "since" | "before" | "limit"> {
   const { limit } = query;
   const senderDomains = query.senderDomains ?? [];
   if (
@@ -87,6 +96,7 @@ export function checkedQuery(
     !senderDomains.every((domain) => SAFE_DOMAIN.test(domain)) ||
     !(query.subjectTerms ?? []).every((term) => SAFE_SUBJECT_TERM.test(term)) ||
     (query.since !== undefined && !Number.isFinite(query.since)) ||
+    (query.before !== undefined && !Number.isFinite(query.before)) ||
     (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT))
   ) throw new Error("Unsupported mail query");
   return {
@@ -95,5 +105,6 @@ export function checkedQuery(
     subjectTerms: query.subjectTerms ?? [],
     ...(limit === undefined ? {} : { limit }),
     ...(query.since === undefined ? {} : { since: query.since }),
+    ...(query.before === undefined ? {} : { before: query.before }),
   };
 }

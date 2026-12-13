@@ -1,4 +1,4 @@
-import { checkedQuery, DEFAULT_LIMIT, senderInDomain, type MailMessage, type MailProvider, type MailQuery } from "../provider.ts";
+import { checkedQuery, DEFAULT_LIMIT, searchRefs, senderInDomain, type MailMessage, type MailProvider, type MailQuery } from "../provider.ts";
 import { authenticatedSender, type InternetMessageHeader } from "./headers.ts";
 import type { Fetch } from "./network.ts";
 
@@ -35,9 +35,10 @@ class GraphStatusError extends Error {
 
 /** `$filter` for a query: receipt time, senders and subject words, all server-side. */
 export function outlookFilter(query: MailQuery, withSenders = true): string {
-  const { senders, subjectTerms, since } = checkedQuery(query);
+  const { senders, subjectTerms, since, before } = checkedQuery(query);
   const clauses: string[] = [];
   if (since !== undefined) clauses.push(`receivedDateTime ge ${new Date(since).toISOString()}`);
+  if (before !== undefined) clauses.push(`receivedDateTime lt ${new Date(before).toISOString()}`);
   if (withSenders && senders.length > 0) {
     const from = senders.map((sender) => `from/emailAddress/address eq ${literal(sender.toLowerCase())}`);
     clauses.push(from.length === 1 ? (from[0] as string) : `(${from.join(" or ")})`);
@@ -48,12 +49,12 @@ export function outlookFilter(query: MailQuery, withSenders = true): string {
 
 /** Query string for `GET /me/messages`: newest first, ids and senders only. */
 export function outlookSearchParams(query: MailQuery, withSenders = true): URLSearchParams {
-  const { since, limit } = checkedQuery(query);
+  const { since, before, limit } = checkedQuery(query);
   const params = new URLSearchParams();
   const filter = outlookFilter(query, withSenders);
   if (filter) params.set("$filter", filter);
   // Graph requires $orderby properties to lead the $filter, so order only when time filters.
-  if (since !== undefined) params.set("$orderby", "receivedDateTime desc");
+  if (since !== undefined || before !== undefined) params.set("$orderby", "receivedDateTime desc");
   params.set("$top", String(limit ?? DEFAULT_LIMIT));
   params.set("$select", "id,from");
   return params;
@@ -132,7 +133,8 @@ export function createOutlookMailClient(options: OutlookMailOptions): MailProvid
 
   /**
    * Senders filtered here rather than by Graph, following Graph's own paging links (same host only) so
-   * unrelated newer mail cannot bury what is wanted. Bounded to a few pages.
+   * unrelated newer mail cannot bury what is wanted. Bounded to a few pages: when the cap ends the walk with
+   * pages left, the refs say so (`more`), so a caller does not take the window as fully searched.
    */
   const filteredLocally = async (query: MailQuery, timeoutMs: number | undefined, signal: AbortSignal | undefined) => {
     const { senders, senderDomains } = checkedQuery(query);
@@ -148,7 +150,7 @@ export function createOutlookMailClient(options: OutlookMailOptions): MailProvid
       const link = text(result["@odata.nextLink"]);
       next = link?.startsWith(`${base}/`) ? link.slice(base.length) : undefined;
     }
-    return found.slice(0, wanted);
+    return searchRefs(found.slice(0, wanted), found.length > wanted || next !== undefined);
   };
 
   const provider: MailProvider = {

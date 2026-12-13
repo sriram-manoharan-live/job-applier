@@ -24,14 +24,24 @@ const HIDDEN = new RegExp([
   String.raw`display\s*:\s*none`,
   String.raw`visibility\s*:\s*hidden`,
   String.raw`(?<![\w-])opacity\s*:\s*0*(?:\.0+)?\s*(?:[;"'!]|$)`,
-  String.raw`(?<![\w-])font-size\s*:\s*0*(?:\.0+)?(?:px|pt|em|rem|%)?\s*(?:[;"'!]|$)`,
   String.raw`(?<![\w-])(?:max-)?(?:height|width)\s*:\s*0*(?:px)?\s*(?:[;"'!]|$)`,
   String.raw`mso-hide\s*:\s*all`,
   String.raw`(?:^|\s)hidden(?:\s|=|$)`,
   String.raw`aria-hidden\s*=\s*["']?true`,
 ].join('|'), 'i');
+/**
+ * A zero font size hides an element's own text, but responsive templates (MJML and the like) put it on wrappers to
+ * close gaps and give the text inside a real size again, so a child's own size undoes it.
+ */
+const FONT_SIZE = /(?<![\w-])font-size\s*:\s*([0-9.]+)/i;
+const ZERO_SIZE = /^0*(?:\.0*)?$/;
 const TAG = /<(\/?)([A-Za-z][A-Za-z0-9-]*)\b([^<>]*)>/g;
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const ENTITIES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"',
+};
+/** Typographic quotes and apostrophes, which NFKC keeps: the rules are written with plain ones. */
+const QUOTES = /[\u2018\u2019\u201b\u02bc\u2032]/g;
+const DOUBLE_QUOTES = /[\u201c\u201d\u201f\u2033]/g;
 
 function decodeEntities(text: string): string {
   return text.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,6}));/gi, (whole, dec?: string, hex?: string, name?: string) => {
@@ -44,11 +54,12 @@ function decodeEntities(text: string): string {
 /** The text a reader would see: hidden and non-text elements dropped with their content, tags removed. */
 function visibleText(html: string): string {
   const out: string[] = [];
-  const open: { name: string; hidden: boolean }[] = [];
+  const open: { name: string; hidden: boolean; tiny: boolean }[] = [];
   let hidden = 0;
   let last = 0;
+  const shown = () => hidden === 0 && !(open.at(-1)?.tiny ?? false);
   for (const match of html.matchAll(TAG)) {
-    if (hidden === 0) out.push(html.slice(last, match.index));
+    if (shown()) out.push(html.slice(last, match.index));
     last = match.index + match[0].length;
     const [, closing, rawName, attributes] = match as unknown as [string, string, string, string];
     const name = rawName.toLowerCase();
@@ -61,15 +72,16 @@ function visibleText(html: string): string {
     }
     if (VOID.has(name) || attributes.trimEnd().endsWith('/') || open.length >= MAX_DEPTH) continue;
     const isHidden = NOT_TEXT.has(name) || HIDDEN.test(attributes);
-    open.push({ name, hidden: isHidden });
+    const size = FONT_SIZE.exec(attributes)?.[1];
+    open.push({ name, hidden: isHidden, tiny: size === undefined ? (open.at(-1)?.tiny ?? false) : ZERO_SIZE.test(size) });
     if (isHidden) hidden += 1;
   }
-  if (hidden === 0) out.push(html.slice(last));
+  if (shown()) out.push(html.slice(last));
   return out.join('');
 }
 
 const tidy = (text: string): string =>
-  text.normalize('NFKC').replace(FORMAT, '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
+  text.normalize('NFKC').replace(QUOTES, "'").replace(DOUBLE_QUOTES, '"').replace(FORMAT, '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
 
 /** Up to `TEXT_LIMIT` characters of what a reader would see in the body, normalised. */
 export function plainText(body: string): string {

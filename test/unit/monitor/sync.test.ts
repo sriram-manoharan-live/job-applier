@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ATS_SENDER_DOMAINS, type MonitorConfig } from '../../../src/config/index.ts';
 import { ensureHome, type HomePaths } from '../../../src/home/layout.ts';
-import { MonitorStore } from '../../../src/monitor/store.ts';
+import { MAX_READ_ATTEMPTS, MonitorStore } from '../../../src/monitor/store.ts';
+import { searchRefs } from '../../../src/email/provider.ts';
 import { messageKey, PASS_LIMIT, resolveInboxItem, syncMail, type SyncDeps } from '../../../src/monitor/sync.ts';
 import { ApplicationStore } from '../../../src/state/index.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
@@ -81,10 +82,10 @@ describe('syncMail', () => {
   it('records a message the lifecycle forbids without moving the status', async () => {
     const appId = await submitted(acmeTarget);
     box.deliver(
-      mail(GH, 'Acme: an update', 'We have decided to pursue other candidates.', '2026-12-13T08:00:00.000Z'),
+      mail('talent@acme.example', 'Acme: an update', 'We have decided to pursue other candidates.', '2026-12-13T08:00:00.000Z'),
       mail(GH, 'Interview invitation from Acme', '', '2026-12-13T09:00:00.000Z'),
     );
-    const report = await syncMail(deps());
+    const report = await syncMail(deps({ settings: { ...settings, companyDomains: { acme: ['acme.example'] } } }));
     expect(report.applied.map(({ class: kind, outcome }) => [kind, outcome])).toEqual([['rejected', 'moved'], ['interview', 'refused']]);
     expect(await status(appId)).toBe('rejected');
   });
@@ -154,10 +155,93 @@ describe('syncMail', () => {
     await syncMail(deps({ now: later }));
     expect(box.queries.map((query) => query.since)).toEqual([created - 86_400_000, Date.parse('2026-12-19T10:00:00.000Z')]);
     // A pass that hits the limit leaves the cursor where it was and says so.
-    box.deliver(...Array.from({ length: PASS_LIMIT }, (_, index) => mail(GH, 'Acme newsletter', '', new Date(Date.parse('2026-12-21T00:00:00.000Z') + index * 1000).toISOString())));
+    box.deliver(...Array.from({ length: PASS_LIMIT }, (_, index) => mail(GH, 'Acme newsletter', '', new Date(Date.parse('2026-12-21T12:00:00.000Z') + index * 1000).toISOString())));
     clock = new Date('2026-12-22T10:00:00.000Z');
     expect(await syncMail(deps({ now: later }))).toMatchObject({ truncated: true });
-    expect(await store.syncedThrough()).toBe('2026-12-21T10:00:00.000Z');
+    expect((await store.cursor()).syncedThrough).toBe('2026-12-21T10:00:00.000Z');
+  });
+
+  it('pages back through a window with more mail than one search returns, then moves the window on', async () => {
+    await submitted(acmeTarget);
+    const at = (index: number) => new Date(Date.parse('2026-12-13T08:00:00.000Z') + index * 1000).toISOString();
+    box.deliver(...Array.from({ length: PASS_LIMIT + 50 }, (_, index) => mail(GH, 'Acme newsletter', '', at(index))));
+    let clock = new Date('2026-12-13T10:00:00.000Z');
+    const later = () => clock;
+    expect(await syncMail(deps({ now: later }))).toMatchObject({ scanned: PASS_LIMIT, truncated: true });
+    // Newest first: the next pass asks only for mail older than the oldest one this pass reached.
+    expect((await store.cursor()).backlog).toEqual({ before: new Date(Date.parse(at(50)) + 1).toISOString(), startedAt: '2026-12-13T10:00:00.000Z' });
+    clock = new Date('2026-12-13T10:10:00.000Z');
+    expect(await syncMail(deps({ now: later }))).toMatchObject({ scanned: 50, truncated: false });
+    expect(box.queries.at(-1)?.before).toBe(Date.parse(at(50)) + 1);
+    // The backlog is done: the window moves on to when the first pass of it began.
+    const cursor = await store.cursor();
+    expect(cursor.backlog).toBeUndefined();
+    expect(cursor.syncedThrough).toBe('2026-12-13T10:00:00.000Z');
+    // The overlap with the last pass still holds more than one search returns, all of it seen: it reaches back past
+    // where that pass began, so no new backlog starts.
+    expect(await syncMail(deps({ now: later }))).toMatchObject({ scanned: 0 });
+    expect(box.queries.at(-1)?.before).toBeUndefined();
+    expect(await store.cursor()).toMatchObject({ syncedThrough: '2026-12-13T10:10:00.000Z' });
+    expect((await store.cursor()).backlog).toBeUndefined();
+  });
+
+  it('stops paging back when a cut-short search makes no progress', async () => {
+    await submitted(acmeTarget);
+    box.deliver(mail(GH, 'Acme newsletter', '', '2026-12-13T08:00:00.000Z'));
+    const search = box.search.bind(box);
+    box.search = async (query, ...rest) => searchRefs(await search(query, ...rest), true);
+    await syncMail(deps());
+    const { backlog } = await store.cursor();
+    expect(backlog?.before).toBe('2026-12-13T08:00:00.001Z');
+    // The same mail again, nothing older: give up the backlog rather than ask for it forever.
+    box.read = async () => [];
+    expect(await syncMail(deps())).toMatchObject({ truncated: true });
+    expect((await store.cursor()).backlog).toBeUndefined();
+  });
+
+  it('treats a search the provider cut short as truncated even with few refs', async () => {
+    await submitted(acmeTarget);
+    box.deliver(mail(GH, 'Thank you for applying to Acme', '', '2026-12-13T09:00:00.000Z'));
+    const search = box.search.bind(box);
+    // Outlook's local filter ran out of pages with mail left.
+    box.search = async (query, ...rest) => searchRefs(await search(query, ...rest), true);
+    expect(await syncMail(deps())).toMatchObject({ scanned: 1, truncated: true });
+    expect((await store.cursor()).syncedThrough).toBeUndefined();
+  });
+
+  it('searches a long domain list in chunks instead of dropping the rest', async () => {
+    await submitted(acmeTarget);
+    const many = Array.from({ length: 150 }, (_, index) => `employer${index}.example`);
+    box.deliver(mail('hr@employer140.example', 'Thank you for applying to Acme', '', '2026-12-13T09:00:00.000Z'));
+    const report = await syncMail(deps({ settings: { ...settings, atsSenderDomains: many } }));
+    expect(box.queries.map((query) => query.senderDomains?.length)).toEqual([100, 50]);
+    expect(report.scanned).toBe(1);
+  });
+
+  it('lets a message that keeps failing to read stop holding the window back after its tries', async () => {
+    await submitted(acmeTarget);
+    const broken = mail(GH, 'Acme', '', '2026-12-13T09:00:00.000Z');
+    box.deliver(broken);
+    box.failing.add(broken.ref);
+    for (let pass = 1; pass < MAX_READ_ATTEMPTS; pass += 1) {
+      expect(await syncMail(deps({ now }))).toMatchObject({ failed: 1 });
+      expect((await store.cursor()).syncedThrough).toBeUndefined();
+    }
+    expect((await store.cursor()).failures.get(`gmail:${broken.ref}`)).toBe(MAX_READ_ATTEMPTS - 1);
+    expect(await syncMail(deps({ now }))).toMatchObject({ failed: 1 });
+    expect((await store.cursor()).syncedThrough).toBe('2026-12-13T10:00:00.000Z');
+    // Readable again: it is handled and its count forgotten.
+    box.failing.clear();
+    expect(await syncMail(deps())).toMatchObject({ scanned: 1, failed: 0 });
+    expect((await store.cursor()).failures.size).toBe(0);
+  });
+
+  it('never applies a class read from part of a body: it waits in the inbox', async () => {
+    const appId = await submitted(acmeTarget);
+    box.deliver(mail(GH, 'Thank you for applying to Acme', 'We received a large number of applications and', '2026-12-13T09:00:00.000Z', { complete: false }));
+    expect(await syncMail(deps())).toMatchObject({ applied: [], inboxed: 1 });
+    expect(await status(appId)).toBe('submitted');
+    expect((await store.inbox()).map(({ reason, class: kind }) => [reason, kind])).toEqual([['ambiguous-class', 'confirmed']]);
   });
 
   it('keeps going when a stored job URL is damaged', async () => {

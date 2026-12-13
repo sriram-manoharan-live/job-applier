@@ -12,6 +12,9 @@ import { MAIL_CLASSES } from './classify.ts';
 export const MAX_SEEN = 5000;
 export const MAX_INBOX = 500;
 export const SUBJECT_KEPT = 200;
+/** Reads of one ref that may fail before it stops holding the search window back. */
+export const MAX_READ_ATTEMPTS = 3;
+const MAX_FAILURES = 200;
 const MIN_ID = 6;
 
 export const INBOX_REASONS = ['unmatched', 'unverified-sender', 'ambiguous-match', 'ambiguous-class'] as const;
@@ -41,9 +44,29 @@ const monitorFileSchema = z.strictObject({
   lastSyncAt: timestamp.optional(),
   /** When the last complete pass started: later passes only search from shortly before it. */
   syncedThrough: timestamp.optional(),
+  /**
+   * A window with more mail than one pass reads, being paged back through: the next pass searches mail before
+   * `before`. `startedAt` is when the first of those passes began; once the backlog is done, it becomes `syncedThrough`.
+   */
+  backlog: z.strictObject({ before: timestamp, startedAt: timestamp }).optional(),
+  /** Refs whose reads failed, with how many times. */
+  failures: z.array(z.strictObject({ ref: z.string().min(1).max(520), count: z.number().int().min(1) })).max(MAX_FAILURES).optional(),
 });
 
 export type InboxItem = z.infer<typeof inboxItemSchema>;
+export type Backlog = { before: string; startedAt: string };
+
+/** How a pass moves the search window on. */
+export interface PassCursor {
+  /** Set when the pass saw everything in the window. */
+  syncedThrough?: string;
+  /** The backlog still to page through; `null` clears it. */
+  backlog?: Backlog | null;
+  /** Keys (`seenKey` of the ref) whose read failed in this pass. */
+  failed?: readonly string[];
+  /** Keys read in this pass: their failure counts are forgotten. */
+  read?: readonly string[];
+}
 type MonitorFile = z.infer<typeof monitorFileSchema>;
 
 /** The inbox ID of a message: stable across passes, so a message is never listed twice. */
@@ -85,12 +108,18 @@ export class MonitorStore {
     return (await this.read()).lastSyncAt;
   }
 
-  async syncedThrough(): Promise<string | undefined> {
-    return (await this.read()).syncedThrough;
+  /** Where the next pass searches from, any backlog being paged through, and how often each ref's read failed. */
+  async cursor(): Promise<{ syncedThrough?: string; backlog?: Backlog; failures: ReadonlyMap<string, number> }> {
+    const { syncedThrough, backlog, failures = [] } = await this.read();
+    return {
+      ...(syncedThrough === undefined ? {} : { syncedThrough }),
+      ...(backlog === undefined ? {} : { backlog }),
+      failures: new Map(failures.map((entry) => [entry.ref, entry.count])),
+    };
   }
 
-  /** One pass's result: handled keys, new inbox items, when the pass ran, and (when it was complete) when it began. */
-  async record(seen: readonly string[], items: readonly InboxItem[], syncedThrough?: string): Promise<void> {
+  /** One pass's result: handled keys, new inbox items, when the pass ran, and how the window moves on. */
+  async record(seen: readonly string[], items: readonly InboxItem[], cursor: PassCursor = {}): Promise<void> {
     await this.update((file) => {
       const known = new Set(file.seen);
       file.seen.push(...seen.filter((key) => !known.has(key)));
@@ -99,7 +128,14 @@ export class MonitorStore {
       file.inbox.push(...items.filter((item) => !listed.has(item.id)));
       file.inbox = file.inbox.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt)).slice(-MAX_INBOX);
       file.lastSyncAt = this.now().toISOString();
-      if (syncedThrough !== undefined) file.syncedThrough = syncedThrough;
+      if (cursor.syncedThrough !== undefined) file.syncedThrough = cursor.syncedThrough;
+      if (cursor.backlog === null) delete file.backlog;
+      else if (cursor.backlog !== undefined) file.backlog = cursor.backlog;
+      const failures = new Map((file.failures ?? []).map((entry) => [entry.ref, entry.count]));
+      for (const key of cursor.read ?? []) failures.delete(key);
+      for (const key of cursor.failed ?? []) failures.set(key, (failures.get(key) ?? 0) + 1);
+      if (failures.size > 0) file.failures = [...failures].map(([ref, count]) => ({ ref, count })).slice(-MAX_FAILURES);
+      else delete file.failures;
     });
   }
 

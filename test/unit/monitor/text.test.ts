@@ -23,6 +23,19 @@ describe('plainText', () => {
     expect(plainText(`Visible.${hidden} Still visible.`)).toBe('Visible. Still visible.');
   });
 
+  it('keeps text a responsive template sizes again inside a zero-size wrapper', () => {
+    // MJML and hybrid layouts put font-size:0 on the wrapper and a real size on the text.
+    const mjml = '<td style="font-size:0px;padding:10px 25px"><div style="font-size:13px">Unfortunately, we will not be moving forward.</div></td>';
+    expect(plainText(mjml)).toBe('Unfortunately, we will not be moving forward.');
+    // Text left at the wrapper's zero size, or inside a child without its own size, stays hidden.
+    expect(plainText('<div style="font-size:0">offer letter<span>more <b>offer</b></span><p style="font-size:inherit">x</p></div>shown')).toBe('shown');
+    expect(plainText('<div style="font-size:14px">a<span style="font-size:0.0em">offer letter</span>b</div>')).toBe('ab');
+  });
+
+  it('folds typographic apostrophes and quotes, raw or as entities, into plain ones', () => {
+    expect(plainText('we won\u2019t be moving forward, we\u02bcve &rsquo;x&lsquo; &#8217; &ldquo;y&rdquo; \u201cz\u201d')).toBe(`we won't be moving forward, we've 'x' ' "y" "z"`);
+  });
+
   it('drops everything after a comment that never closes', () => {
     expect(plainText('Visible.<!-- offer letter <p>more')).toBe('Visible.');
   });
