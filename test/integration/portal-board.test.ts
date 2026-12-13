@@ -376,7 +376,7 @@ describe('portal board', () => {
     await away.page.evaluate('new Promise((resolve) => setTimeout(resolve, 200))');
     expect(await away.page.locator('#action-status').textContent()).toBe(''); // not announced on another application
     expect(await away.page.locator('#detail-heading').textContent()).toMatch(/^Globex/);
-    expect(await away.page.getByText('Initech').count()).toBe(0);
+    expect(await away.page.locator('#detail').getByText('Initech').count()).toBe(0); // (the hidden board may still hold its card)
 
     // Back to the board: the card moves to its new column once the list is reloaded.
     const back = await openBoard();
