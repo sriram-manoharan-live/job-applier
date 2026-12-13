@@ -86,4 +86,12 @@ describe('apply through the engine with the real Workday driver', () => {
     expect(run.code).toBe(10);
     expect(run.result).toMatchObject({ status: 'needs-input', step: 'my-information' });
   });
+
+  it('stops at the signed-out account wall as blocked:account-required, with nothing submitted', async () => {
+    const run = await apply(url('?step=account'));
+    expect(run.code).toBe(20);
+    expect(run.result).toMatchObject({ status: 'blocked', blocked: { reason: 'account-required' } });
+    expect(run.state).toMatchObject({ completedSteps: [] });
+    expect(run.stderr).toContain('Workday needs a candidate account');
+  });
 });
