@@ -92,16 +92,26 @@ export async function readAnswersFile(filePath: string, questions: PendingQuesti
   } catch {
     throw new AnswerError('The answers file is not valid JSON');
   }
+  return checkAnswers(data, questions);
+}
+
+/**
+ * Question keys to answers, from a file or the portal: every one must be a pending question, and every pending
+ * question is checked (a required one left out fails). All of it is checked before any of it is used.
+ */
+export async function checkAnswers(
+  data: unknown, questions: PendingQuestion[], label = 'The answers file',
+): Promise<Answer[]> {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-    throw new AnswerError('The answers file must be a JSON object of question keys to answers');
+    throw new AnswerError(`${label} must be a JSON object of question keys to answers`);
   }
   const pending = new Map(questions.map((question) => [normalizeQuestionKey(question.key), question]));
   const given = new Map<string, unknown>();
   for (const [name, raw] of Object.entries(data)) {
     const key = normalizeQuestionKey(name);
     // The name is not echoed: a mistyped file can have a value where a key belongs.
-    if (!pending.has(key)) throw new AnswerError('The answers file has a key that is not a pending question');
-    if (given.has(key)) throw new AnswerError(`The answers file answers "${key}" twice`);
+    if (!pending.has(key)) throw new AnswerError(`${label} has a key that is not a pending question`);
+    if (given.has(key)) throw new AnswerError(`${label} answers "${key}" twice`);
     given.set(key, raw);
   }
   const answers: Answer[] = [];

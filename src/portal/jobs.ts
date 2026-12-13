@@ -1,0 +1,88 @@
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { HttpError } from './http.ts';
+
+export interface Job {
+  appId: string;
+  state: 'running' | 'finished';
+  /** The CLI result's status once it has finished (`review`, `needs-input`, …); never its output text. */
+  status?: string;
+  exitCode?: number;
+}
+
+/** The part of a child process the runner uses. */
+export interface ChildLike {
+  stdout: NodeJS.ReadableStream | null;
+  once(event: 'close', listener: (code: number | null) => void): unknown;
+  once(event: 'error', listener: (error: Error) => void): unknown;
+}
+
+export type Spawner = (command: string, args: string[]) => ChildLike;
+
+/** The CLI entry point, run by the same Node binary as the portal. */
+export const CLI = fileURLToPath(new URL('../../bin/apply.ts', import.meta.url));
+
+const MAX_OUTPUT = 64 * 1024;
+
+const defaultSpawn: Spawner = (command, args) =>
+  spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+
+/** The status field of the CLI's `--json` result line, if it printed one. */
+function resultStatus(output: string): string | undefined {
+  try {
+    const status = (JSON.parse(output.trim().split('\n').at(-1)!) as { status?: unknown }).status;
+    return typeof status === 'string' ? status : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Runs `apply <args>` in a child process, one at a time (a run drives a browser, R19). The child takes the
+ * application lock and records the outcome in the tracker itself; the portal only reports where it stands.
+ */
+export class JobRunner {
+  current: Job | undefined;
+  private readonly command: string;
+  private readonly prefix: string[];
+  private readonly spawner: Spawner;
+
+  constructor(options: { command?: string; prefix?: string[]; spawn?: Spawner } = {}) {
+    this.command = options.command ?? process.execPath;
+    this.prefix = options.prefix ?? ['--disable-warning=ExperimentalWarning', CLI];
+    this.spawner = options.spawn ?? defaultSpawn;
+  }
+
+  get busy(): boolean {
+    return this.current?.state === 'running';
+  }
+
+  /** Starts the job; `done` runs once it has ended, however it ended. */
+  start(appId: string, args: string[], done: () => Promise<void> = async () => undefined): Job {
+    if (this.busy) throw new HttpError(409, 'Another application is already running');
+    const job: Job = { appId, state: 'running' };
+    this.current = job;
+    let output = '';
+    let ended = false;
+    const finish = (exitCode: number) => {
+      if (ended) return;
+      ended = true;
+      job.state = 'finished';
+      job.exitCode = exitCode;
+      const status = resultStatus(output);
+      if (status !== undefined) job.status = status;
+      void done().catch(() => undefined);
+    };
+    try {
+      const child = this.spawner(this.command, [...this.prefix, ...args]);
+      child.stdout?.on('data', (chunk: Buffer) => {
+        if (output.length < MAX_OUTPUT) output += chunk.toString('utf8');
+      });
+      child.once('error', () => finish(1));
+      child.once('close', (code) => finish(code ?? 1));
+    } catch {
+      finish(1);
+    }
+    return job;
+  }
+}

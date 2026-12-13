@@ -11,8 +11,8 @@ import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from '
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands\n  show <appId>           One application with its timeline\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
-const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'list', 'mark', 'show']);
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands\n  show <appId>           One application with its timeline\n  portal [--no-open]     Open the local portal (loopback only) until Ctrl-C\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
+const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'list', 'mark', 'show', 'portal']);
 const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture', 'show']);
 
 export interface MainDependencies {
@@ -40,6 +40,7 @@ function parse(argv: string[]) {
       'job-id': { type: 'string' },
       status: { type: 'string' },
       note: { type: 'string' },
+      'no-open': { type: 'boolean' },
     },
     allowPositionals: true,
     strict: true,
@@ -75,6 +76,8 @@ function validateCommand(
   if (options.status !== undefined && name !== 'list') throw new Error('--status is only valid with list');
   if (options.note !== undefined && name !== 'mark') throw new Error('--note is only valid with mark');
   if (name === 'list' && args.length) throw new Error('list does not accept positional arguments');
+  if (options['no-open'] !== undefined && name !== 'portal') throw new Error('--no-open is only valid with portal');
+  if (name === 'portal' && args.length) throw new Error('portal does not accept positional arguments');
   if (name === 'mark' && args.length !== 2) throw new Error('mark requires an appId and a status');
   if (name === 'status' && args.length > 1) throw new Error('status accepts at most one appId');
   if (name === 'prune') {

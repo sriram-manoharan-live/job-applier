@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { checkAnswer, readAnswersFile } from '../../../src/engine/answers.ts';
+import { checkAnswer, checkAnswers, readAnswersFile } from '../../../src/engine/answers.ts';
 import type { PendingQuestion } from '../../../src/types.ts';
 
 let directory: string;
@@ -88,5 +88,19 @@ describe('readAnswersFile', () => {
 
   it('reports an unreadable file', async () => {
     await expect(readAnswersFile(path.join(directory, 'none'), questions)).rejects.toThrow('Cannot read');
+  });
+});
+
+describe('checkAnswers', () => {
+  const pending = [q('text', { key: 'Years' }), q('text', { key: 'Optional', required: false })];
+
+  it('checks an object of answers against the pending questions, as the portal sends them', async () => {
+    expect(await checkAnswers({ years: ' 3 ' }, pending, 'The answers')).toEqual([{ key: 'Years', value: '3' }]);
+  });
+
+  it('names its source in refusals', async () => {
+    await expect(checkAnswers([], pending, 'The answers')).rejects.toThrow('The answers must be a JSON object');
+    await expect(checkAnswers({ other: 'x' }, pending, 'The answers')).rejects.toThrow('The answers has a key that is not a pending question');
+    await expect(checkAnswers({ Years: '1', years: '2' }, pending)).rejects.toThrow('The answers file answers "years" twice');
   });
 });

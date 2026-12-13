@@ -30,6 +30,7 @@ export default defineConfig({
       // shim) is outside `include`; it is exercised by test/integration/bin.test.ts.
       exclude: [
         'src/**/page-scripts/**', // runs in the browser, not in Node
+        'src/portal/public/**', // the portal page's own script, run by the browser (UI tests: SRI-72)
       ],
       reporter: ['text', 'json-summary'],
       thresholds: { perFile: true, 100: true },
