@@ -71,6 +71,7 @@ function entryFrom(state: ApplicationState): TrackerEntry {
     appId, ats, company: expectedCompany(target).trim().slice(0, MAX_TEXT) || ats, title: null, jobUrl: jobUrl(target.applyUrl),
     status: 'draft', createdAt, updatedAt: createdAt,
     events: [{ type: 'created', at: createdAt, source: 'cli', status: 'draft' }],
+    ...(state.role && { role: state.role }),
   };
   if (lastResult) {
     entry.status = (state.finished ? 'submitted' : statusForOutcome(lastResult)) ?? 'draft';
@@ -137,6 +138,9 @@ export class Tracker {
       const entry = file.applications.find((known) => known.appId === state.appId);
       // Not tracked yet: the entry made from the state already ends with this result.
       if (!entry) return ensure(file, state);
+      // The role the latest run used.
+      if (state.role) entry.role = state.role;
+      else delete entry.role;
       const next = statusForOutcome(lastResult);
       if (next && next !== entry.status && (canTransition(entry.status, next) || sentAfterWithdrawing(entry, next))) {
         entry.status = next;

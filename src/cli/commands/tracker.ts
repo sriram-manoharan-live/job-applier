@@ -14,7 +14,7 @@ const withRecovery = (tracker: Tracker, message: string): string =>
   [tracker.recovered && `Note: ${tracker.recovered}`, message].filter(Boolean).join('\n');
 
 function row(entry: TrackerEntry): string {
-  return [entry.appId.slice(0, ID_WIDTH), entry.status.padEnd(17), entry.company, entry.title ?? '-', entry.updatedAt].join('  ');
+  return [entry.appId.slice(0, ID_WIDTH), entry.status.padEnd(17), entry.company, entry.title ?? '-', entry.updatedAt, ...(entry.role ? [`[${entry.role}]`] : [])].join('  ');
 }
 
 function timeline(entry: TrackerEntry): string {
@@ -24,13 +24,14 @@ function timeline(entry: TrackerEntry): string {
     `${entry.company}  ${entry.title ?? '(no title)'}  ${entry.status}`,
     `${entry.ats} ${entry.jobUrl ?? '(no job URL)'}`,
     `ID ${entry.appId}`,
+    ...(entry.role ? [`Role ${entry.role}`] : []),
     'Timeline:',
     ...events,
   ].join('\n');
 }
 
-const summary = ({ appId, ats, company, title, jobUrl, status, createdAt, updatedAt }: TrackerEntry) =>
-  ({ appId, ats, company, title, jobUrl, status, createdAt, updatedAt });
+const summary = ({ appId, ats, company, title, jobUrl, status, role, createdAt, updatedAt }: TrackerEntry) =>
+  ({ appId, ats, company, title, jobUrl, status, ...(role && { role }), createdAt, updatedAt });
 
 function open({ home = () => ensureHome(resolveHomeRoot()), now }: TrackerCommandDeps) {
   return async () => new Tracker(await home(), now ? { now } : {});

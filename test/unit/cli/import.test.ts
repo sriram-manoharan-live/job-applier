@@ -12,6 +12,7 @@ import { ensureHome, type HomePaths } from '../../../src/home/layout.ts';
 import { importsDir, readProposal } from '../../../src/importer/index.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
+import { fileSource } from '../../../src/profile/index.ts';
 
 const FULL = path.join(fileURLToPath(new URL('../../fixtures/linkedin/', import.meta.url)), 'full');
 let home: HomePaths;
@@ -156,7 +157,7 @@ describe('apply import linkedin', () => {
     vi.stubEnv('JOB_APPLIER_HOME', home.root);
     const handler = createImportCommand();
     const outcome = await handler({
-      command: 'import', args: ['prune'], options: {}, mode: 'dry-run', profilePath, profile: {} as never,
+      command: 'import', args: ['prune'], options: {}, mode: 'dry-run', profileSource: fileSource(profilePath), role: null, profile: {} as never,
       io: { input: new PassThrough(), output: { write: () => true }, isTTY: false }, protect: () => undefined,
     });
     expect(outcome.step).toBe('import-prune');

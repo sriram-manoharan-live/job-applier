@@ -63,10 +63,14 @@ export function questionsForm(appId, questions, resume) {
   return form;
 }
 
+const JOB_NAMES = { refill: 'Re-fill', apply: 'Application run', resume: 'Resume' };
+
 function describeJob(current) {
-  const what = current.kind === 'refill' ? 'Re-fill' : 'Resume';
-  if (current.state === 'running') return `${what} running for ${current.appId.slice(0, 8)}…`;
-  return `${what} finished for ${current.appId.slice(0, 8)}: ${current.status ?? `exit code ${current.exitCode}`}`;
+  const what = JOB_NAMES[current.kind] ?? 'Resume';
+  // A new application has no ID until its run names it.
+  const which = current.appId ? current.appId.slice(0, 8) : 'the new application';
+  if (current.state === 'running') return `${what} running for ${which}…`;
+  return `${what} finished for ${which}: ${current.status ?? `exit code ${current.exitCode}`}`;
 }
 
 /** Shows the running job's status in `node`, polling until it ends. Shows a job started before the page was opened. */

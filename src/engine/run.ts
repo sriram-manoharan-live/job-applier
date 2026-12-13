@@ -39,6 +39,8 @@ export interface RunOptions {
   profile: LoadedProfile;
   /** Continue the stored application, keeping its progress, instead of starting over. */
   resume?: boolean;
+  /** The role profile `profile` was built from (R55), recorded with the application; absent for a single file. */
+  role?: string | null;
   /** The terminal, for the submission prompt in the review window's own process. */
   io?: CommandIo;
 }
@@ -285,7 +287,7 @@ async function openApplication(current: Run): Promise<Application> {
     };
     state = await store.update(appId, { pendingQuestions: [], lastResult: null, session });
   } else {
-    const input = { target, mode: options.mode, currentStep: 'start', profileFingerprint };
+    const input = { target, mode: options.mode, currentStep: 'start', profileFingerprint, ...(options.role && { role: options.role }) };
     if (await store.load(appId)) await store.restart(appId, input);
     else await store.create(input);
     state = await store.update(appId, { session });

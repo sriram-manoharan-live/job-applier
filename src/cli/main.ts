@@ -1,6 +1,10 @@
 import { parseArgs } from 'node:util';
-import { isDryRun, loadProfile, defaultProfilePath } from '../profile/index.ts';
-import type { LoadedProfile } from '../profile/index.ts';
+import {
+  defaultRole, fileSource, isDryRun, isRoleSlug, loadFromSource, migrateLegacyProfile, roleSource, sourceRole,
+} from '../profile/index.ts';
+import type { LoadedProfile, ProfileSource } from '../profile/index.ts';
+import { homePaths, resolveHomeRoot } from '../home/layout.ts';
+import { ApplicationStore } from '../state/index.ts';
 import { stringLeaves } from '../log/index.ts';
 import { createRedactor } from '../log/redact.ts';
 import { formatVersion } from '../version.ts';
@@ -9,18 +13,31 @@ import { commandRegistry } from './commands/index.ts';
 import { parseOlderThan } from './commands/prune.ts';
 import { IMPORT_USAGE, validImportArgs } from './commands/import.ts';
 import { MAIL_USAGE, validMailArgs } from './commands/mail.ts';
+import { profileCommand, validProfileArgs } from './commands/profile.ts';
 import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from './commands/types.ts';
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands\n  show <appId>           One application with its timeline\n  portal [--no-open]     Open the local portal (loopback only) until Ctrl-C\n  import linkedin <export.zip|folder>  Add your applied jobs and propose profile changes from your own LinkedIn data export\n                         (--accept all|<ids> applies changes without asking, --copy keeps a copy in the imports folder, --no-applications skips the jobs)\n  import prune           Delete the proposal and copies kept under ~/.job-applier/imports\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n  mail status            Show which mailbox verification codes are read from\n  mail connect gmail|outlook  Read codes from Gmail (Orca) or Outlook (device-code sign-in, read-only)\n  mail sync | mail watch Update tracked applications from ATS and employer mail (once / every 10 minutes)\n  mail inbox             Messages the monitor could not place; then mail confirm <id>,\n                         mail assign <id> <appId> [status] or mail dismiss <id>\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
-const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'list', 'mark', 'show', 'mail', 'portal', 'import']);
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands\n  show <appId>           One application with its timeline\n  portal [--no-open]     Open the local portal (loopback only) until Ctrl-C\n  import linkedin <export.zip|folder>  Add your applied jobs and propose profile changes from your own LinkedIn data export\n                         (--accept all|<ids> applies changes without asking, --copy keeps a copy in the imports folder, --no-applications skips the jobs)\n  import prune           Delete the proposal and copies kept under ~/.job-applier/imports\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n  mail status            Show which mailbox verification codes are read from\n  mail connect gmail|outlook  Read codes from Gmail (Orca) or Outlook (device-code sign-in, read-only)\n  mail sync | mail watch Update tracked applications from ATS and employer mail (once / every 10 minutes)\n  mail inbox             Messages the monitor could not place; then mail confirm <id>,\n                         mail assign <id> <appId> [status] or mail dismiss <id>\n  profile list|create <name>|copy <from> <to>|rename <from> <to>|delete <role>|default <role>\n                         Manage role profiles (a shared base plus one profile per kind of role)\n\nOptions: --role <role> (the role profile to use; default: config defaultRole)\n         --profile <path> (one profile file instead of role profiles) --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
+const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'list', 'mark', 'show', 'mail', 'portal', 'import', 'profile']);
 
+/** The commands that run with a profile and so can be given a role. */
+const ROLE_COMMANDS = new Set(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture', 'portal', 'import']);
 const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture', 'show']);
+
+export interface SourceRequest {
+  /** `--role`. */
+  role?: string | undefined;
+  /** The application the command is about, whose stored role is used when `--role` is not given. */
+  appId?: string | undefined;
+}
 
 export interface MainDependencies {
   start?: () => Promise<unknown>;
-  load?: (profilePath: string) => Promise<LoadedProfile>;
+  load?: (source: ProfileSource) => Promise<LoadedProfile>;
+  /** Where the profile comes from when `--profile` does not say. */
+  source?: (request: SourceRequest) => Promise<ProfileSource>;
+  profileCommand?: (args: string[]) => Promise<CommandOutcome>;
   registry?: Partial<Record<keyof typeof commandRegistry, CommandHandler>>;
   version?: () => string;
   io?: Pick<CommandIo, 'input' | 'isTTY'>;
@@ -37,6 +54,7 @@ function parse(argv: string[]) {
       headless: { type: 'boolean' },
       once: { type: 'boolean' },
       profile: { type: 'string' },
+      role: { type: 'string' },
       'older-than': { type: 'string' },
       answers: { type: 'string' },
       company: { type: 'string' },
@@ -53,18 +71,20 @@ function parse(argv: string[]) {
   });
 }
 
-function selectCommand(positionals: string[]): { name: keyof typeof commandRegistry; args: string[] } {
+type CommandName = keyof typeof commandRegistry | 'profile';
+
+function selectCommand(positionals: string[]): { name: CommandName; args: string[] } {
   if (!positionals.length) throw new Error('a command or URL is required');
   const first = positionals[0]!;
   if (COMMANDS.has(first)) {
-    return { name: first as keyof typeof commandRegistry, args: positionals.slice(1) };
+    return { name: first as CommandName, args: positionals.slice(1) };
   }
   // The executable itself is `apply`, so a bare first positional is the URL shorthand.
   return { name: 'apply', args: positionals };
 }
 
 function validateCommand(
-  name: keyof typeof commandRegistry, args: string[], options: ReturnType<typeof parse>['values'],
+  name: CommandName, args: string[], options: ReturnType<typeof parse>['values'],
 ): void {
   const { once, answers, company, 'job-id': jobId, 'older-than': olderThan } = options;
   if (once && name !== 'capture') throw new Error('--once is only valid with capture');
@@ -81,6 +101,15 @@ function validateCommand(
     throw new Error('capture requires exactly one http(s) URL');
   if (options.status !== undefined && name !== 'list') throw new Error('--status is only valid with list');
   if (options.note !== undefined && name !== 'mark') throw new Error('--note is only valid with mark');
+  if (options.role !== undefined) {
+    if (!ROLE_COMMANDS.has(name)) throw new Error(`--role is not valid with ${name}`);
+    if (options.profile !== undefined) throw new Error('--role and --profile cannot be used together');
+    if (!isRoleSlug(options.role)) throw new Error('--role takes a role name: lowercase letters, digits and dashes');
+  }
+  if (name === 'profile') {
+    if (!validProfileArgs(args)) throw new Error('profile requires list, create <name>, copy <from> <to>, rename <from> <to>, delete <role> or default <role>');
+    if (options.profile !== undefined) throw new Error('--profile is not used by profile: it manages role profiles');
+  }
   if (name === 'list' && args.length) throw new Error('list does not accept positional arguments');
   if (options['no-open'] !== undefined && name !== 'portal') throw new Error('--no-open is only valid with portal');
   if (name === 'portal' && args.length) throw new Error('portal does not accept positional arguments');
@@ -96,6 +125,23 @@ function validateCommand(
     if (parseOlderThan(olderThan) === undefined)
       throw new Error('prune requires --older-than <d>');
   } else if (olderThan !== undefined) throw new Error('--older-than is only valid with prune');
+}
+
+/**
+ * The role profile to use without `--profile`: `--role`, else the role the application was filled with, else the
+ * default role. A single `profile.json` from before roles is migrated first; one that is not valid stays in use,
+ * so its errors are reported as before.
+ */
+export async function selectSource(request: SourceRequest, home: string = resolveHomeRoot()): Promise<ProfileSource> {
+  const migration = await migrateLegacyProfile(home);
+  if (migration.status === 'invalid') {
+    if (request.role !== undefined) throw new Error('profile.json is not valid, so it has no roles yet: fix it first');
+    return fileSource(migration.legacy);
+  }
+  if (request.role !== undefined) return roleSource(home, request.role);
+  const stored = request.appId === undefined ? undefined
+    : await new ApplicationStore(homePaths(home)).load(request.appId).catch(() => undefined);
+  return roleSource(home, stored?.role ?? await defaultRole(home));
 }
 
 function resultFor(outcome: CommandOutcome, mode: CommandContext['mode']): CliResult {
@@ -116,6 +162,7 @@ function resultFor(outcome: CommandOutcome, mode: CommandContext['mode']): CliRe
   if (outcome.mail !== undefined) result.mail = outcome.mail;
   if (outcome.tracked !== undefined) result.tracked = outcome.tracked;
   if (outcome.trackedApplication !== undefined) result.trackedApplication = outcome.trackedApplication;
+  if (outcome.roles !== undefined) result.roles = outcome.roles;
   if (outcome.mailSync !== undefined) result.mailSync = outcome.mailSync;
   if (outcome.inbox !== undefined) result.inbox = outcome.inbox;
   return result;
@@ -140,32 +187,43 @@ export async function main(
 
     const selected = selectCommand(parsed.positionals);
     validateCommand(selected.name, selected.args, parsed.values);
-    const profilePath = parsed.values.profile ?? defaultProfilePath();
-    sensitiveValues = [profilePath, ...(parsed.values.answers ? [parsed.values.answers] : [])];
-    redactor = createRedactor(sensitiveValues);
-    const profile = await (deps.load ?? loadProfile)(profilePath);
-    sensitiveValues.push(...stringLeaves(profile));
-    redactor = createRedactor(sensitiveValues);
-    // A dummy profile is unconditionally dry-run, including when --live is supplied.
-    mode = isDryRun(profile) ? 'dry-run' : parsed.values.live ? 'live' : 'dry-run';
-    const handler = deps.registry?.[selected.name] ?? commandRegistry[selected.name];
-    const context: CommandContext = {
-      command: selected.name,
-      args: selected.args,
-      options: { ...parsed.values, 'older-than': parsed.values['older-than'] },
-      mode,
-      profilePath,
-      profile,
-      io: {
-        ...(deps.io ?? { input: process.stdin, isTTY: process.stdin.isTTY === true }),
-        output: err,
-      },
-      protect: (values) => {
-        sensitiveValues.push(...values);
-        redactor = createRedactor(sensitiveValues);
-      },
-    };
-    const outcome = await handler(context);
+    let outcome: CommandOutcome;
+    if (selected.name === 'profile') {
+      outcome = await (deps.profileCommand ?? profileCommand)(selected.args);
+    } else {
+      const source = parsed.values.profile !== undefined
+        ? fileSource(parsed.values.profile)
+        : await (deps.source ?? selectSource)({ role: parsed.values.role, appId: selected.args[0] });
+      // The path as given and as resolved: either can appear in a message, and either can hold the user's name.
+      sensitiveValues = [
+        ...(source.kind === 'file' ? [source.path] : []), ...[parsed.values.profile, parsed.values.answers].filter((value) => value !== undefined),
+      ];
+      redactor = createRedactor(sensitiveValues);
+      const profile = await (deps.load ?? loadFromSource)(source);
+      sensitiveValues.push(...stringLeaves(profile));
+      redactor = createRedactor(sensitiveValues);
+      // A dummy profile (any dummy part of a role profile) is unconditionally dry-run, including when --live is supplied.
+      mode = isDryRun(profile) ? 'dry-run' : parsed.values.live ? 'live' : 'dry-run';
+      const handler = deps.registry?.[selected.name as keyof typeof commandRegistry] ?? commandRegistry[selected.name as keyof typeof commandRegistry];
+      const context: CommandContext = {
+        command: selected.name,
+        args: selected.args,
+        options: { ...parsed.values, 'older-than': parsed.values['older-than'] },
+        mode,
+        profileSource: source,
+        role: sourceRole(source),
+        profile,
+        io: {
+          ...(deps.io ?? { input: process.stdin, isTTY: process.stdin.isTTY === true }),
+          output: err,
+        },
+        protect: (values) => {
+          sensitiveValues.push(...values);
+          redactor = createRedactor(sensitiveValues);
+        },
+      };
+      outcome = await handler(context);
+    }
     const result = redactResult(resultFor(outcome, mode), redactor.text, sensitiveValues);
     if (json) out.write(`${JSON.stringify(result)}\n`);
     if (outcome.message) err.write(`${redactText(outcome.message, redactor.text, sensitiveValues)}\n`);

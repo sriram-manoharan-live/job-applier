@@ -7,6 +7,7 @@ import { importLinkedIn, readProposal, saveProposal } from '../../../src/importe
 import { createLogger, memorySink, stringLeaves } from '../../../src/log/index.ts';
 import { startPortal, type Portal } from '../../../src/portal/index.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
+import { fileSource, profileStore } from '../../../src/profile/index.ts';
 import { call, seedHome, signIn, type Seeded } from './helpers.ts';
 
 // The profile changes an import proposes are shown and accepted in the portal (R42).
@@ -23,9 +24,9 @@ afterEach(async () => {
 async function open(options: { imported?: boolean } = {}) {
   seeded = await seedHome();
   const log = memorySink();
-  if (options.imported !== false) await importLinkedIn({ home: seeded.home, profilePath: seeded.profilePath, source: FULL });
+  if (options.imported !== false) await importLinkedIn({ home: seeded.home, profile: profileStore(fileSource(seeded.profilePath)), source: FULL });
   portal = await startPortal({
-    home: seeded.home, profilePath: seeded.profilePath, mode: 'dry-run', token: 'import-test-token-0123456789abcdefghijklmn',
+    home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: 'dry-run', token: 'import-test-token-0123456789abcdefghijklmn',
     logger: createLogger({ sink: log, sensitiveValues: stringLeaves(syntheticProfile()) }),
   });
   return { log, session: await signIn(portal.url) };
@@ -38,7 +39,7 @@ describe('GET /api/import/linkedin', () => {
   it('is empty before an import, and lists the proposed changes after one', async () => {
     const { session } = await open({ imported: false });
     expect(await proposal(session)).toBeNull();
-    await importLinkedIn({ home: seeded.home, profilePath: seeded.profilePath, source: FULL });
+    await importLinkedIn({ home: seeded.home, profile: profileStore(fileSource(seeded.profilePath)), source: FULL });
     const found = await proposal(session);
     expect(found!.changes.length).toBeGreaterThan(5);
     expect(found).toMatchObject({ applications: { added: 2, duplicates: 1, savedJobs: 1 } });

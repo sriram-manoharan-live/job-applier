@@ -296,6 +296,22 @@ td {
   padding-left: 1.25rem;
 }
 
+/* Role profiles (R55): the role on a card, the role pickers and where an answer is kept. */
+.role {
+  display: block;
+  font-size: 0.85em;
+}
+
+.role-picker,
+.note {
+  margin: 0.5rem 0;
+}
+
+.answer .scope {
+  margin: 0 0.5rem;
+  font-size: 0.85em;
+  font-style: italic;
+}
 #linkedin-import { border: 1px solid var(--border, #bbb); border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 1rem; }
 #linkedin-import .changes { list-style: none; padding: 0; }
 #linkedin-import .changes li { display: flex; gap: 0.5rem; align-items: baseline; margin: 0.25rem 0; }

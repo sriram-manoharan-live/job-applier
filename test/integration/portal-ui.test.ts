@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON files are asserted on loosely */
 import { spawn } from 'node:child_process';
+import { fileSource } from '../../src/profile/index.ts';
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -50,7 +51,7 @@ async function openPortal(options: {
   const spawner = vi.fn<Spawner>(() => child.child);
   const log = memorySink();
   portal = await startPortal({
-    home: seeded.home, profilePath: seeded.profilePath, mode: 'dry-run', headless: true,
+    home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: 'dry-run', headless: true,
     runner: options.runner ?? new JobRunner({ spawn: spawner }), logger: createLogger({ sink: log }),
   });
   const page = await newPage({ baseURL: portal.origin });
@@ -279,7 +280,7 @@ describe('pending questions and Resume against the fixture ATS', () => {
       }),
     });
     const log = memorySink();
-    portal = await startPortal({ home: seeded.home, profilePath: seeded.profilePath, mode: 'dry-run', headless: true, runner, logger: createLogger({ sink: log }) });
+    portal = await startPortal({ home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: 'dry-run', headless: true, runner, logger: createLogger({ sink: log }) });
     const page = await newPage({ baseURL: portal.origin });
     await page.goto(portal.url);
     await page.getByText(/tracked application/).waitFor();

@@ -20,6 +20,7 @@ export const ASSETS: Readonly<Record<string, { file: string; type: string; strip
   '/profile-form.js': { file: 'profile-form.js', type: 'text/javascript; charset=utf-8' },
   '/import.js': { file: 'import.js', type: 'text/javascript; charset=utf-8' },
   '/answers.js': { file: 'answers.js', type: 'text/javascript; charset=utf-8' },
+  '/apply.js': { file: 'apply.js', type: 'text/javascript; charset=utf-8' },
 };
 
 export async function readAsset(pathname: string): Promise<{ body: Buffer; type: string } | undefined> {

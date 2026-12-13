@@ -26,6 +26,7 @@ interface CreateApplication {
   mode: RunMode;
   profileFingerprint: string;
   currentStep: string;
+  role?: string;
 }
 
 export class InvalidApplicationState extends Error {}
@@ -119,6 +120,8 @@ export class ApplicationStore {
     assertSameTarget(state, input.target);
     return this.write({
       ...state, ...input, ...noProgress(),
+      // The run that restarts it says which role it uses now; none for a single-file profile.
+      role: input.role,
       session: undefined, updatedAt: this.touch(state),
     });
   }

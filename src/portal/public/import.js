@@ -4,7 +4,7 @@ import { el, request, say } from './api.js';
 
 const OFF_BY_DEFAULT = new Set(['person', 'contact', 'location']);
 
-/** @param {{ onApplied: () => void }} hooks */
+/** @param {{ role?: () => string | undefined, onApplied: () => void }} hooks */
 export function importPanel(hooks) {
   const node = el('section', { id: 'linkedin-import', 'aria-labelledby': 'linkedin-import-title', hidden: true });
   const result = el('p', { id: 'import-result', role: 'status' });
@@ -24,7 +24,7 @@ export function importPanel(hooks) {
     }
     const decide = (action) => () => {
       const ids = [...list.querySelectorAll('input:checked')].map((box) => box.getAttribute('data-change'));
-      request('POST', `/api/import/linkedin/${action}`, { ids }).then((done) => {
+      request('POST', `/api/import/linkedin/${action}`, { ids, ...(hooks.role?.() && { role: hooks.role() }) }).then((done) => {
         const skipped = done.stale?.length ? `; ${done.stale.length} skipped because the profile changed since` : '';
         say(result, action === 'accept' ? `Applied ${done.applied.length} change(s)${skipped}.` : `Dismissed ${ids.length} change(s).`);
         render(done.proposal);

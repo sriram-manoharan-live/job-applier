@@ -15,6 +15,7 @@
     <p id="mode" role="status"></p>
     <nav aria-label="Sections">
       <a href="#/" id="nav-applications">Applications</a>
+      <a href="#apply" id="nav-apply">Apply</a>
       <a href="#profile" id="nav-profile">Profile</a>
       <a href="#answers" id="nav-answers">Answers</a>
     </nav>
@@ -28,6 +29,8 @@
         <fieldset id="status-filters"><legend>Status</legend></fieldset>
         <label for="ats-filter">ATS</label>
         <select id="ats-filter"><option value="">All</option></select>
+        <label for="role-filter">Role</label>
+        <select id="role-filter"><option value="">All</option></select>
         <label for="text-filter">Search</label>
         <input id="text-filter" type="search" placeholder="Company, title or ATS" autocomplete="off">
         <button id="clear-filters" type="button">Clear filters</button>
@@ -41,6 +44,7 @@
     <div id="board" class="board" role="region" aria-label="Applications by status"></div>
     <div id="table" class="table" hidden></div>
     <article id="detail" class="detail" hidden></article>
+    <section id="view-apply" aria-label="Apply to a job" hidden></section>
     <section id="view-profile" aria-label="Profile" hidden></section>
     <section id="view-answers" aria-label="Answers bank" hidden></section>
   </main>

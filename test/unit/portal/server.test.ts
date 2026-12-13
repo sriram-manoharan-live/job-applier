@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are asserted on loosely */
 import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { fileSource } from '../../../src/profile/index.ts';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger, memorySink, stringLeaves } from '../../../src/log/index.ts';
@@ -28,7 +29,7 @@ async function open(options: { questions?: typeof QUESTIONS; mode?: RunMode; hea
   const spawn = vi.fn<Spawner>(() => child.child);
   const runner = new JobRunner({ spawn });
   portal = await startPortal({
-    home: seeded.home, profilePath: seeded.profilePath, mode: options.mode ?? 'dry-run', token: TOKEN,
+    home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: options.mode ?? 'dry-run', token: TOKEN,
     headless: options.headless ?? false,
     logger: createLogger({ sink: log, sensitiveValues: stringLeaves(syntheticProfile()) }),
     runner,
@@ -49,7 +50,7 @@ describe('the portal server', () => {
     seeded = await seedHome();
     // The default request log is stderr.
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    portal = await startPortal({ home: seeded.home, profilePath: seeded.profilePath, mode: 'dry-run', token: TOKEN });
+    portal = await startPortal({ home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: 'dry-run', token: TOKEN });
     expect((await send(portal.port, { path: '/?token=wrong' })).status).toBe(401);
     const first = await send(portal.port, { path: `/?token=${TOKEN}` });
     expect(first.status).toBe(303);
