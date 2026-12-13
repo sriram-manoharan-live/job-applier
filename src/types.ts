@@ -102,7 +102,12 @@ export interface RunContext {
    * is the step that asked for input, or for a killed run only the checkpoint after the last
    * completed step (`after:<step>`), not the step that was interrupted.
    */
-  resume?: { step: string; completedSteps: readonly string[] };
+  resume?: {
+    step: string;
+    completedSteps: readonly string[];
+    /** The multi-page walker's progress (R47): the pages walked so far, in order, and the last one's place. */
+    pages?: readonly string[];
+  };
   /** Live runs only: sign in or create the tenant account. */
   account?: AccountServices;
 }
@@ -129,8 +134,15 @@ export type SubmitResult =
   }
   | { kind: 'failed'; detail: string };
 
+/** The walker's place in a multi-page application: the 1-based page index and the pages walked so far. */
+export interface PageProgress {
+  index: number;
+  pages: string[];
+}
+
 export type StepResult =
-  | { kind: 'filled'; step: string; fields: FieldStatus[] }
+  /** `page`: where the multi-page walker is (R47), saved so `apply resume` knows the pages walked. */
+  | { kind: 'filled'; step: string; fields: FieldStatus[]; page?: PageProgress }
   | { kind: 'needs-input'; step: string; questions: PendingQuestion[] }
   | { kind: 'blocked'; reason: BlockedReason; detail: string }
   | { kind: 'review'; step: string };

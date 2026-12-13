@@ -279,7 +279,10 @@ async function openApplication(current: Run): Promise<Application> {
     const stored = await store.load(appId);
     if (!stored) throw new Error('No stored application to resume');
     const step = resumePoint(stored, profileFingerprint, options.mode);
-    current.resume = { step, completedSteps: stored.completedSteps };
+    current.resume = {
+      step, completedSteps: stored.completedSteps,
+      ...(stored.walker && { pages: stored.walker.pages }),
+    };
     state = await store.update(appId, { pendingQuestions: [], lastResult: null, session });
   } else {
     const input = { target, mode: options.mode, currentStep: 'start', profileFingerprint };
@@ -365,7 +368,8 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
   current.filling = { driver, context };
   for await (const result of driver.steps(context)) {
     if (result.kind === 'blocked') return stopBlocked(current, page, result.reason, result.detail);
-    current.step = result.step;
+    // A walker names pages from their headings, which can hold a profile value: never stored as is.
+    current.step = current.app!.redact(result.step);
     if (result.kind === 'review') return reachReview(current, page);
     if (result.kind === 'needs-input') return needsInput(current, page, result);
     await saveStep(current, page, result);
@@ -403,11 +407,13 @@ async function saveStep(current: Run, page: Page, result: Extract<StepResult, { 
   // Only these keys are kept: a driver cannot smuggle a value into state through an extra one.
   const fields: FieldStatus[] = result.fields.map(({ key, label, status }) =>
     ({ key: redact(key), step, status, ...(label ? { label: redact(label) } : {}) }));
+  // The walker's pages go with the step, so a resumed run knows which pages it has walked (R47).
+  const walker = result.page ? { walker: { pages: result.page.pages.map(redact) } } : {};
   if (app.state.completedSteps.includes(step)) {
     // Completing a step twice keeps the first fields, so a repeat replaces them here.
-    await record(current, { fields: [...app.state.fields.filter((field) => field.step !== step), ...fields] });
+    await record(current, { fields: [...app.state.fields.filter((field) => field.step !== step), ...fields], ...walker });
   } else {
-    await record(current, { currentStep: step });
+    await record(current, { currentStep: step, ...walker });
     app.state = await app.store.completeStep(appId, { step, nextStep: `after:${step}`, fields });
   }
   for (const field of fields) app.logger.info({ step, fieldKey: field.key, status: field.status });

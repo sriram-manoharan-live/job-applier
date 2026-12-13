@@ -72,6 +72,10 @@ export const stateSchema = z.object({
     step: text,
   }).nullable(),
   finished: z.boolean(),
+  /** The multi-page walker's progress (R47): the pages walked, in order. */
+  walker: z.object({
+    pages: z.array(text).min(1).max(100),
+  }).optional(),
   /**
    * The run that last drove the application; the submission gate (R17) checks it is still current:
    * not ended, and its pid is the running process.

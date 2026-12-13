@@ -186,14 +186,14 @@ describe('Application Questions, Voluntary Disclosures and Self Identify, to rev
     expect(results.at(-1)).toEqual({ kind: 'review', step: 'review' });
   });
 
-  it('never guesses a choice it cannot match: it reports the field and stops at review on that step', async () => {
+  it('never guesses a choice it cannot match: it reports the field and asks for it [R47]', async () => {
     const page = await open('self-identify');
     const { results, error } = await drive(driver, runContext(page, { profile: voluntary({ disability: 'Sometimes' }) }));
     expect(error).toBeUndefined();
     expect(filled(results, 'self-identify').fields).toContainEqual(
       expect.objectContaining({ key: 'disability', status: 'skipped', reason: 'no matching option' }),
     );
-    expect(results.at(-1)).toEqual({ kind: 'review', step: 'self-identify' });
+    expect(results.at(-1)).toMatchObject({ kind: 'needs-input', step: 'self-identify', questions: [{ key: 'disability' }] });
     expect((await model(page))['disabilityStatus']).toBe('');
   });
 
@@ -206,7 +206,7 @@ describe('Application Questions, Voluntary Disclosures and Self Identify, to rev
     expect(filled(results, 'voluntary-disclosures').fields[0]).toMatchObject({
       key: 'gender', status: 'skipped', reason: 'ambiguous option (2 candidates)',
     });
-    expect(results.at(-1)).toEqual({ kind: 'review', step: 'voluntary-disclosures' });
+    expect(results.at(-1)).toMatchObject({ kind: 'needs-input', step: 'voluntary-disclosures', questions: [{ key: 'gender' }] });
   });
 
   it('reaches review without ever clicking Submit, which the guard refuses', async () => {
