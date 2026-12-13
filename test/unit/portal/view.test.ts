@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  allowedMoves, atsOptions, badgesFor, canWithdraw, filterApplications, formatWhen, groupByStatus, matches, nextFocus,
+  allowedMoves, atsOptions, badgesFor, canResume, canWithdraw, filterApplications, formatWhen, groupByStatus, matches, nextFocus,
   NO_FILTERS, parseRoute, pendingItems, routeHref, safeJobUrl, screenshotItems, sourceLabel, statusCounts, statusLabel,
   summaryText, timelineItems, type Summary,
 } from '../../../src/portal/public/view.ts';
@@ -70,6 +70,14 @@ describe('portal view model', () => {
     expect(canWithdraw('interview', lifecycle)).toBe(true);
     expect(canWithdraw('withdrawn', lifecycle)).toBe(false);
     expect(canWithdraw('constructor', lifecycle)).toBe(false);
+  });
+
+  it('offers resume only for unfinished progress on an application still being filled in', () => {
+    const open = { finished: false };
+    expect(['draft', 'needs-input', 'blocked', 'at-review'].map((status) => canResume(status, open))).toEqual([true, true, true, true]);
+    expect(['submitted', 'rejected', 'withdrawn', 'applied-elsewhere'].map((status) => canResume(status, open))).toEqual([false, false, false, false]);
+    expect(canResume('draft', { finished: true })).toBe(false);
+    expect(canResume('draft', null)).toBe(false);
   });
 
   it('labels statuses and sources, passing unknown ones through', () => {

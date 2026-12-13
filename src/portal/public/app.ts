@@ -2,7 +2,7 @@
 // origin, renders every value with textContent (never as HTML) and keeps all logic in view.ts, which is unit
 // tested. Erasable TypeScript only: the portal strips the types and serves this file as JavaScript.
 import {
-  allowedMoves, atsOptions, badgesFor, canWithdraw, filterApplications, groupByStatus, nextFocus, NO_FILTERS,
+  allowedMoves, atsOptions, badgesFor, canResume, canWithdraw, filterApplications, groupByStatus, nextFocus, NO_FILTERS,
   parseRoute, pendingItems, safeJobUrl, screenshotItems, statusCounts, statusLabel, summaryText, timelineItems,
   formatWhen, routeHref,
 } from './view.ts';
@@ -25,6 +25,7 @@ const byId = <T extends HTMLElement>(id: string): T => document.getElementById(i
 const ui = {
   mode: byId('mode'),
   error: byId('error'),
+  actionStatus: byId('action-status'),
   controls: byId('controls'),
   statusFilters: byId('status-filters'),
   ats: byId<HTMLSelectElement>('ats-filter'),
@@ -114,7 +115,7 @@ function renderBoard(shown: Summary[]): void {
   ui.board.replaceChildren(...columns.map(({ status, label, applications: cards }, column) => {
     const heading = `column-${status}`;
     return el('section', { class: 'column', 'aria-labelledby': heading, 'data-status': status },
-      el('h2', { id: heading }, label, ' ', el('span', { class: 'count', 'aria-label': `${cards.length} applications` }, String(cards.length))),
+      el('h2', { id: heading }, label, ' ', el('span', { class: 'count' }, String(cards.length)), el('span', { class: 'visually-hidden' }, ' applications')),
       el('ul', { role: 'list' }, ...cards.map((application, row) => card(application, column, row))));
   }));
 }
@@ -126,7 +127,7 @@ function onBoardKey(event: KeyboardEvent): void {
   const next = nextFocus(sizes, { column: Number(target.dataset['column']), row: Number(target.dataset['row']) }, event.key);
   if (!next) return;
   event.preventDefault();
-  ui.board.querySelector<HTMLElement>(`.card[data-column="${next.column}"][data-row="${next.row}"]`)!.focus();
+  ui.board.querySelector<HTMLElement>(`.card[data-column="${next.column}"][data-row="${next.row}"]`)?.focus();
 }
 
 function renderTable(shown: Summary[]): void {
@@ -145,16 +146,35 @@ function section(title: string, ...children: Node[]): HTMLElement {
   return el('section', { 'aria-labelledby': id }, el('h3', { id }, title), ...children);
 }
 
-/** Runs an action, then reloads the list and the detail and says what happened. */
+/**
+ * Runs an action once: its controls are disabled until it settles, so a double click cannot send it twice. Then
+ * reloads the list and the detail, puts focus back on the heading and says what happened in the page-wide live
+ * region (one that already exists, so screen readers announce it). A failed refresh is not a failed action.
+ */
 async function act(appId: string, done: string, action: () => Promise<unknown>): Promise<void> {
-  const status = byId('action-status');
+  const controls = [...ui.detail.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>('button, input, select')];
+  const busy = (on: boolean) => {
+    for (const control of controls) control.disabled = on;
+    ui.detail.setAttribute('aria-busy', String(on));
+  };
+  busy(true);
+  ui.actionStatus.textContent = '';
   try {
     await action();
+  } catch (error) {
+    busy(false);
+    ui.actionStatus.textContent = (error as Error).message;
+    return;
+  }
+  try {
     await loadApplications();
     await renderDetail(appId);
-    byId('action-status').textContent = done;
+    byId('detail-heading').focus();
+    ui.actionStatus.textContent = done;
   } catch (error) {
-    status.textContent = (error as Error).message;
+    ui.actionStatus.textContent = `${done}, but the page could not refresh: ${(error as Error).message}`;
+  } finally {
+    busy(false);
   }
 }
 
@@ -181,7 +201,7 @@ function actions(detail: Detail): HTMLElement {
     parts.push(form);
   }
   const buttons = el('p', { class: 'buttons' });
-  if (progress && !progress.finished) {
+  if (canResume(application.status, progress)) {
     const resume = el('button', { type: 'button', id: 'resume' }, 'Resume application');
     resume.addEventListener('click', () => void act(appId, 'Resume started', () => api(`/api/applications/${appId}/resume`, 'POST')));
     buttons.append(resume, ' ');
@@ -203,7 +223,7 @@ function actions(detail: Detail): HTMLElement {
   }
   if (buttons.childNodes.length) parts.push(buttons);
   if (!parts.length) parts.push(el('p', {}, 'No actions: this application is closed.'));
-  return section('Actions', ...parts, el('p', { id: 'action-status', role: 'status', 'aria-live': 'polite' }));
+  return section('Actions', ...parts);
 }
 
 function gallery(detail: Detail): HTMLElement {
@@ -246,6 +266,7 @@ async function renderDetail(appId: string): Promise<void> {
 function render(): void {
   generation += 1;
   showError('');
+  ui.actionStatus.textContent = '';
   const route: Route = parseRoute(location.hash);
   const listing = route.view !== 'detail';
   ui.controls.hidden = !listing;

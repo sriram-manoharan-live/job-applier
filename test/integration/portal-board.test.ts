@@ -5,7 +5,7 @@
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from 'playwright';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi, type RunnerTask } from 'vitest';
 import { writeFileAtomic } from '../../src/home/atomic.ts';
 import { JobRunner, startPortal, type Portal } from '../../src/portal/index.ts';
 import type { Spawner } from '../../src/portal/jobs.ts';
@@ -36,7 +36,11 @@ const opened: Board[] = [];
 /** Each function in app.ts (by its start offset) and whether any page ran it. */
 const functions = new Map<number, { name: string; ran: boolean }>();
 
-afterEach(async () => {
+/** This test file, so the coverage check can tell whether every test in it ran. */
+let file: RunnerTask | undefined;
+
+afterEach(async ({ task }) => {
+  file = task.file;
   for (const { page, portal, seeded } of opened.splice(0)) {
     if (!page.isClosed()) {
       for (const entry of await page.coverage.stopJSCoverage()) {
@@ -126,7 +130,7 @@ describe('portal board', () => {
     const { page } = await openBoard();
     await expect.poll(() => page.locator('#summary').textContent()).toBe('5 tracked applications');
     expect(await page.locator('section.column').count()).toBe(12);
-    expect(await page.locator('section.column h2').first().textContent()).toBe('Draft 1');
+    expect(await page.locator('section.column h2').first().textContent()).toBe('Draft 1 applications'); // "applications" is for screen readers only
     for (const [status, companies] of Object.entries({
       'needs-input': ['Acme Robotics'], 'at-review': ['Globex'], submitted: ['Initech'], rejected: ['Umbrella'], draft: [HOSTILE], offer: [],
     })) {
@@ -253,8 +257,11 @@ describe('portal board', () => {
     expect(await page.locator('#mark-status option').allTextContents()).toEqual(['Confirmed', 'Assessment', 'Interview', 'Offer', 'Rejected']);
     await page.getByLabel('Mark as').selectOption('interview');
     await page.getByLabel('Note (optional)').fill('phone screen booked');
-    await page.getByRole('button', { name: 'Mark status' }).click();
+    // A double click sends one request: the controls are disabled until it settles.
+    await page.getByRole('button', { name: 'Mark status' }).dblclick();
     await expect.poll(() => page.locator('#action-status').textContent()).toBe('Marked as Interview');
+    await expect.poll(() => focusedId(page)).toBe('detail-heading');
+    expect((await tracked(board, board.submitted)).events.filter(({ status }) => status === 'interview')).toHaveLength(1);
     expect(await page.locator('#timeline li').first().textContent()).toMatch(/· Portal · Interview · mark: phone screen booked$/);
     const stored = await tracked(board, board.submitted);
     expect(stored.status).toBe('interview');
@@ -285,6 +292,14 @@ describe('portal board', () => {
     expect((await tracked(board, board.submitted)).events.at(-1)).toMatchObject({ source: 'portal', status: 'withdrawn' });
     await page.locator('#back').click();
     await expect.poll(() => column(page, 'withdrawn').locator('.company').allTextContents()).toEqual(['Initech']);
+
+    // Withdrawing an application with unfinished stored progress takes Resume away with it.
+    await page.goto(`${board.portal.origin}/#/applications/${board.ready}`);
+    await page.getByRole('button', { name: 'Resume application' }).waitFor();
+    await page.getByRole('button', { name: 'Withdraw…' }).click();
+    await page.getByRole('button', { name: 'Confirm withdraw' }).click();
+    await expect.poll(() => page.getByText('No actions: this application is closed.').count()).toBe(1);
+    expect(await page.locator('#resume').count()).toBe(0);
   });
 
   it('resumes through the job runner, and says why when it cannot', async () => {
@@ -319,11 +334,29 @@ describe('portal board', () => {
       },
     });
     await expect.poll(() => broken.page.locator('#error').textContent()).toBe('Request failed (502)');
+
+    // An action that succeeds but whose refresh fails says both, and leaves the controls usable.
+    const refresh = await openBoard();
+    await refresh.page.goto(`${refresh.portal.origin}/#/applications/${refresh.submitted}`);
+    await refresh.page.locator('#mark-status').waitFor();
+    await refresh.page.route('**/api/applications', (route) => route.fulfill({ status: 502, body: 'upstream down' }));
+    await refresh.page.getByLabel('Mark as').selectOption('confirmed');
+    await refresh.page.getByRole('button', { name: 'Mark status' }).click();
+    await expect.poll(() => refresh.page.locator('#action-status').textContent())
+      .toBe('Marked as Confirmed, but the page could not refresh: Request failed (502)');
+    expect((await tracked(refresh, refresh.submitted)).status).toBe('confirmed');
+    expect(await refresh.page.getByRole('button', { name: 'Mark status' }).isEnabled()).toBe(true);
   });
 });
 
+/** Whether every test in the suite ran (not filtered with -t, .only or .skip). */
+const ranAll = (suite: Readonly<RunnerTask>): boolean =>
+  suite.mode === 'run' && (suite.type !== 'suite' || suite.tasks.every(ranAll));
+
 afterAll(() => {
   // Every function in the page's DOM code ran in some test above (v8 Node coverage cannot see browser code).
+  // Only meaningful when the whole file ran: a filtered run skips the check rather than blame it.
+  if (!file || !ranAll(file)) return;
   const missed = [...functions.values()].filter(({ ran }) => !ran).map(({ name }) => name);
   expect(functions.size).toBeGreaterThan(20);
   expect(missed).toEqual([]);

@@ -138,6 +138,13 @@ export const allowedMoves = (status: string, lifecycle: Lifecycle): string[] =>
 export const canWithdraw = (status: string, lifecycle: Lifecycle): boolean =>
   Object.hasOwn(lifecycle.transitions, status) && lifecycle.transitions[status]!.includes('withdrawn');
 
+/** The statuses of an application that is still being filled in, so stored progress may resume. */
+export const RESUMABLE: readonly string[] = ['draft', 'needs-input', 'blocked', 'at-review'];
+
+/** Resume is offered only for unfinished progress on an application nobody has closed or sent. */
+export const canResume = (status: string, progress: { finished: boolean } | null): boolean =>
+  progress !== null && !progress.finished && RESUMABLE.includes(status);
+
 export interface TimelineItem {
   at: string;
   when: string;
