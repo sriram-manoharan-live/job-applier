@@ -9,7 +9,7 @@ import type { CommandIo, CommandOutcome } from '../cli/commands/types.ts';
 import { redactText } from '../cli/result.ts';
 import { detect } from '../detect/index.ts';
 import { loadDriver } from '../drivers/registry.ts';
-import { createOrcaGmailClient, type OrcaGmailClient } from '../email/index.ts';
+import { configuredMailProvider, type MailProvider } from '../email/index.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
 import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
 import { getJobHints } from '../metadata/index.ts';
@@ -53,14 +53,15 @@ export interface EngineDeps {
   home: () => Promise<HomePaths>;
   fingerprint: (profile: LoadedProfile) => Promise<string>;
   waitForClose: typeof waitForClose;
-  emailClient: OrcaGmailClient;
+  /** The configured mail provider (R40), resolved when a live review window opens. */
+  emailClient: () => Promise<MailProvider>;
   now: () => Date;
   isAlive: (pid: number) => boolean;
 }
 
 const defaults: EngineDeps = {
   resolve, getJobHints, detect, loadDriver, waitForClose,
-  emailClient: createOrcaGmailClient(),
+  emailClient: configuredMailProvider,
   now: () => new Date(),
   isAlive: pidAlive,
   acquireLock: acquireApplicationLock,
@@ -244,7 +245,9 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
   const { driver, context: running } = current.filling!;
   const live: LiveSession = {
     sessionId: app.state.session!.id, appId, target, mode: options.mode, profile: { dummy: isDryRun(options.profile) }, driver, context: running,
-    authority: current.authority, store: app.store, home: await deps.home(), emailClient: deps.emailClient,
+    authority: current.authority, store: app.store, home: await deps.home(),
+    // An unreadable mail config only means the candidate types the verification code.
+    emailClient: await deps.emailClient().catch(() => undefined),
     now: deps.now, isAlive: deps.isAlive, busy: false, spent: false,
   };
   // A channel that cannot open only disables `apply submit`: the window stays open.

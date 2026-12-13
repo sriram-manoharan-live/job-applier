@@ -1,6 +1,6 @@
 import { createLineAsker, plain } from '../cli/prompt.ts';
 import type { CommandIo } from '../cli/commands/types.ts';
-import { readVerificationCode, type OrcaGmailClient } from '../email/index.ts';
+import { readVerificationCode, type MailProvider } from '../email/index.ts';
 import type { Logger } from '../log/index.ts';
 import { createTenantKeychain } from '../secrets/index.ts';
 import type { AccountServices, AtsDriver } from '../types.ts';
@@ -8,7 +8,8 @@ import type { AccountServices, AtsDriver } from '../types.ts';
 export interface AccountOptions {
   driver: AtsDriver;
   logger: Pick<Logger, 'addSecret'>;
-  emailClient: OrcaGmailClient;
+  /** Resolved when a verification code is needed; a mail setup that fails means the candidate is asked. */
+  emailClient: () => Promise<MailProvider>;
   /** Without a terminal there is nobody to confirm, so no account is ever created. */
   io?: CommandIo;
 }
@@ -34,10 +35,12 @@ export function createAccountServices({ driver, logger, emailClient, io }: Accou
         asker.close();
       }
     },
-    verificationEmail: async (since) => driver.verificationEmail
-      ? await readVerificationCode(
-        { senders: driver.verificationSenders, ...driver.verificationEmail }, since, { client: emailClient },
-      )
-      : { kind: 'ask-candidate' },
+    verificationEmail: async (since) => {
+      if (!driver.verificationEmail) return { kind: 'ask-candidate' };
+      const client = await emailClient().catch(() => undefined);
+      return client
+        ? await readVerificationCode({ senders: driver.verificationSenders, ...driver.verificationEmail }, since, { client })
+        : { kind: 'ask-candidate' };
+    },
   };
 }
