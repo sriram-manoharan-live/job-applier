@@ -1,6 +1,8 @@
 import { appendFileSync, closeSync, constants, fstatSync, openSync } from 'node:fs';
 import type { Stats } from 'node:fs';
 import { lstat, mkdir, open } from 'node:fs/promises';
+import { setTimeout } from 'node:timers/promises';
+import { tryLock } from 'fs-native-extensions';
 
 export class UnsafeStatePath extends Error {}
 
@@ -63,5 +65,19 @@ export async function readPrivateFile(path: string): Promise<string | undefined>
     return await file.readFile('utf8');
   } finally {
     await file.close();
+  }
+}
+
+/**
+ * Run `operation` while holding the exclusive lock on `<path>.guard`, so writers in different processes
+ * take turns. It polls: a blocking lock wait would occupy the threadpool the holder needs for its I/O.
+ */
+export async function withFileLock<T>(path: string, operation: () => Promise<T>): Promise<T> {
+  const guard = await openPrivateFile(`${path}.guard`, constants.O_CREAT | constants.O_RDWR);
+  try {
+    while (!tryLock(guard.fd)) await setTimeout(10);
+    return await operation();
+  } finally {
+    await guard.close();
   }
 }
