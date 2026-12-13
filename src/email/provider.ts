@@ -63,9 +63,11 @@ export const SAFE_SENDER = new RegExp(String.raw`^[A-Za-z0-9](?:[A-Za-z0-9._+-]{
 export const SAFE_DOMAIN = new RegExp(`^${DOMAIN}$`);
 /** Subject terms are plain words: nothing that could escape either provider's query syntax. */
 export const SAFE_SUBJECT_TERM = /^[\p{L}\p{N}][\p{L}\p{N} _.-]{0,63}$/u;
+/** Everything after the last `@` (the whole text when there is none). */
+export const addressDomain = (address: string): string => address.slice(address.lastIndexOf("@") + 1);
 /** The address is at the domain or one of its subdomains. */
 export const senderInDomain = (sender: string, domain: string): boolean => {
-  const host = sender.slice(sender.lastIndexOf("@") + 1).toLowerCase();
+  const host = addressDomain(sender).toLowerCase();
   const wanted = domain.toLowerCase();
   return sender.includes("@") && (host === wanted || host.endsWith(`.${wanted}`));
 };

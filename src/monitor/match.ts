@@ -1,4 +1,5 @@
 import { senderInDomain } from '../email/provider.ts';
+import { escapeRegExp } from '../log/redact.ts';
 import type { Status } from '../tracker/index.ts';
 
 /**
@@ -113,7 +114,6 @@ function containsPhrase(haystack: readonly string[], phrase: string): boolean {
   return false;
 }
 
-const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 interface Score {
   total: number;
@@ -125,19 +125,18 @@ function score(candidate: MatchCandidate, address: string, subject: readonly str
   const company = joined(candidate.company);
   // An application whose company is unknown falls back to the ATS's name, which names every employer on it.
   const nameable = company.length >= 3 && !GENERIC.has(company) && company !== joined(candidate.ats);
-  const domain = address.slice(address.lastIndexOf('@') + 1);
   const local = joined(address.slice(0, address.lastIndexOf('@')));
   let total = 0;
   let named = 0;
   if (companyDomains(candidate, settings).some((known) => senderInDomain(address, known))) total += SCORES.companyDomain;
   if (nameable && containsPhrase(subject, candidate.company)) named += SCORES.companyInSubject;
-  const fromAts = (ATS_SENDER_DOMAINS[candidate.ats] ?? []).some((known) => domain === known || domain.endsWith(`.${known}`));
+  const fromAts = (ATS_SENDER_DOMAINS[candidate.ats] ?? []).some((known) => senderInDomain(address, known));
   if (fromAts) total += SCORES.ats;
   // Workday writes from `<tenant>@myworkday.com`.
   if (fromAts && nameable && local === company) total += SCORES.companyAsSender;
   if (candidate.title && joined(candidate.title).length >= 4 && containsPhrase(subject, candidate.title)) named += SCORES.title;
   const { jobId } = candidate;
-  if (jobId && jobId.length >= 4 && new RegExp(`(?<![\\p{L}\\p{N}])${escape(jobId)}(?![\\p{L}\\p{N}])`, 'iu').test(rawSubject)) {
+  if (jobId && jobId.length >= 4 && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(jobId)}(?![\\p{L}\\p{N}])`, 'iu').test(rawSubject)) {
     named += SCORES.jobId;
   }
   return { total: total + named, named };

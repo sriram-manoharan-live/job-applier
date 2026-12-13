@@ -60,9 +60,11 @@ const CONDITION_WINDOW = 60;
 /** Words a real rejection carries next to its phrase, so one that also thanks you for applying still counts. */
 const DECIDED = /\b(?:unfortunately|regret|sorry|decided|decision|after (?:careful )?(?:review|consideration))\b/;
 
+const GLOBAL = new Map(RULES.map((rule) => [rule, new RegExp(rule.pattern.source, 'g')]));
+
 function unconditional(rule: Rule, input: string): boolean {
-  const every = new RegExp(rule.pattern.source, 'g');
-  for (const found of input.matchAll(every)) {
+  if (!rule.pattern.test(input)) return false;
+  for (const found of input.matchAll(GLOBAL.get(rule) as RegExp)) {
     const before = input.slice(Math.max(0, found.index - CONDITION_WINDOW), found.index);
     const clause = before.slice(Math.max(before.lastIndexOf('.'), before.lastIndexOf(';')) + 1);
     if (!CONDITIONAL.test(clause)) return true;

@@ -1,5 +1,5 @@
 import type { MonitorConfig } from '../config/index.ts';
-import { senderInDomain, type MailMessage, type MailProvider } from '../email/provider.ts';
+import { addressDomain, senderInDomain, type MailMessage, type MailProvider } from '../email/provider.ts';
 import type { Status, Tracker, TrackerEntry } from '../tracker/index.ts';
 import { classify, type MailClass } from './classify.ts';
 import { companyDomains, matchApplication, senderAddress, type MatchCandidate } from './match.ts';
@@ -65,7 +65,6 @@ const candidateOf = (entry: TrackerEntry, jobIds: ReadonlyMap<string, string>): 
   };
 };
 
-const domainOf = (address: string): string => address.slice(address.lastIndexOf('@') + 1);
 
 /**
  * One pass over the mailbox (R41): ATS and employer mail since the oldest open application, each message classified
@@ -77,13 +76,13 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
   const { provider, tracker, store, settings, timeoutMs, signal } = deps;
   const report: SyncReport = { scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false };
   const started = (deps.now ?? (() => new Date()))().toISOString();
-  const entries = (await tracker.list()).filter((entry) => SENT.has(entry.status));
+  const [listed, jobIds] = await Promise.all([tracker.list(), deps.jobIds ? deps.jobIds() : new Map<string, string>()]);
+  const entries = listed.filter((entry) => SENT.has(entry.status));
   const open = entries.filter((entry) => OPEN.has(entry.status));
   if (open.length === 0) {
     await store.record([], []);
     return report;
   }
-  const jobIds = deps.jobIds ? await deps.jobIds() : new Map<string, string>();
   const candidates = entries.map((entry) => candidateOf(entry, jobIds));
   const domains = [...new Set([...settings.atsSenderDomains, ...candidates.flatMap((candidate) => companyDomains(candidate, settings))])]
     .slice(0, MAX_DOMAINS);
@@ -138,7 +137,7 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
               : !match.verified && NEEDS_VERIFIED.has(found.class) ? 'unverified-sender' : 'ambiguous-match';
         items.push({
           id: inboxId(provider.id, key), provider: provider.id, ref: key,
-          receivedAt: new Date(message.receivedAt).toISOString(), senderDomain: domainOf(address).slice(0, 253),
+          receivedAt: new Date(message.receivedAt).toISOString(), senderDomain: addressDomain(address).slice(0, 253),
           subject: withoutLinks(subject).slice(0, SUBJECT_KEPT), class: found.class, rule: found.rule!, reason,
           candidates: match.kind === 'matched' ? [match.appId] : match.kind === 'ambiguous' ? match.candidates : [],
         });
