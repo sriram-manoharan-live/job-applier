@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { HomePaths } from '../home/layout.ts';
 import { consoleSink, createLogger, type Logger } from '../log/index.ts';
 import { ApplicationStore } from '../state/index.ts';
-import { Tracker } from '../tracker/index.ts';
+import { STATUSES, Tracker, TRANSITIONS } from '../tracker/index.ts';
 import type { RunMode } from '../types.ts';
 import { apiRoutes } from './api.ts';
 import { CSRF_HEADER, foreignRequest, safeEqual, Sessions, sessionCookie } from './auth.ts';
@@ -103,7 +103,8 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
     }
     if (method === 'GET' && pathname === '/api/session') {
       log.route = pathname;
-      sendJson(response, 200, { csrf, mode, dryRun: mode === 'dry-run' });
+      // The lifecycle too: the page lays out its columns and offers only the moves the tracker allows.
+      sendJson(response, 200, { csrf, mode, dryRun: mode === 'dry-run', statuses: STATUSES, transitions: TRANSITIONS });
       return;
     }
     const asset = method === 'GET' ? await readAsset(pathname) : undefined;

@@ -11,7 +11,7 @@
     "apply": "./bin/apply.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/portal/public",
     "lint": "eslint .",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",

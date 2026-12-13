@@ -1,0 +1,327 @@
+// The portal page: the board of applications by status and one application's detail. It talks only to its own
+// origin, renders every value with textContent (never as HTML) and keeps all logic in view.ts, which is unit
+// tested. Erasable TypeScript only: the portal strips the types and serves this file as JavaScript.
+import {
+  allowedMoves, atsOptions, badgesFor, canResume, canWithdraw, filterApplications, groupByStatus, nextFocus, NO_FILTERS,
+  parseRoute, pendingItems, safeJobUrl, screenshotItems, statusCounts, statusLabel, summaryText, timelineItems,
+  formatWhen, routeHref,
+} from './view.ts';
+import type { Filters, Lifecycle, Question, Route, Screenshot, Summary, TimelineEvent } from './view.ts';
+
+interface Session extends Lifecycle {
+  csrf: string;
+  mode: string;
+  dryRun: boolean;
+}
+
+interface Detail {
+  application: Summary & { events: TimelineEvent[] };
+  progress: { pendingQuestions: Question[]; finished: boolean } | null;
+  screenshots: Screenshot[];
+}
+
+const byId = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+const ui = {
+  mode: byId('mode'),
+  error: byId('error'),
+  actionStatus: byId('action-status'),
+  controls: byId('controls'),
+  statusFilters: byId('status-filters'),
+  ats: byId<HTMLSelectElement>('ats-filter'),
+  text: byId<HTMLInputElement>('text-filter'),
+  clear: byId<HTMLButtonElement>('clear-filters'),
+  showBoard: byId<HTMLButtonElement>('show-board'),
+  showTable: byId<HTMLButtonElement>('show-table'),
+  summary: byId('summary'),
+  board: byId('board'),
+  table: byId('table'),
+  detail: byId('detail'),
+  viewer: byId<HTMLDialogElement>('viewer'),
+  viewerImage: byId<HTMLImageElement>('viewer-image'),
+  viewerCaption: byId('viewer-caption'),
+  viewerClose: byId<HTMLButtonElement>('viewer-close'),
+};
+
+let session: Session;
+let applications: Summary[] = [];
+let filters: Filters = NO_FILTERS;
+/** Bumped on every render, so a slow detail load never draws over a newer view. */
+let generation = 0;
+
+class ApiError extends Error {}
+
+async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const init: RequestInit = { method, credentials: 'same-origin' };
+  if (method !== 'GET') {
+    init.headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf };
+    init.body = JSON.stringify(body ?? {});
+  }
+  const response = await fetch(path, init);
+  const data = await response.json().catch(() => ({})) as { error?: unknown };
+  if (!response.ok) throw new ApiError(typeof data.error === 'string' ? data.error : `Request failed (${response.status})`);
+  return data as T;
+}
+
+/** An element with attributes and children; strings become text nodes, never markup. */
+function el(tag: string, attributes: Record<string, string> = {}, ...children: (Node | string)[]): HTMLElement {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  element.append(...children);
+  return element;
+}
+
+function showError(message: string): void {
+  ui.error.textContent = message;
+  ui.error.hidden = !message;
+}
+
+function badges(application: Summary): HTMLElement[] {
+  return badgesFor(application).map(({ kind, label }) => el('span', { class: `badge badge-${kind}` }, label));
+}
+
+function renderFilters(): void {
+  const counts = statusCounts(applications, session.statuses);
+  ui.statusFilters.replaceChildren(el('legend', {}, 'Status'), ...session.statuses.map((status) => {
+    const box = el('input', { type: 'checkbox', value: status }) as HTMLInputElement;
+    box.checked = filters.statuses.includes(status);
+    return el('label', { class: 'status-filter' }, box, ` ${statusLabel(status)} (${counts[status]})`);
+  }));
+  const selected = filters.ats;
+  ui.ats.replaceChildren(el('option', { value: '' }, 'All'), ...atsOptions(applications).map((ats) => el('option', { value: ats }, ats)));
+  ui.ats.value = selected;
+}
+
+function readFilters(): void {
+  const checked = [...ui.statusFilters.querySelectorAll<HTMLInputElement>('input:checked')].map((box) => box.value);
+  filters = { statuses: checked, ats: ui.ats.value, text: ui.text.value };
+  render();
+}
+
+function card(application: Summary, column: number, row: number): HTMLElement {
+  const link = el('a', {
+    class: 'card', href: routeHref({ view: 'detail', appId: application.appId }),
+    'data-column': String(column), 'data-row': String(row),
+  },
+  el('strong', { class: 'company' }, application.company),
+  el('span', { class: 'title' }, application.title ?? 'Untitled role'),
+  el('span', { class: 'meta' }, application.ats, ' · ', el('time', { datetime: application.updatedAt }, formatWhen(application.updatedAt))),
+  ...badges(application));
+  return el('li', { role: 'listitem' }, link);
+}
+
+function renderBoard(shown: Summary[]): void {
+  const columns = groupByStatus(shown, session.statuses);
+  ui.board.replaceChildren(...columns.map(({ status, label, applications: cards }, column) => {
+    const heading = `column-${status}`;
+    return el('section', { class: 'column', 'aria-labelledby': heading, 'data-status': status },
+      el('h2', { id: heading }, label, ' ', el('span', { class: 'count' }, String(cards.length)), el('span', { class: 'visually-hidden' }, ' applications')),
+      el('ul', { role: 'list' }, ...cards.map((application, row) => card(application, column, row))));
+  }));
+}
+
+function onBoardKey(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement;
+  if (!target.classList.contains('card')) return;
+  const sizes = [...ui.board.querySelectorAll('.column ul')].map((list) => list.children.length);
+  const next = nextFocus(sizes, { column: Number(target.dataset['column']), row: Number(target.dataset['row']) }, event.key);
+  if (!next) return;
+  event.preventDefault();
+  ui.board.querySelector<HTMLElement>(`.card[data-column="${next.column}"][data-row="${next.row}"]`)?.focus();
+}
+
+function renderTable(shown: Summary[]): void {
+  const head = el('tr', {}, ...['Company', 'Title', 'ATS', 'Status', 'Updated'].map((name) => el('th', { scope: 'col' }, name)));
+  const rows = shown.map((application) => el('tr', {},
+    el('th', { scope: 'row' }, el('a', { href: routeHref({ view: 'detail', appId: application.appId }) }, application.company)),
+    el('td', {}, application.title ?? 'Untitled role'),
+    el('td', {}, application.ats),
+    el('td', {}, statusLabel(application.status), ...badges(application)),
+    el('td', {}, el('time', { datetime: application.updatedAt }, formatWhen(application.updatedAt)))));
+  ui.table.replaceChildren(el('table', {}, el('caption', {}, 'Applications, newest first'), el('thead', {}, head), el('tbody', {}, ...rows)));
+}
+
+function section(title: string, ...children: Node[]): HTMLElement {
+  const id = `detail-${title.toLowerCase().replaceAll(' ', '-')}`;
+  return el('section', { 'aria-labelledby': id }, el('h3', { id }, title), ...children);
+}
+
+/**
+ * Runs an action once: its controls are disabled until it settles, so a double click cannot send it twice. Then
+ * reloads the list and the detail (which puts focus on the heading) and says what happened in the page-wide live
+ * region (one that already exists, so screen readers announce it). A failed refresh is not a failed action.
+ */
+async function act(appId: string, done: string, action: () => Promise<unknown>): Promise<void> {
+  const controls = [...ui.detail.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>('button, input, select')];
+  const busy = (on: boolean) => {
+    for (const control of controls) control.disabled = on;
+    ui.detail.setAttribute('aria-busy', String(on));
+  };
+  busy(true);
+  ui.actionStatus.textContent = '';
+  const mine = generation; // the view the action was started from
+  let acted = false;
+  try {
+    await action();
+    acted = true;
+    await Promise.all([loadApplications(), renderDetail(appId, mine)]);
+    if (mine === generation) ui.actionStatus.textContent = done;
+  } catch (error) {
+    const { message } = error as Error;
+    if (mine === generation) ui.actionStatus.textContent = acted ? `${done}, but the page could not refresh: ${message}` : message;
+  } finally {
+    busy(false);
+  }
+}
+
+const mark = (appId: string, status: string, note: string) =>
+  api(`/api/applications/${appId}/status`, 'POST', { status, ...(note && { note }) });
+
+function actions(detail: Detail): HTMLElement {
+  const { application, progress } = detail;
+  const { appId } = application;
+  const lifecycle: Lifecycle = session;
+  const parts: Node[] = [];
+  const moves = allowedMoves(application.status, lifecycle);
+  if (moves.length) {
+    const select = el('select', { id: 'mark-status' }, ...moves.map((next) => el('option', { value: next }, statusLabel(next)))) as HTMLSelectElement;
+    const note = el('input', { id: 'mark-note', type: 'text', maxlength: '500' }) as HTMLInputElement;
+    const form = el('form', { id: 'mark-form' },
+      el('label', { for: 'mark-status' }, 'Mark as '), select, ' ',
+      el('label', { for: 'mark-note' }, 'Note (optional) '), note, ' ',
+      el('button', { type: 'submit' }, 'Mark status'));
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void act(appId, `Marked as ${statusLabel(select.value)}`, () => mark(appId, select.value, note.value.trim()));
+    });
+    parts.push(form);
+  }
+  const buttons = el('p', { class: 'buttons' });
+  if (canResume(application.status, progress)) {
+    const resume = el('button', { type: 'button', id: 'resume' }, 'Resume application');
+    resume.addEventListener('click', () => void act(appId, 'Resume started', () => api(`/api/applications/${appId}/resume`, 'POST')));
+    buttons.append(resume, ' ');
+  }
+  if (canWithdraw(application.status, lifecycle)) {
+    const withdraw = el('button', { type: 'button', id: 'withdraw' }, 'Withdraw…');
+    const confirm = el('button', { type: 'button', id: 'withdraw-confirm', hidden: '' }, 'Confirm withdraw');
+    const cancel = el('button', { type: 'button', id: 'withdraw-cancel', hidden: '' }, 'Cancel');
+    const asking = (on: boolean) => {
+      withdraw.hidden = on;
+      confirm.hidden = !on;
+      cancel.hidden = !on;
+      (on ? confirm : withdraw).focus();
+    };
+    withdraw.addEventListener('click', () => asking(true));
+    cancel.addEventListener('click', () => asking(false));
+    confirm.addEventListener('click', () => void act(appId, 'Withdrawn', () => mark(appId, 'withdrawn', '')));
+    buttons.append(withdraw, ' ', confirm, ' ', cancel);
+  }
+  if (buttons.childNodes.length) parts.push(buttons);
+  if (!parts.length) parts.push(el('p', {}, 'No actions: this application is closed.'));
+  return section('Actions', ...parts);
+}
+
+function gallery(detail: Detail): HTMLElement {
+  const shots = screenshotItems(detail.application.appId, detail.screenshots);
+  if (!shots.length) return section('Screenshots', el('p', {}, 'No screenshots yet.'));
+  return section('Screenshots', el('ul', { class: 'gallery', role: 'list' }, ...shots.map(({ n, src, alt }) => {
+    const open = el('button', { type: 'button', class: 'shot', 'aria-label': `Enlarge ${alt}` }, el('img', { src, alt, loading: 'lazy' }));
+    open.addEventListener('click', () => {
+      ui.viewerImage.src = src;
+      ui.viewerImage.alt = alt;
+      ui.viewerCaption.textContent = alt;
+      ui.viewer.showModal();
+    });
+    return el('li', { role: 'listitem', 'data-n': String(n) }, el('figure', {}, open, el('figcaption', {}, alt)));
+  })));
+}
+
+async function renderDetail(appId: string, mine = generation): Promise<void> {
+  const detail = await api<Detail>(`/api/applications/${appId}`);
+  if (mine !== generation) return;
+  const { application, progress } = detail;
+  const jobUrl = safeJobUrl(application.jobUrl);
+  const questions = pendingItems(progress?.pendingQuestions ?? []);
+  ui.detail.replaceChildren(
+    el('p', {}, el('a', { href: '#/', id: 'back' }, '← Back to the board')),
+    el('h2', { id: 'detail-heading', tabindex: '-1' }, `${application.company} — ${application.title ?? 'Untitled role'}`),
+    el('p', { class: 'facts' }, `Status: ${statusLabel(application.status)} · ATS: ${application.ats} · Updated ${formatWhen(application.updatedAt)} `, ...badges(application)),
+    el('p', {}, jobUrl ? el('a', { href: jobUrl, id: 'job-link', target: '_blank', rel: 'noopener noreferrer' }, 'Open the job page') : 'No job page link.'),
+    actions(detail),
+    section('Pending questions', questions.length
+      ? el('ul', { id: 'questions' }, ...questions.map(({ label, detail: about }) => el('li', {}, el('strong', {}, label), ` (${about})`)))
+      : el('p', {}, 'No questions are pending.')),
+    gallery(detail),
+    section('Timeline', el('ol', { class: 'timeline', id: 'timeline' }, ...timelineItems(application.events).map((item) =>
+      el('li', {}, el('time', { datetime: item.at }, item.when), ` · ${item.source} · ${item.status} · ${item.text}`)))),
+  );
+  byId('detail-heading').focus();
+}
+
+function render(): void {
+  generation += 1;
+  showError('');
+  ui.actionStatus.textContent = '';
+  const route: Route = parseRoute(location.hash);
+  const listing = route.view !== 'detail';
+  ui.controls.hidden = !listing;
+  ui.summary.hidden = !listing;
+  ui.board.hidden = route.view !== 'board';
+  ui.table.hidden = route.view !== 'table';
+  ui.detail.hidden = listing;
+  ui.showBoard.setAttribute('aria-pressed', String(route.view === 'board'));
+  ui.showTable.setAttribute('aria-pressed', String(route.view === 'table'));
+  if (route.view === 'detail') {
+    // Never leave a previous application (and its action buttons) on screen under another URL.
+    ui.detail.replaceChildren();
+    const mine = generation;
+    renderDetail(route.appId).catch((error: Error) => { if (mine === generation) showError(error.message); });
+    return;
+  }
+  renderListing(route.view);
+}
+
+function renderListing(view: 'board' | 'table'): void {
+  const shown = filterApplications(applications, filters);
+  ui.summary.textContent = summaryText(shown.length, applications.length);
+  if (view === 'board') renderBoard(shown);
+  else renderTable(shown);
+}
+
+async function loadApplications(): Promise<void> {
+  applications = (await api<{ applications: Summary[] }>('/api/applications')).applications;
+  renderFilters();
+  // The user may have gone back to a listing while this was in flight: redraw it with the fresh data.
+  const route = parseRoute(location.hash);
+  if (route.view !== 'detail') renderListing(route.view);
+}
+
+async function start(): Promise<void> {
+  let loaded: { applications: Summary[] };
+  [session, loaded] = await Promise.all([api<Session>('/api/session'), api<{ applications: Summary[] }>('/api/applications')]);
+  applications = loaded.applications;
+  renderFilters();
+  ui.mode.textContent = session.dryRun ? 'DRY RUN: nothing will be submitted' : `Mode: ${session.mode}`;
+  ui.statusFilters.addEventListener('change', readFilters);
+  ui.ats.addEventListener('change', readFilters);
+  ui.text.addEventListener('input', readFilters);
+  // Enter in the search box must not submit (and reload) the form.
+  byId('filters').addEventListener('submit', (event) => event.preventDefault());
+  // The skip link moves focus; changing the hash would be routed as "go to the board".
+  byId('skip').addEventListener('click', (event) => { event.preventDefault(); byId('main').focus(); });
+  ui.clear.addEventListener('click', () => {
+    ui.text.value = '';
+    filters = NO_FILTERS;
+    renderFilters();
+    render();
+  });
+  ui.showBoard.addEventListener('click', () => { location.hash = routeHref({ view: 'board' }); });
+  ui.showTable.addEventListener('click', () => { location.hash = routeHref({ view: 'table' }); });
+  ui.board.addEventListener('keydown', onBoardKey);
+  ui.viewerClose.addEventListener('click', () => ui.viewer.close());
+  window.addEventListener('hashchange', render);
+  render();
+}
+
+start().catch((error: Error) => showError(error.message));
