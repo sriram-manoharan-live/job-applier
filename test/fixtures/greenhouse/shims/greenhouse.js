@@ -14,6 +14,18 @@
     'Shelbyville, Exampleland': ['11.75', '21.5'],
   };
 
+  // job-boards-extra.html: a required question no profile answers, in the job-boards layout.
+  if (window.location.pathname.endsWith('/job-boards-extra.html')) {
+    const field = document.createElement('div');
+    field.className = 'field-wrapper';
+    field.innerHTML = `
+      <div class="text-input-wrapper"><div class="input-wrapper">
+        <label for="favourite-colour" class="label label">Favourite colour<span aria-hidden="true">*</span></label>
+        <input id="favourite-colour" class="input input__single-line" aria-required="true" type="text">
+      </div></div>`;
+    document.querySelectorAll('.application--questions')[1].append(field);
+  }
+
   if (window.location.pathname.endsWith('/extra.html')) {
     const field = document.createElement('div');
     field.className = 'field';
@@ -74,7 +86,7 @@
     const pick = (label) => {
       close();
       input.value = '';
-      if (isPlaces) {
+      if (isPlaces && $('job_application_latitude')) {
         input.value = label;
         const [latitude, longitude] = places[label];
         $('job_application_latitude').value = latitude;
@@ -104,8 +116,10 @@
     input.addEventListener('input', () => {
       if (isPlaces) {
         // New search text invalidates the earlier pick, as the real autocomplete does.
-        $('job_application_latitude').value = '';
-        $('job_application_longitude').value = '';
+        if ($('job_application_latitude')) {
+          $('job_application_latitude').value = '';
+          $('job_application_longitude').value = '';
+        } else value.textContent = '';
         model[input.id] = '';
       }
       open();
@@ -137,16 +151,18 @@
       body.append(input.id, file);
       const response = await fetch('/upload', { method: 'POST', body });
       if (!response.ok) return;
-      const name = input.parentElement.querySelector('.filename');
+      // The job-boards layout shows the name inside its upload group instead.
+      const name = input.parentElement.querySelector('.filename')
+        ?? input.closest('.file-upload')?.querySelector('.file-upload__name');
       if (name) name.textContent = file.name;
       model[input.id] = file.name;
     });
   }
 
-  for (const id of ['send-code', 'resend-code', 'submit']) {
-    $(id).addEventListener('click', (event) => {
+  for (const button of document.querySelectorAll('#send-code, #resend-code, #submit, button[type=submit]')) {
+    button.addEventListener('click', (event) => {
       event.preventDefault();
-      clicks.push(id);
+      clicks.push(button.id || 'submit');
     });
   }
   $('application-form').addEventListener('submit', (event) => {

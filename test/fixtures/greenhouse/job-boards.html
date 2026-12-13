@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Greenhouse job-boards application (sanitized fixture)</title>
+  <style>
+    [hidden] { display: none; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
+  </style>
+</head>
+<body>
+  <!--
+    Sanitized reconstruction of the current job-boards.greenhouse.io layout (the embed/job_app page
+    that a company site puts in an iframe), modelled on a captured page. Labels, ids and values are
+    synthetic. What matters is the structure the driver depends on: two .application--questions
+    blocks of .field-wrapper, a bare phone group (country picker + number) that is no field-wrapper,
+    a location picker without coordinates, an upload group with visually-hidden labels, and an
+    .eeoc__container of .eeoc__question__wrapper questions.
+    Served as job-boards-extra.html (a link to this file), it adds a required question no profile can answer.
+  -->
+  <h1>Apply: Example Role</h1>
+  <form id="application-form" class="application--form" novalidate>
+    <div class="application--questions">
+      <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+        <label id="first_name-label" for="first_name" class="label label">First Name<span aria-hidden="true">*</span></label>
+        <input id="first_name" class="input input__single-line" aria-label="First Name" aria-required="true" type="text">
+      </div></div></div>
+      <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+        <label id="last_name-label" for="last_name" class="label label">Last Name<span aria-hidden="true">*</span></label>
+        <input id="last_name" class="input input__single-line" aria-label="Last Name" aria-required="true" type="text">
+      </div></div></div>
+      <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+        <label id="preferred_name-label" for="preferred_name" class="label label">Preferred First Name</label>
+        <input id="preferred_name" class="input input__single-line" aria-label="Preferred First Name" aria-required="false" type="text">
+      </div></div></div>
+      <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+        <label id="email-label" for="email" class="label label">Email<span aria-hidden="true">*</span></label>
+        <input id="email" class="input input__single-line" aria-label="Email" aria-required="true" type="text">
+      </div></div></div>
+
+      <!-- The phone is a bare div, not a field-wrapper: a required country picker, then the number. -->
+      <div>
+        <fieldset class="phone-input">
+          <legend class="visually-hidden">Phone</legend>
+          <div class="phone-input__country"><div class="select"><div class="select__container">
+            <label id="country-label" for="country" class="label select__label">Country<span aria-hidden="true">*</span></label>
+            <div class="select-shell" data-options='["Exampleland","Otherland"]'>
+              <input id="country" class="select__input" type="text" role="combobox" aria-required="true" aria-expanded="false" aria-controls="country-listbox" autocomplete="off">
+              <ul id="country-listbox" role="listbox" hidden></ul>
+              <div class="select__single-value"></div>
+              <!-- react-select's untyped, aria-hidden copy of its value, kept for validation. -->
+              <input required tabindex="-1" aria-hidden="true" class="visually-hidden">
+            </div>
+          </div></div></div>
+          <div class="phone-input__phone"><div class="text-input-wrapper"><div class="input-wrapper">
+            <label id="phone-label" for="phone" class="label label">Phone<span aria-hidden="true">*</span></label>
+            <div class="iti">
+              <button type="button" class="iti__selected-country" aria-label="Select country" aria-haspopup="dialog">+</button>
+              <div class="iti__dropdown-content" hidden>
+                <input id="iti-0__search-input" type="search" class="iti__search-input" role="combobox" aria-label="Search" autocomplete="off">
+              </div>
+              <input id="phone" class="input input__single-line iti__tel-input" aria-label="Phone" aria-required="true" type="tel">
+            </div>
+          </div></div></div>
+        </fieldset>
+      </div>
+
+      <div class="field-wrapper"><div class="select"><div class="select__container">
+        <label id="candidate-location-label" for="candidate-location" class="label select__label">Location (City)<span aria-hidden="true">*</span></label>
+        <div class="select-shell" data-places>
+          <input id="candidate-location" class="select__input" type="text" role="combobox" aria-required="true" aria-expanded="false" aria-controls="candidate-location-listbox" autocomplete="off">
+          <ul id="candidate-location-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value"></div>
+          <input required tabindex="-1" aria-hidden="true" class="visually-hidden">
+        </div>
+      </div></div><button type="button" class="btn--tertiary" id="locate-me">Locate me</button></div>
+
+      <div class="field-wrapper">
+        <div role="group" aria-labelledby="upload-label-resume" aria-required="true" class="file-upload">
+          <div id="upload-label-resume" class="label upload-label">Resume/CV<span class="required">*</span></div>
+          <div class="file-upload__wrapper"><div class="button-container">
+            <div class="secondary-button"><div>
+              <button type="button" class="btn btn--pill" data-attach="resume">Attach</button>
+              <label class="visually-hidden" for="resume">Attach</label>
+              <input id="resume" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
+            </div></div>
+            <div class="secondary-button"><div>
+              <button type="button" class="btn btn--pill" data-testid="resume-text">Enter manually</button>
+              <label class="visually-hidden" for="resume_text">Enter manually</label>
+            </div></div>
+            <p class="file-upload__filetypes">Accepted file types: pdf, doc, docx, txt, rtf</p>
+            <p class="file-upload__name"></p>
+          </div></div>
+        </div>
+      </div>
+      <div class="field-wrapper">
+        <div role="group" aria-labelledby="upload-label-cover_letter" aria-required="false" class="file-upload">
+          <div id="upload-label-cover_letter" class="label upload-label">Cover Letter</div>
+          <div class="file-upload__wrapper"><div class="button-container">
+            <div class="secondary-button"><div>
+              <button type="button" class="btn btn--pill" data-attach="cover_letter">Attach</button>
+              <label class="visually-hidden" for="cover_letter">Attach</label>
+              <input id="cover_letter" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf">
+            </div></div>
+            <p class="file-upload__filetypes">Accepted file types: pdf, doc, docx, txt, rtf</p>
+            <p class="file-upload__name"></p>
+          </div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="application--questions">
+      <hr>
+      <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+        <label id="linkedin-label" for="linkedin" class="label label">LinkedIn Profile</label>
+        <input id="linkedin" class="input input__single-line" aria-required="false" type="text">
+      </div></div></div>
+      <div class="field-wrapper"><div class="text-input-wrapper"><div class="input-wrapper">
+        <label id="website-label" for="website" class="label label">Website</label>
+        <input id="website" class="input input__single-line" aria-required="false" type="text">
+      </div></div></div>
+      <div class="field-wrapper"><div class="select"><div class="select__container">
+        <label id="authorized-label" for="authorized" class="label select__label">Are you legally authorized to work in the United States?<span aria-hidden="true">*</span></label>
+        <div class="select-shell" data-options='["Yes","No"]'>
+          <input id="authorized" class="select__input" type="text" role="combobox" aria-required="true" aria-expanded="false" aria-controls="authorized-listbox" autocomplete="off">
+          <ul id="authorized-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value"></div>
+          <input required tabindex="-1" aria-hidden="true" class="visually-hidden">
+        </div>
+      </div></div></div>
+      <div class="field-wrapper field-wrapper--multiline"><div class="text-input-wrapper"><div class="input-wrapper">
+        <label id="motivation-label" for="motivation" class="label label">Why do you want to work here?</label>
+        <textarea id="motivation" class="input" aria-required="false"></textarea>
+      </div></div></div>
+    </div>
+
+    <div class="eeoc__container body">
+      <div class="divider" role="separator"></div>
+      <div><h2 class="section-header font-primary">Voluntary Self-Identification</h2><p>Completion of the form is entirely voluntary.</p></div>
+      <div class="eeoc__question__wrapper"><div class="select"><div class="select__container">
+        <label id="gender-label" for="gender" class="label select__label">Gender</label>
+        <div class="select-shell" data-options='["Male","Female","Decline To Self Identify"]'>
+          <input id="gender" class="select__input" type="text" role="combobox" aria-required="false" aria-expanded="false" aria-controls="gender-listbox" autocomplete="off">
+          <ul id="gender-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value"></div>
+        </div>
+      </div></div></div>
+      <div class="eeoc__question__wrapper"><div class="select"><div class="select__container">
+        <label id="hispanic_ethnicity-label" for="hispanic_ethnicity" class="label select__label">Are you Hispanic/Latino?</label>
+        <!-- Picking "No" reveals the race question. -->
+        <div class="select-shell" data-options='["Yes","No","Decline To Self Identify"]' data-reveals="race-field">
+          <input id="hispanic_ethnicity" class="select__input" type="text" role="combobox" aria-required="false" aria-expanded="false" aria-controls="hispanic-listbox" autocomplete="off">
+          <ul id="hispanic-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value"></div>
+        </div>
+      </div></div></div>
+      <div class="eeoc__question__wrapper" id="race-field" hidden><div class="select"><div class="select__container">
+        <label id="race-label" for="race" class="label select__label">Race</label>
+        <div class="select-shell" data-options='["Asian","White","Decline To Self Identify"]'>
+          <input id="race" class="select__input" type="text" role="combobox" aria-required="false" aria-expanded="false" aria-controls="race-listbox" autocomplete="off">
+          <ul id="race-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value"></div>
+        </div>
+      </div></div></div>
+      <div class="eeoc__question__wrapper"><div class="select"><div class="select__container">
+        <label id="veteran_status-label" for="veteran_status" class="label select__label">Veteran Status</label>
+        <div class="select-shell" data-options='["I am a veteran","I am not a protected veteran","I don&#39;t wish to answer"]'>
+          <input id="veteran_status" class="select__input" type="text" role="combobox" aria-required="false" aria-expanded="false" aria-controls="veteran-listbox" autocomplete="off">
+          <ul id="veteran-listbox" role="listbox" hidden></ul>
+          <div class="select__single-value"></div>
+        </div>
+      </div></div></div>
+    </div>
+
+    <div class="application--submit"><button type="submit" class="btn btn--pill" aria-disabled="false">Submit application</button></div>
+  </form>
+
+  <script src="shims/greenhouse.js"></script>
+</body>
+</html>

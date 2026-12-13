@@ -12,7 +12,7 @@
   { "path": "address.state", "labels": ["State", "State/Province", "Province", "State or province"] },
   { "path": "address.postalCode", "labels": ["Postal code", "ZIP code", "ZIP", "ZIP/Postal code"] },
   { "path": "address.country", "labels": ["Country", "Country of residence"] },
-  { "path": "location", "labels": ["Location", "Current location", "Where are you located?"] },
+  { "path": "location", "labels": ["Location", "Location (City)", "Current location", "Where are you located?"] },
   { "path": "links.linkedin", "labels": ["LinkedIn", "LinkedIn profile", "LinkedIn URL", "LinkedIn profile URL"] },
   { "path": "links.github", "labels": ["GitHub", "GitHub profile", "GitHub URL", "GitHub profile URL"] },
   { "path": "links.website", "labels": ["Website", "Personal website", "Portfolio", "Portfolio URL", "Website URL"] },

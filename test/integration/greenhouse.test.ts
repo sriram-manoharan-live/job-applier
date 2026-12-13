@@ -11,6 +11,7 @@ import { createResumeCommand } from '../../src/cli/commands/resume.ts';
 import { createRunCommand } from '../../src/cli/commands/run.ts';
 import { main } from '../../src/cli/main.ts';
 import { detect } from '../../src/detect/index.ts';
+import { fillBlock, scan, sections } from '../../src/drivers/greenhouse/form.ts';
 import driver from '../../src/drivers/greenhouse/index.ts';
 import { loadDriver } from '../../src/drivers/registry.ts';
 import type { EngineDeps } from '../../src/engine/run.ts';
@@ -638,5 +639,136 @@ describe('Greenhouse embedded on a company page', () => {
     expect(shown.latitude).toMatch(/^-?\d/);
     expect(shown.clicks).toEqual([]);
     for (const secret of secrets) expect(run.stdout + run.stderr).not.toContain(secret);
+  });
+});
+
+describe('Greenhouse job-boards layout (live QA link 3)', () => {
+  const boardsExtra = () => `${inject('fixtureOrigin')}/greenhouse/job-boards-extra.html`;
+  const careers = () => `${inject('fixtureOrigin')}/greenhouse/careers-embed.html`;
+
+  /** The profile, with the country the form's required picker asks for. */
+  async function withCountry() {
+    const stored = await storedProfile();
+    stored['address'] = { line1: 'Synthetic line', city: 'Shelbyville', state: 'EX', postalCode: '00000', country: 'Exampleland' };
+    await writeFile(profilePath(), JSON.stringify(stored), { mode: 0o600 });
+  }
+
+  it('fills the page inside the frame of a company page with a cookie banner, and reaches review without submitting', async () => {
+    await withCountry();
+    const detected = vi.fn<typeof detect>(detect);
+    const shown: { clicks?: unknown; model?: Record<string, string> } = {};
+    const engine = {
+      ...deps(careers()),
+      detect: detected,
+      launch: vi.fn<EngineDeps['launch']>(async (options) => {
+        const browser = await launchBrowser(options);
+        return {
+          ...browser,
+          close: async () => {
+            const frame = browser.context.pages()[0]!.frames().find((candidate) => candidate.url().includes('/job-boards.html'))!;
+            shown.clicks = await frame.evaluate('window.__fixture.clicks');
+            shown.model = await frame.evaluate('window.__fixture.model');
+            await browser.close();
+          },
+        };
+      }),
+    };
+    const run = await cli(engine, [careers()]);
+    expect(run.code).toBe(0);
+    expect(run.result).toMatchObject({ status: 'review', step: 'review' });
+    expect(await detected.mock.results[0]!.value).toMatchObject({ kind: 'detected', ats: 'greenhouse', via: 'frame' });
+    const fields = await fieldsOf(careers());
+    const statusOf = (key: string) => fields.find((field) => field.key === key)?.status;
+    for (const key of [
+      'first name', 'last name', 'email', 'country', 'phone', 'location city', 'resume cv', 'linkedin profile',
+      'are you legally authorized to work in the united states', 'why do you want to work here',
+      'gender', 'are you hispanic latino', 'veteran status',
+    ]) expect(statusOf(key), key).toBe('filled');
+    expect(fields.filter((field) => field.status === 'mismatch')).toEqual([]);
+    expect(fields.filter((field) => field.status === 'skipped').map((field) => field.key)).toEqual([
+      'preferred first name', 'cover letter', 'website',
+    ]);
+    expect((await state(careers()))['completedSteps']).toEqual(['contact', 'location', 'questions', 'eeo']);
+    // The values reached the page, the hidden react-select copy was left alone, and nothing was clicked.
+    expect(shown.model).toMatchObject({
+      first_name: 'Zebulon', country: 'Exampleland', 'candidate-location': 'Shelbyville, Exampleland', resume: 'resume.pdf',
+    });
+    expect(shown.clicks).toEqual([]);
+    for (const secret of secrets) expect(run.stdout + run.stderr).not.toContain(secret);
+  });
+
+  it('reads the new layout as labelled fields: hidden labels skipped, required marks stripped, phone split', async () => {
+    const { page } = await openFixture('/greenhouse/job-boards.html');
+    const main = await scan(page, sections.main);
+    expect(main.map(({ label, control, required }) => ({ label, control, required }))).toEqual([
+      { label: 'First Name', control: 'text', required: true },
+      { label: 'Last Name', control: 'text', required: true },
+      { label: 'Preferred First Name', control: 'text', required: false },
+      { label: 'Email', control: 'text', required: true },
+      { label: 'Country', control: 'combobox', required: true },
+      { label: 'Phone', control: 'text', required: true },
+      { label: 'Location (City)', control: 'location', required: true },
+      { label: 'Resume/CV', control: 'file', required: true },
+      { label: 'Cover Letter', control: 'file', required: false },
+    ]);
+    const questions = await scan(page, sections.questions);
+    expect(questions.map(({ label }) => label)).toEqual([
+      'LinkedIn Profile', 'Website', 'Are you legally authorized to work in the United States?', 'Why do you want to work here?',
+    ]);
+    expect((await scan(page, sections.voluntary, true)).map(({ label }) => label))
+      .toEqual(['Gender', 'Are you Hispanic/Latino?', 'Veteran Status']);
+    expect((await scan(page, sections.allVoluntary, true)).map(({ label }) => label))
+      .toEqual(['Gender', 'Are you Hispanic/Latino?', 'Race', 'Veteran Status']);
+  });
+
+  it('verifies the location by the picker\'s shown value, and the resume by the exact file name', async () => {
+    const { page } = await openFixture('/greenhouse/job-boards.html');
+    const guard = dryRunGuard();
+    const ctx = { guard, step: 'contact' };
+    const profile = await loadedProfile();
+    const blocks = await scan(page, sections.main);
+    const byKey = (key: string) => blocks.find((block) => block.key === key)!;
+    expect((await fillBlock(ctx, byKey('location city'), profile as never))).toEqual({
+      status: expect.objectContaining({ status: 'filled' }),
+    });
+    expect((await fillBlock(ctx, byKey('resume cv'), profile as never))).toEqual({
+      status: expect.objectContaining({ status: 'filled' }),
+    });
+    expect(await page.locator('.file-upload__name').first().innerText()).toBe('resume.pdf');
+    // "Accepted file types: pdf" is on show before and after, yet only the name confirms the upload.
+    expect(await page.locator('.file-upload__name').nth(1).innerText()).toBe('');
+  });
+
+  it('reports a resume the page never shows as a mismatch', async () => {
+    const { page } = await openFixture('/greenhouse/job-boards.html');
+    await page.evaluate("document.querySelector('.file-upload__name').remove()");
+    const blocks = await scan(page, sections.main);
+    const resume = blocks.find((block) => block.key === 'resume cv')!;
+    const filled = await fillBlock({ guard: dryRunGuard(), step: 'contact' }, resume, await loadedProfile() as never);
+    expect(filled).toEqual({ status: expect.objectContaining({ status: 'mismatch' }) });
+  });
+
+  it('asks for a required Country the profile cannot answer, and an unknown required question', async () => {
+    const stopped = await cli(deps(boardsExtra()), [boardsExtra()]);
+    expect(stopped.code).toBe(10);
+    expect(stopped.result['pendingQuestions']).toEqual([
+      expect.objectContaining({ key: 'country', type: 'select', required: true }),
+      expect.objectContaining({ key: 'favourite colour', type: 'text', required: true }),
+    ]);
+  });
+
+  it('refuses the Submit button of the new layout in dry-run', async () => {
+    const { page } = await openFixture('/greenhouse/job-boards.html');
+    await expect(dryRunGuard()(page.locator('.application--submit button[type=submit]'), { kind: 'click' }))
+      .rejects.toBeInstanceOf(GuardStop);
+    expect(await page.evaluate('window.__fixture.clicks')).toEqual([]);
+  });
+
+  it('confirms the new layout, and still reports a page with neither layout as not recognized', async () => {
+    const { page } = await openFixture('/greenhouse/job-boards.html');
+    expect(await driver.confirm(page)).toBe(true);
+    await page.evaluate("document.querySelectorAll('.application--questions').forEach((block) => block.remove())");
+    const run = async () => { for await (const result of driver.steps({ page, guard: dryRunGuard(), profile: await storedProfile() } as unknown as RunContext)) void result; };
+    await expect(run()).rejects.toThrow(/not recognized/);
   });
 });
