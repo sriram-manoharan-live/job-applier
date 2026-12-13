@@ -236,6 +236,19 @@ describe('the verification step', () => {
     }
   });
 
+  it('writes a failed tracker update to the step log and still reports the submission', async () => {
+    const warn = vi.fn();
+    const { live } = liveWith(async () => ({ kind: 'submitted' }));
+    // The store's own update works; the tracker then cannot be recorded because the result is unusable.
+    const update = async () => undefined as never;
+    const outcome = await attemptSubmit(
+      { ...live, store: { load: (id: string) => store.load(id), update, stepLogger: async () => ({ warn }) } as never },
+      right, noAnswer,
+    );
+    expect(outcome).toMatchObject({ kind: 'review', step: 'submitted' });
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ step: 'tracker', status: 'failed' }));
+  });
+
   it('says the application was sent when the ATS does not accept the code, and leaves the step to the candidate', async () => {
     const { live } = liveWith(async () => verifying(async () => ({ kind: 'failed', detail: 'The code was not accepted.' })));
     expect(await attemptSubmit(live, right, noAnswer)).toEqual({

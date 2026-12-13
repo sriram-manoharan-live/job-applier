@@ -145,11 +145,29 @@ describe('a real profile', () => {
       appId, ats: 'greenhouse', jobId: '1', timestamp: '2026-12-09T11:59:00.000Z', outcome: 'submitted',
     }]);
     expect(await state()).toMatchObject({ finished: true, lastResult: { status: 'submitted', step: 'submit' } });
+    // The tracker agrees: submitted, with the event that says how.
+    const tracker = JSON.parse(await readFile(path.join(home, 'tracker.json'), 'utf8')) as { applications: { events: Record<string, unknown>[] }[] };
+    expect(tracker.applications).toMatchObject([{ appId, status: 'submitted', company: 'acme' }]);
+    expect(tracker.applications[0]!.events.at(-1)).toMatchObject({ type: 'submitted', status: 'submitted', ref: 'submit', source: 'cli' });
 
     // A second request cannot click again.
     expect((await applySubmit(...confirm())).code).toBe(20);
     expect(submitClicks()).toBe(1);
     expect((await audit()).filter((entry) => entry['outcome'] === 'submitted')).toHaveLength(1);
+    expect(await held.close()).toBe(0);
+  });
+
+  it('still submits when the tracker refuses the update, and says why in the step log', async () => {
+    const held = await holding({ behavior: 'done' });
+    // A tracker file from a newer version is refused, never rebuilt over.
+    await writeFile(path.join(home, 'tracker.json'), JSON.stringify({ schemaVersion: 2, applications: [] }), { mode: 0o600 });
+    const submitted = await applySubmit(...confirm());
+    expect(submitted.code).toBe(0);
+    expect(submitClicks()).toBe(1);
+    expect(await state()).toMatchObject({ finished: true });
+    const log = await readFile(path.join(home, 'applications', appId, 'steps.log'), 'utf8');
+    expect(log.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>).at(-1))
+      .toMatchObject({ step: 'tracker', status: 'failed', level: 'warn' });
     expect(await held.close()).toBe(0);
   });
 

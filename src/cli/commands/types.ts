@@ -1,4 +1,5 @@
 import type { LoadedProfile } from '../../profile/index.ts';
+import type { TrackerEntry } from '../../tracker/index.ts';
 import type { AtsName, BlockedReason, FieldStatus, Outcome, PendingQuestion, RunMode } from '../../types.ts';
 
 export interface CommandContext {
@@ -59,6 +60,10 @@ export interface CommandOutcome {
   application?: ApplicationDetail;
   /** `apply mail`: the configured provider and whether it can read mail. */
   mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
+  /** `list`: the tracked applications, without their timelines. */
+  tracked?: Omit<TrackerEntry, 'events'>[];
+  /** `show` and `mark`: one tracked application with its timeline. */
+  trackedApplication?: TrackerEntry;
   /** Applications whose stored progress `prune` removed. */
   pruned?: string[];
   /** Settles when the browser left open at review is done with; the process stays alive until then. */

@@ -9,6 +9,7 @@ import { resumeCommand } from './resume.ts';
 import { reviewCommand } from './review.ts';
 import { statusCommand } from './status.ts';
 import { submitCommand } from './submit.ts';
+import { listCommand, markCommand, showCommand } from './tracker.ts';
 
 export const commandRegistry = {
   apply: applyCommand,
@@ -22,4 +23,7 @@ export const commandRegistry = {
   capture: captureCommand,
   prune: pruneCommand,
   mail: mailCommand,
+  list: listCommand,
+  mark: markCommand,
+  show: showCommand,
 };

@@ -1,5 +1,6 @@
 import type { BlockedReason, ExitCode, Outcome, PendingQuestion, RunMode } from '../types.ts';
 import type { ApplicationDetail, ApplicationSummary } from './commands/types.ts';
+import type { TrackerEntry } from '../tracker/index.ts';
 import { createRedactor } from '../log/index.ts';
 
 export interface CliResult {
@@ -15,6 +16,8 @@ export interface CliResult {
   application?: ApplicationDetail;
   pruned?: string[];
   mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
+  tracked?: Omit<TrackerEntry, 'events'>[];
+  trackedApplication?: TrackerEntry;
 }
 
 export const OUTCOME_EXIT_CODE = {

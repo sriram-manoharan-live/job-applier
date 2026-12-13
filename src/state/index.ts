@@ -1,4 +1,4 @@
-export { appendAudit } from './audit.ts';
+export { appendAudit, readAudit } from './audit.ts';
 export type { AuditEntry } from './audit.ts';
 export { acquireApplicationLock, ApplicationLockBusy } from './locks.ts';
 export type { ReleaseLock } from './locks.ts';
