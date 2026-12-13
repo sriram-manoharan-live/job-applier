@@ -51,9 +51,12 @@ async function audit(live: LiveSession, outcome: AuditOutcome): Promise<void> {
 async function trackSubmit(live: LiveSession, sent: ApplicationState): Promise<void> {
   const failure = await new Tracker(live.home).quietly((tracker) => tracker.recordOutcome(sent));
   if (!failure) return;
-  await live.store.stepLogger(live.appId, { sensitiveValues: stringLeaves(live.profile) })
-    .then((logger) => logger.warn({ step: 'tracker', status: 'failed', msg: `tracker: ${failure}` }))
-    .catch(() => undefined);
+  try {
+    const logger = await live.store.stepLogger(live.appId, { sensitiveValues: stringLeaves(live.profile) });
+    logger.warn({ step: 'tracker', status: 'failed', msg: `tracker: ${failure}` });
+  } catch {
+    // Nowhere left to say so: the submission itself already happened and was audited.
+  }
 }
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Submitting failed.';
