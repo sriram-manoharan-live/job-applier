@@ -10,8 +10,8 @@ import { assertTransition, canTransition, isStatus, statusForOutcome, STATUSES, 
 import { trackerFileSchema, type Source, type TrackerEntry, type TrackerEvent, type TrackerFile } from './schema.ts';
 
 const MIN_ID_PREFIX = 8;
-const MAX_NOTE = 500;
 const MAX_TEXT = 500;
+const MAX_NOTE = MAX_TEXT;
 
 class NewerTracker extends Error {}
 
@@ -84,8 +84,9 @@ export class Tracker {
 
   /** Adds the application as a draft when it is not tracked yet. */
   async upsert(state: ApplicationState): Promise<TrackerEntry> {
-    return this.run((file) => file.applications.find((entry) => entry.appId === state.appId) ??
-      track(file, entryFrom(state)));
+    // Most calls find the application already tracked: look first, so those never rewrite the file.
+    const known = await this.run((file) => file.applications.find((entry) => entry.appId === state.appId), false);
+    return known ?? this.run((file) => ensure(file, state));
   }
 
   /**
@@ -96,7 +97,7 @@ export class Tracker {
     const { lastResult } = state;
     if (!lastResult) return undefined;
     return this.run((file) => {
-      const entry = file.applications.find((item) => item.appId === state.appId) ?? track(file, entryFrom(state));
+      const entry = ensure(file, state);
       const next = statusForOutcome(lastResult);
       if (next && next !== entry.status && (canTransition(entry.status, next) || sentAfterWithdrawing(entry, next))) {
         entry.status = next;
@@ -225,7 +226,11 @@ export class Tracker {
   }
 }
 
-function track(file: TrackerFile, entry: TrackerEntry): TrackerEntry {
+/** The application's entry, added as a draft when it is not tracked yet. */
+function ensure(file: TrackerFile, state: ApplicationState): TrackerEntry {
+  const known = file.applications.find((entry) => entry.appId === state.appId);
+  if (known) return known;
+  const entry = entryFrom(state);
   file.applications.push(entry);
   return entry;
 }
@@ -240,11 +245,10 @@ function sentAfterWithdrawing(entry: TrackerEntry, next: Status): boolean {
 }
 
 function find(file: TrackerFile, id: string): TrackerEntry {
-  if (id.length < MIN_ID_PREFIX && !file.applications.some((entry) => entry.appId === id)) {
-    throw new Error(`Give at least ${MIN_ID_PREFIX} characters of the application ID`);
-  }
-  const matches = file.applications.filter((entry) => entry.appId === id ||
-    (id.length >= MIN_ID_PREFIX && entry.appId.startsWith(id)));
+  const exact = file.applications.find((entry) => entry.appId === id);
+  if (exact) return exact;
+  if (id.length < MIN_ID_PREFIX) throw new Error(`Give at least ${MIN_ID_PREFIX} characters of the application ID`);
+  const matches = file.applications.filter((entry) => entry.appId.startsWith(id));
   if (matches.length > 1) throw new Error('That ID matches more than one application; use more of it');
   if (!matches[0]) throw new Error('No tracked application has that ID');
   return matches[0];
