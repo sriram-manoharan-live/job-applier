@@ -55,31 +55,46 @@ describe('Outlook query translation', () => {
 });
 
 describe('Outlook sender authentication', () => {
-  const header = (value: unknown, name: unknown = 'Authentication-Results') => [{ name: 'Received', value: 'x' }, { name, value }];
+  const external = { name: 'X-MS-Exchange-Organization-AuthAs', value: 'Anonymous' };
+  const header = (value: unknown, name: unknown = 'Authentication-Results') =>
+    [{ name: 'Received', value: 'x' }, { name, value }, external];
+  const pass = 'spf=pass; dmarc=pass action=none header.from=ats.example; compauth=pass reason=100';
 
-  it('accepts Exchange Online DMARC pass aligned with the sender domain', () => {
+  it('accepts Exchange Online DMARC and compauth pass aligned with the sender domain', () => {
     expect(authenticatedSender(header('spf=pass smtp.mailfrom=ats.example; dkim=pass header.d=ats.example;dmarc=pass action=none header.from=ATS.example;compauth=pass'), sender)).toBe(sender);
-    expect(authenticatedSender(header('mx.protection.outlook.com; dmarc=pass header.from=ats.example', 'authentication-results'), sender)).toBe(sender);
-    expect(authenticatedSender(header('spf=pass (comment; with a semicolon) smtp.mailfrom=ats.example; dmarc=pass (p=none) header.from=ats.example'), sender)).toBe(sender);
+    expect(authenticatedSender(header('mx.protection.outlook.com; dmarc=pass header.from=ats.example; compauth=pass', 'authentication-results'), sender)).toBe(sender);
+    expect(authenticatedSender(header('spf=pass (comment; with a semicolon) smtp.mailfrom=ats.example; dmarc=pass (p=none) header.from=ats.example; compauth=pass (r=1)'), sender)).toBe(sender);
+    expect(authenticatedSender([{ name: 'Authentication-Results', value: pass }, { name: 'x-ms-exchange-organization-authas', value: ' anonymous ' }], sender)).toBe(sender);
   });
 
   it('rejects failing, misaligned, foreign or missing results', () => {
-    expect(authenticatedSender(header('spf=pass; dmarc=fail action=none header.from=ats.example'), sender)).toBeUndefined();
-    expect(authenticatedSender(header('spf=pass; dmarc=bestguesspass header.from=ats.example'), sender)).toBeUndefined();
-    expect(authenticatedSender(header('spf=pass; dmarc=pass header.from=evil.example'), sender)).toBeUndefined();
-    expect(authenticatedSender(header('spf=pass; dkim=pass header.d=ats.example'), sender)).toBeUndefined();
-    expect(authenticatedSender(header('spf=pass; dmarc=pass'), sender)).toBeUndefined();
-    expect(authenticatedSender(header('mx.evil.example; dmarc=pass header.from=ats.example'), sender)).toBeUndefined();
+    expect(authenticatedSender(header('spf=pass; dmarc=fail action=none header.from=ats.example; compauth=pass'), sender)).toBeUndefined();
+    expect(authenticatedSender(header('spf=pass; dmarc=bestguesspass header.from=ats.example; compauth=pass'), sender)).toBeUndefined();
+    expect(authenticatedSender(header('spf=pass; dmarc=pass header.from=evil.example; compauth=pass'), sender)).toBeUndefined();
+    expect(authenticatedSender(header('spf=pass; dkim=pass header.d=ats.example; compauth=pass'), sender)).toBeUndefined();
+    expect(authenticatedSender(header('spf=pass; dmarc=pass; compauth=pass'), sender)).toBeUndefined();
+    expect(authenticatedSender(header('spf=pass; dmarc=pass header.from=ats.example'), sender)).toBeUndefined();
+    expect(authenticatedSender(header('spf=pass; dmarc=pass header.from=ats.example; compauth=fail reason=000'), sender)).toBeUndefined();
+    expect(authenticatedSender(header('mx.evil.example; dmarc=pass header.from=ats.example; compauth=pass'), sender)).toBeUndefined();
     expect(authenticatedSender(header(42), sender)).toBeUndefined();
-    expect(authenticatedSender([{ name: 7, value: 'dmarc=pass header.from=ats.example' }], sender)).toBeUndefined();
+    expect(authenticatedSender([{ name: 7, value: pass }, external], sender)).toBeUndefined();
+    expect(authenticatedSender([external], sender)).toBeUndefined();
     expect(authenticatedSender([], sender)).toBeUndefined();
     expect(authenticatedSender(undefined, sender)).toBeUndefined();
   });
 
+  it('trusts the stamp only on mail Exchange received from outside', () => {
+    // Internal, connector or relayed mail: Exchange may not stamp it, so a sender-written header can sit on top.
+    expect(authenticatedSender([{ name: 'Authentication-Results', value: pass }], sender)).toBeUndefined();
+    expect(authenticatedSender([{ name: 'Authentication-Results', value: pass }, { name: 'X-MS-Exchange-Organization-AuthAs', value: 'Internal' }], sender)).toBeUndefined();
+    expect(authenticatedSender([{ name: 'Authentication-Results', value: pass }, { name: 'X-MS-Exchange-Organization-AuthAs', value: 7 }], sender)).toBeUndefined();
+  });
+
   it('reads only the topmost header, so a forged lower one cannot vouch', () => {
     const headers = [
-      { name: 'Authentication-Results', value: 'spf=fail; dmarc=fail header.from=ats.example' },
-      { name: 'Authentication-Results', value: 'spf=pass; dmarc=pass header.from=ats.example' },
+      { name: 'Authentication-Results', value: 'spf=fail; dmarc=fail header.from=ats.example; compauth=fail' },
+      { name: 'Authentication-Results', value: pass },
+      external,
     ];
     expect(authenticatedSender(headers, sender)).toBeUndefined();
   });

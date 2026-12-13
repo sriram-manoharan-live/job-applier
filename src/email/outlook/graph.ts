@@ -137,7 +137,9 @@ export function createOutlookMailClient(options: OutlookMailOptions): MailProvid
       try {
         return ids(await get(`/me/messages?${outlookSearchParams(query)}`, timeoutMs, signal));
       } catch (error) {
-        // Graph rejects some sender filters as too complex: filter senders locally instead.
+        // Graph rejects some sender filters as too complex: filter senders locally instead. Only the
+        // newest `limit` messages since the trigger are seen, so a code buried under more than that
+        // many newer messages is missed and the candidate is asked (fails safe).
         if (!(error instanceof GraphStatusError) || error.status !== 400) throw error;
         return ids(await get(`/me/messages?${outlookSearchParams(query, false)}`, timeoutMs, signal), senders);
       }

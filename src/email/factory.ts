@@ -8,6 +8,7 @@ import {
   createOutlookAuth,
   createOutlookMailClient,
   OUTLOOK_KEYCHAIN_SERVICE,
+  OutlookNotConnectedError,
   type Fetch,
   type OutlookAuth,
 } from "./outlook/index.ts";
@@ -45,10 +46,18 @@ export function createMailProvider(mail: MailConfig, deps: MailProviderDeps = {}
   });
 }
 
-/** The provider `mail.provider` in `~/.job-applier/config.json` names (Gmail when unset). */
+/**
+ * The provider `mail.provider` in `~/.job-applier/config.json` names (Gmail when unset).
+ * Outlook without a stored sign-in fails here, so the candidate is asked for the code at once
+ * instead of after a poll window of searches that can never succeed.
+ */
 export async function configuredMailProvider(
   home: string = resolveHomeRoot(),
   deps: MailProviderDeps = {},
 ): Promise<MailProvider> {
-  return createMailProvider((await loadConfig(home)).mail, deps);
+  const { mail } = await loadConfig(home);
+  if (mail.provider === "outlook" && !(await outlookAuthFor(mail, deps).status()).connected) {
+    throw new OutlookNotConnectedError();
+  }
+  return createMailProvider(mail, deps);
 }

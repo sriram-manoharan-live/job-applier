@@ -47,6 +47,12 @@ export interface OutlookAuth {
 }
 
 const scopeName = (scope: string): string => scope.slice(scope.lastIndexOf("/") + 1).toLowerCase();
+/** The grant includes Mail.Read and nothing beyond read-only mail. */
+const readOnly = (scopes: readonly string[]): boolean => {
+  const granted = scopes.map(scopeName);
+  return granted.includes("mail.read") && granted.every((scope) => ALLOWED_GRANTED.has(scope));
+};
+const BEYOND_READ_ONLY = "Outlook granted permissions beyond read-only mail";
 
 /** The cache lives only in the Keychain; while `holding`, writes wait until the grant is checked. */
 function keychainCachePlugin(secret: KeychainSecret) {
@@ -114,12 +120,16 @@ export function createOutlookAuth(options: OutlookAuthOptions): OutlookAuth {
         }).catch(failed);
         if (!result?.account) throw new Error("Outlook sign-in did not complete");
         protect(result.accessToken);
-        const granted = result.scopes.map(scopeName);
-        if (!granted.includes("mail.read") || granted.some((scope) => !ALLOWED_GRANTED.has(scope))) {
+        const tokenCache = app.getTokenCache();
+        if (!readOnly(result.scopes)) {
           // Forget it in memory too; the held cache write is dropped below.
-          await app.getTokenCache().removeAccount(result.account).catch(failed);
-          throw new Error("Outlook granted permissions beyond read-only mail; the sign-in was not saved");
+          await tokenCache.removeAccount(result.account).catch(failed);
+          throw new Error(`${BEYOND_READ_ONLY}; the sign-in was not saved`);
         }
+        // Reconnecting replaces the sign-in: only the account just signed in stays cached.
+        const others = (await tokenCache.getAllAccounts().catch(failed))
+          .filter((cached) => cached.homeAccountId !== result.account?.homeAccountId);
+        for (const other of others) await tokenCache.removeAccount(other).catch(failed);
         await cache.release(true).catch(failed);
         committed = true;
         return { account: result.account.username };
@@ -139,6 +149,10 @@ export function createOutlookAuth(options: OutlookAuthOptions): OutlookAuth {
             : new Error("Could not get an Outlook access token");
         });
       protect(result.accessToken);
+      // A later admin or user consent could widen what refreshed tokens carry: refuse to use them.
+      if (!readOnly(result.scopes)) {
+        throw new OutlookNotConnectedError(`${BEYOND_READ_ONLY}; Outlook mail is not read until that is removed`);
+      }
       return result.accessToken;
     },
     async status() {

@@ -99,6 +99,38 @@ describe('Outlook device-code sign-in', () => {
     await expect(auth.getAccessToken()).rejects.toThrow('Outlook is not connected. Run `apply mail connect outlook`.');
   });
 
+  it('replaces the stored sign-in when a different account connects', async () => {
+    const keychain = fakeKeychain();
+    await authWith(keychain.secret).connect(() => undefined);
+    ms.options.signInAs = { username: 'other@example.test', oid: '00000000-0000-4000-8000-0000000000cc' };
+    const auth = authWith(keychain.secret);
+    expect(await auth.connect(() => undefined)).toEqual({ account: 'other@example.test' });
+    expect(await auth.status()).toEqual({ connected: true, account: 'other@example.test' });
+    const stored = keychain.saved.get('job-applier:mail:outlook')!;
+    expect(stored).not.toContain(FAKE_ACCOUNT);
+    expect(await authWith(keychain.secret).status()).toEqual({ connected: true, account: 'other@example.test' });
+  });
+
+  it('keeps one account when the same account connects again', async () => {
+    const keychain = fakeKeychain();
+    await authWith(keychain.secret).connect(() => undefined);
+    const auth = authWith(keychain.secret);
+    expect(await auth.connect(() => undefined)).toEqual({ account: FAKE_ACCOUNT });
+    expect(await auth.getAccessToken()).toBe('fake-access-token-2');
+  });
+
+  it('stops using tokens once a refresh carries permissions beyond read-only mail', async () => {
+    const keychain = fakeKeychain();
+    const auth = authWith(keychain.secret);
+    await auth.connect(() => undefined);
+    ms.options.grantedScope = 'Mail.Read Mail.Send openid profile offline_access';
+    const error = await auth.getAccessToken(true).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(OutlookNotConnectedError);
+    expect((error as Error).message).toBe(
+      'Outlook granted permissions beyond read-only mail; Outlook mail is not read until that is removed',
+    );
+  });
+
   it('refuses and does not store a grant broader than read-only mail', async () => {
     ms.options.grantedScope = 'Mail.Read Mail.Send openid profile offline_access';
     const keychain = fakeKeychain();

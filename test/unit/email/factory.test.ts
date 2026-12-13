@@ -48,6 +48,14 @@ describe('mail provider selection', () => {
     expect(await outlook.search({ senders: ['verify@ats.example'] })).toEqual(['outlook:msg:m1']);
   });
 
+  it('refuses Outlook without a stored sign-in, so the candidate is asked at once', async () => {
+    const mail = { provider: 'outlook' as const, outlook: { clientId: FAKE_CLIENT_ID, tenant: 'common' } };
+    await writeFile(configPath(home), JSON.stringify({ mail }));
+    await expect(configuredMailProvider(home, { secret: memorySecret(), fetch: ms.fetch }))
+      .rejects.toThrow('Outlook is not connected. Run `apply mail connect outlook`.');
+    expect(ms.requests.some((request) => request.path.includes('/me/messages'))).toBe(false);
+  });
+
   it('builds Outlook with production defaults (Keychain, global fetch)', () => {
     const mail = { provider: 'outlook' as const, outlook: { clientId: FAKE_CLIENT_ID, tenant: 'common' } };
     if (process.platform === 'darwin') {

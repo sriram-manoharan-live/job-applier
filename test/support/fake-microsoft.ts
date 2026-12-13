@@ -20,6 +20,8 @@ export interface FakeGraphMessage {
   contentType?: 'text' | 'html';
   /** Top Authentication-Results header; default: dmarc=pass for the sender's domain. */
   authenticationResults?: string | null;
+  /** X-MS-Exchange-Organization-AuthAs; default `Anonymous` (external mail Exchange stamped). */
+  authAs?: string | null;
   extraHeaders?: { name: string; value: string }[];
 }
 
@@ -50,6 +52,8 @@ export interface FakeMicrosoftOptions {
   rawNextGraph?: string;
   /** Next Graph request answers 401 even with a valid token. */
   expireNextToken?: boolean;
+  /** Account tokens are issued for; default FAKE_ACCOUNT. */
+  signInAs?: { username: string; oid: string };
 }
 
 const b64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -164,9 +168,10 @@ export class FakeMicrosoft {
     const accessToken = `fake-access-token-${this.issued}`;
     this.validTokens.add(accessToken);
     const now = Math.floor(Date.now() / 1000);
+    const { username, oid } = this.options.signInAs ?? { username: FAKE_ACCOUNT, oid: USER_ID };
     const idToken = `${b64url({ alg: 'none', typ: 'JWT' })}.${b64url({
       aud: FAKE_CLIENT_ID, iss: `https://login.microsoftonline.com/${TENANT_ID}/v2.0`, iat: now, nbf: now, exp: now + 3600,
-      name: 'Synthetic Candidate', preferred_username: FAKE_ACCOUNT, oid: USER_ID, sub: 'synthetic-subject', tid: TENANT_ID, ver: '2.0',
+      name: 'Synthetic Candidate', preferred_username: username, oid, sub: 'synthetic-subject', tid: TENANT_ID, ver: '2.0',
     })}.`;
     const expiresIn = this.options.expiresIn ?? 3600;
     return {
@@ -177,7 +182,7 @@ export class FakeMicrosoft {
       access_token: accessToken,
       refresh_token: `fake-refresh-token-${this.issued}`,
       id_token: idToken,
-      client_info: b64url({ uid: USER_ID, utid: TENANT_ID }),
+      client_info: b64url({ uid: oid, utid: TENANT_ID }),
     };
   }
 
@@ -249,6 +254,7 @@ export class FakeMicrosoft {
       internetMessageHeaders: [
         { name: 'Received', value: 'from mail.example.test by protection.outlook.com' },
         ...(auth === null ? [] : [{ name: 'Authentication-Results', value: auth }]),
+        ...(message.authAs === null ? [] : [{ name: 'X-MS-Exchange-Organization-AuthAs', value: message.authAs ?? 'Anonymous' }]),
         ...(message.extraHeaders ?? []),
       ],
     };
