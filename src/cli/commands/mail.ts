@@ -1,6 +1,6 @@
 import { loadConfig, saveMailProvider } from '../../config/index.ts';
 import { outlookAuthFor, type MailProviderId } from '../../email/index.ts';
-import type { OutlookAuth } from '../../email/outlook/index.ts';
+import { OutlookNotConnectedError, type OutlookAuth } from '../../email/outlook/index.ts';
 import type { MailConfig } from '../../config/index.ts';
 import { ensureHome, resolveHomeRoot } from '../../home/layout.ts';
 import type { CommandContext, CommandHandler, CommandOutcome } from './types.ts';
@@ -50,10 +50,16 @@ export function createMailCommand({
     if (!mail.outlook) {
       return done('outlook', false, 'Mail provider: Outlook, not set up. Set mail.outlook.clientId in config.json, then run `apply mail connect outlook`.');
     }
-    const signedIn = await outlookAuth(mail).status();
-    if (!signedIn.connected) {
+    const auth = outlookAuth(mail);
+    if (!(await auth.status()).connected) {
       return done('outlook', false, 'Mail provider: Outlook, not connected. Run `apply mail connect outlook`.');
     }
+    // A cached account is not enough: the sign-in may have expired, been revoked or widened.
+    const unusable = await auth.getAccessToken().then(() => undefined, (error: unknown) => error);
+    if (unusable instanceof OutlookNotConnectedError) {
+      return done('outlook', false, `Mail provider: Outlook, not usable. ${unusable.message}`);
+    }
+    if (unusable) throw unusable;
     return done('outlook', true, 'Mail provider: Outlook, connected with read-only mail access.');
   };
 

@@ -56,6 +56,18 @@ describe('mail provider selection', () => {
     expect(ms.requests.some((request) => request.path.includes('/me/messages'))).toBe(false);
   });
 
+  it('refuses Outlook whose stored sign-in was revoked, so the candidate is asked at once', async () => {
+    const secret = memorySecret();
+    const mail = { provider: 'outlook' as const, outlook: { clientId: FAKE_CLIENT_ID, tenant: 'common' } };
+    ms.options.expiresIn = 60; // Every silent call must refresh.
+    await outlookAuthFor(mail, { secret, fetch: ms.fetch }).connect(() => undefined);
+    await writeFile(configPath(home), JSON.stringify({ mail }));
+    ms.options.refreshRevoked = true;
+    await expect(configuredMailProvider(home, { secret, fetch: ms.fetch }))
+      .rejects.toThrow('The Outlook sign-in has expired. Run `apply mail connect outlook`.');
+    expect(ms.requests.some((request) => request.path.includes('/me/messages'))).toBe(false);
+  });
+
   it('builds Outlook with production defaults (Keychain, global fetch)', () => {
     const mail = { provider: 'outlook' as const, outlook: { clientId: FAKE_CLIENT_ID, tenant: 'common' } };
     if (process.platform === 'darwin') {

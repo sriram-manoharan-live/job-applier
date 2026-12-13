@@ -8,7 +8,6 @@ import {
   createOutlookAuth,
   createOutlookMailClient,
   OUTLOOK_KEYCHAIN_SERVICE,
-  OutlookNotConnectedError,
   type Fetch,
   type OutlookAuth,
 } from "./outlook/index.ts";
@@ -63,6 +62,8 @@ export async function configuredMailProvider(
   const { mail } = await loadConfig(home);
   if (mail.provider === "gmail") return createMailProvider(mail, deps);
   const auth = outlookAuthFor(mail, deps);
-  if (!(await auth.status()).connected) throw new OutlookNotConnectedError();
+  // A token, not just a cached account: an expired, revoked or widened sign-in fails here, so the
+  // candidate is asked for the code at once instead of after a poll window of failing searches.
+  await auth.getAccessToken();
   return outlookProvider(auth, deps);
 }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createMailCommand, mailCommand, validMailArgs } from '../../../src/cli/commands/mail.ts';
 import type { CommandContext } from '../../../src/cli/commands/types.ts';
 import { configPath, loadConfig } from '../../../src/config/index.ts';
-import type { OutlookAuth } from '../../../src/email/outlook/index.ts';
+import { OutlookNotConnectedError, type OutlookAuth } from '../../../src/email/outlook/index.ts';
 
 const CLIENT_ID = '00000000-0000-4000-8000-000000000067';
 let home: string;
@@ -91,6 +91,22 @@ describe('apply mail', () => {
     const connected = await status(() => fakeAuth());
     expect(connected).toMatchObject({ mail: { provider: 'outlook', connected: true }, message: 'Mail provider: Outlook, connected with read-only mail access.' });
     expect(JSON.stringify(connected)).not.toContain('candidate@example.test');
+  });
+
+  it('reports an expired or widened Outlook sign-in as not connected, even with a cached account', async () => {
+    await writeFile(configPath(home), JSON.stringify({ mail: { provider: 'outlook', outlook: { clientId: CLIENT_ID } } }));
+    const expired = new OutlookNotConnectedError('The Outlook sign-in has expired. Run `apply mail connect outlook`.');
+    const result = await createMailCommand({
+      home: async () => home, outlookAuth: () => fakeAuth({ getAccessToken: async () => { throw expired; } }),
+    })(context(['status']).context);
+    expect(result).toMatchObject({
+      mail: { provider: 'outlook', connected: false },
+      message: 'Mail provider: Outlook, not usable. The Outlook sign-in has expired. Run `apply mail connect outlook`.',
+    });
+    const offline = createMailCommand({
+      home: async () => home, outlookAuth: () => fakeAuth({ getAccessToken: async () => { throw new Error('Could not get an Outlook access token'); } }),
+    });
+    await expect(offline(context(['status']).context)).rejects.toThrow('Could not get an Outlook access token');
   });
 
   it('uses the secure home by default', async () => {
