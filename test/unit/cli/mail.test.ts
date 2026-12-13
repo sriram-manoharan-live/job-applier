@@ -206,7 +206,7 @@ describe('apply mail sync, watch and the inbox', () => {
     box.failing.add('bad');
     const outcome = await command(context(['sync']).context);
     expect(outcome.message).toBe([
-      'Mail: 1 new message(s), 1 applied, 0 waiting in `apply mail inbox`, 1 could not be read (retried next pass).',
+      'Mail: 1 new message(s), 0 applied, 0 waiting in `apply mail inbox`, 1 could not be read (retried next pass).',
       `  ${appId.slice(0, 12)}  confirmed  -> interview (not applied: the status cannot move back)`,
     ].join('\n'));
     const tracker = new Tracker(homePaths(home));

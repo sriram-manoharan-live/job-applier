@@ -109,7 +109,8 @@ export function normalizeSubject(subject: string): string {
 /** Text with anything shaped like a link or an address removed: what may be shown or kept from a subject. */
 export function withoutLinks(text: string): string {
   return text
-    .replace(/\b(?:https?|ftp|mailto|javascript|data):\S*/gi, '[link]')
+    .replace(/\b(?:https?|ftp|mailto|javascript|data|tel|sms|file|ssh):\S*/gi, '[link]')
+    .replace(/(?<!\S)\/\/\S+/g, '[link]')
     .replace(/\bwww\.\S+/gi, '[link]')
     .replace(/\S+@\S+/g, '[address]')
     // Bare hosts (`evil.example/x`) are links too once something renders them.

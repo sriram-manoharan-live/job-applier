@@ -46,7 +46,7 @@ const summary = (report: SyncReport): string => {
   const lines = report.applied.map(({ appId, class: kind, status, outcome }) =>
     `  ${appId.slice(0, ID_WIDTH)}  ${kind}  -> ${status}${outcome === 'refused' ? ' (not applied: the status cannot move back)' : outcome === 'duplicate' ? ' (already recorded)' : ''}`);
   return [
-    `Mail: ${report.scanned} new message(s), ${report.applied.length} applied, ${report.inboxed} waiting in \`apply mail inbox\`${report.failed ? `, ${report.failed} could not be read (retried next pass)` : ''}.`,
+    `Mail: ${report.scanned} new message(s), ${report.applied.filter(({ outcome }) => outcome === 'moved' || outcome === 'same').length} applied, ${report.inboxed} waiting in \`apply mail inbox\`${report.failed ? `, ${report.failed} could not be read (retried next pass)` : ''}.`,
     ...(report.inboxFull ? ['  The inbox is full: clear some with `apply mail confirm|assign|dismiss`; the rest of the mail waits until then.'] : []),
     ...(report.truncated ? [`  More matching mail than one pass reads (${PASS_LIMIT}); older messages are read on the next passes.`] : []),
     ...lines,

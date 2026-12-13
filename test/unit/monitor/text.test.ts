@@ -84,6 +84,10 @@ describe('subjects and links', () => {
       .toBe('see [link] and [link] or [link] and [address] [link]');
   });
 
+  it('replaces phone, file and scheme-relative references', () => {
+    expect(withoutLinks('call tel:+15550100 or //192.0.2.1/private or file:///etc/hosts')).toBe('call [link] or [link] or [link]');
+  });
+
   it('removes bare hosts and keeps ordinary punctuation', () => {
     expect(withoutLinks('Go to evil.example/x?y=1 or Evil.Example now')).toBe('Go to [link] or [link] now');
     expect(withoutLinks('Sr. Engineer, e.g. U.S. team: 3.5 years')).toBe('Sr. Engineer, e.g. U.S. team: 3.5 years');
