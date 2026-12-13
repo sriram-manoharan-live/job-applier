@@ -183,7 +183,7 @@ describe('the answers bank', () => {
 
     await page.locator('.answer[data-key="notice period"] .edit').click();
     await page.locator('.edit-key').fill('Notice period (weeks)');
-    await page.locator('.edit-form input[aria-label="Answer"]').fill('3');
+    await page.locator('.edit-form textarea[aria-label="Answer"]').fill('3\nweeks');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.locator('.answer[data-key="notice period weeks"]').waitFor();
     await page.locator('.answer[data-key="willing to relocate"] .edit').click();
@@ -197,7 +197,7 @@ describe('the answers bank', () => {
     await page.locator('#new-answer-value').fill('2027-01-04');
     await page.getByRole('button', { name: 'Add answer' }).click();
     await page.locator('.answer[data-key="start date"]').waitFor();
-    expect((await onDisk())['answers']).toEqual({ 'notice period weeks': '3', 'willing to relocate': false, 'start date': '2027-01-04' });
+    expect((await onDisk())['answers']).toEqual({ 'notice period weeks': '3\nweeks', 'willing to relocate': false, 'start date': '2027-01-04' });
 
     // "Asked by" opens the application.
     await page.locator('.answer[data-key="willing to relocate"] .used-by button').click();

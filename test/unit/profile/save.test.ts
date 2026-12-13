@@ -63,12 +63,12 @@ describe('writeProfile', () => {
     expect(await mode(file)).toBe(0o600);
   });
 
-  it('writes nothing when the content is already stored', async () => {
+  it('writes nothing when the content is already stored, but makes a readable file private again', async () => {
     const same = syntheticProfile();
     await writeFile(file, `${JSON.stringify(same, null, 2)}\n`, { mode: 0o644 });
     await writeProfile(file, same);
     await expect(stat(backupPath(file))).rejects.toThrow();
-    expect(await mode(file)).toBe(0o644);
+    expect(await mode(file)).toBe(0o600);
   });
 
   it.each([['[]'], ['{']])('keeps a backup of a stored file that is not a JSON object (%s)', async (text) => {

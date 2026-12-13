@@ -3,7 +3,7 @@ import path from 'node:path';
 import { AnswerError, checkAnswers, type Answer } from '../engine/answers.ts';
 import { writeFileAtomic } from '../home/atomic.ts';
 import {
-  AnswerValueSchema, answersQuestion, DUMMY_PROFILE, normalizeQuestionKey, ProfileError, saveAnswer, writeProfile,
+  AnswerValueSchema, answersQuestion, DUMMY_PROFILE, normalizeQuestionKey, ProfileError, writeProfile,
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
 import { InvalidTransition, isStatus, type Tracker, type TrackerEntry } from '../tracker/index.ts';
@@ -81,10 +81,11 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
   /** The stored progress; an unreadable state counts as none. */
   const stateOf = (appId: string) => store.load(appId).catch(() => undefined);
   const openState = async (id: string) => {
-    const { appId } = await entry(id);
+    const { appId, status } = await entry(id);
     const state = await stateOf(appId);
     if (!state) throw new HttpError(404, 'This application has no stored progress');
-    if (state.finished) throw new HttpError(409, 'This application is finished');
+    // A state still unfinished for an application marked submitted by hand is no longer open for answers or a resume.
+    if (state.finished || !isOpen(status)) throw new HttpError(409, 'This application is finished');
     return state;
   };
 
@@ -134,7 +135,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
   async function answerUsage(keys: string[]): Promise<Record<string, Usage[]>> {
     const [listed, stored] = await Promise.all([tracker.list(), store.list()]);
     const entries = new Map(listed.map((application) => [application.appId, application]));
-    const usage: Record<string, Usage[]> = {};
+    const usage = new Map<string, Usage[]>();
     for (const { appId, state } of stored) {
       const application = entries.get(appId);
       if (!state || !application) continue;
@@ -145,10 +146,11 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       const { company, title, status } = application;
       // The engine's own test, so an answer stored under an older spelling shows the applications that used it.
       for (const key of keys) {
-        if (asked.some((question) => answersQuestion(key, question))) (usage[key] ??= []).push({ appId, company, title, status });
+        if (!asked.some((question) => answersQuestion(key, question))) continue;
+        usage.set(key, [...usage.get(key) ?? [], { appId, company, title, status }]);
       }
     }
-    return usage;
+    return Object.fromEntries(usage);
   }
 
   const routes: [string, string, Handler][] = [
@@ -204,8 +206,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         if (error instanceof AnswerError) throw new HttpError(400, error.message);
         throw error;
       }
-      await serial(async () => {
-        for (const { key, value } of answers) await saveAnswer(profilePath, key, value);
+      // One write for all of them: a failure leaves the bank as it was, never half updated.
+      await editAnswers((bank) => {
+        for (const { key, value } of answers) bank[answerKey(key)] = value;
       });
       answered.set(state.appId, answers);
       return { json: { saved: answers.map(({ key }) => key) } };
@@ -287,7 +290,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         }
         const previous = request['previousKey'] === undefined ? key : savedKey(answers, request['previousKey']);
         if (previous !== key) {
-          if (Object.hasOwn(answers, key)) throw new HttpError(409, 'Another answer is already saved for that question');
+          if (Object.keys(answers).some((stored) => stored !== previous && answersQuestion(stored, key))) {
+            throw new HttpError(409, 'Another answer is already saved for that question');
+          }
           if (!Object.hasOwn(answers, previous)) throw new HttpError(404, 'No answer is saved for that question');
           delete answers[previous];
         }

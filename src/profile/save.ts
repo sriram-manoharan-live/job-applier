@@ -1,4 +1,4 @@
-import { readFile, realpath } from 'node:fs/promises';
+import { chmod, readFile, realpath } from 'node:fs/promises';
 import { writeFileAtomic } from '../home/atomic.ts';
 import { parseProfile } from './load.ts';
 
@@ -30,7 +30,11 @@ export async function writeProfile(profilePath: string, raw: unknown): Promise<s
   parseProfile(raw, file);
   const previous = await readFile(file, 'utf8');
   const next = `${JSON.stringify(raw, null, 2)}\n`;
-  if (next === previous) return file;
+  // Nothing to write, but a file that was ever left readable by others is made private again.
+  if (next === previous) {
+    await chmod(file, 0o600);
+    return file;
+  }
   const kept = withoutAnswers(previous);
   if (kept === undefined || kept !== withoutAnswers(next)) await writeFileAtomic(backupPath(file), previous);
   await writeFileAtomic(file, next);

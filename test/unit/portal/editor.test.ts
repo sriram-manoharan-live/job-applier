@@ -165,6 +165,26 @@ describe('the answers bank', () => {
     expect((await onDisk())['answers']).toEqual({ 'years of experience': '7', noticePeriod: '1 month', 'start date': 'soon' });
   });
 
+  it('lists an answer whose key is an inherited property name, and keeps line breaks of a long answer', async () => {
+    const { session } = await open({
+      questions: QUESTIONS, profile: syntheticProfile({ answers: { constructor: 'x', 'years experience': 'line one\nline two' } }),
+    });
+    await seeded.store.update(seeded.appId, { fields: [{ key: 'constructor', step: 'questions', label: 'Constructor', status: 'filled' }] });
+    const reply = await call(session, 'GET', '/api/answers');
+    expect(reply.status).toBe(200);
+    expect((reply.json() as any).usedBy.constructor).toHaveLength(1);
+    expect((reply.json() as any).answers['years experience']).toBe('line one\nline two');
+  });
+
+  it('refuses a rename onto a question the bank holds under another spelling', async () => {
+    const { session } = await open({ profile: syntheticProfile({ answers: { noticePeriod: '1 month', 'old question': 'v' } }) });
+    const reply = await call(session, 'POST', '/api/answers/edit', { previousKey: 'old question', key: 'notice period', value: 'v' });
+    expect(reply.status).toBe(409);
+    expect((await onDisk())['answers']).toEqual({ noticePeriod: '1 month', 'old question': 'v' });
+    // Renaming an answer to another spelling of its own question is allowed.
+    expect((await call(session, 'POST', '/api/answers/edit', { previousKey: 'noticePeriod', key: 'notice period', value: '2 months' })).status).toBe(200);
+  });
+
   it('renames an answer, refusing a name already taken or an answer that is not there', async () => {
     const { session } = await open({ profile: syntheticProfile({ answers: { 'old question': 'v', other: 'w' } }) });
     expect((await call(session, 'POST', '/api/answers/edit', { previousKey: 'Old question', key: 'New Question', value: 'v2' })).json())

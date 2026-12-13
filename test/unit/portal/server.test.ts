@@ -298,6 +298,18 @@ describe('POST /api/applications/:id/answers', () => {
     await rm(seeded.store.paths(seeded.appId).state);
     expect((await call(session, 'POST', target, { answers: {} })).status).toBe(404);
   });
+
+  it('refuses answers and Resume for an application marked submitted by hand while its progress is unfinished', async () => {
+    const { session, spawn } = await open({ questions: QUESTIONS });
+    await new Tracker(seeded.home).mark(seeded.appId, 'submitted', { source: 'cli' });
+    for (const [target, body] of [['answers', { answers: { years_experience: 7, relocate: 'no' } }], ['resume', {}]] as const) {
+      const reply = await call(session, 'POST', `/api/applications/${seeded.appId}/${target}`, body);
+      expect(reply.status).toBe(409);
+      expect(reply.json()).toEqual({ error: 'This application is finished' });
+    }
+    expect(spawn).not.toHaveBeenCalled();
+    expect(((await profileOnDisk())['answers'] ?? {})).toEqual({});
+  });
 });
 
 describe('POST /api/applications/:id/resume and GET /api/jobs/current', () => {

@@ -16,7 +16,8 @@ function valueInput(value, id) {
     area.value = value.join('\n');
     return { control: area, read: () => area.value.split('\n').map((line) => line.trim()).filter(Boolean) };
   }
-  const text = el('input', { id, type: 'text', 'aria-label': 'Answer', autocomplete: 'off' });
+  // A textarea keeps the line breaks of a long-form answer; a single-line input would strip them.
+  const text = el('textarea', { id, rows: '3', 'aria-label': 'Answer' });
   text.value = value;
   return { control: text, read: () => text.value };
 }
@@ -46,7 +47,7 @@ export function answersBank(root, hooks) {
 
   function row(key, value) {
     const item = el('li', { class: 'answer', 'data-key': key });
-    const users = usedBy[key] ?? [];
+    const users = Object.hasOwn(usedBy, key) ? usedBy[key] : [];
     const used = el('p', { class: 'used-by' }, users.length ? 'Asked by: ' : 'Not asked by any stored application');
     users.forEach((user, index) => {
       const open = el('button', { type: 'button', class: 'link', text: `${user.company}${user.title ? ` · ${user.title}` : ''} (${user.status})` });
