@@ -22,20 +22,12 @@ export interface TrackerOptions {
   applications?: ApplicationStore;
 }
 
-/** Query parameters that name the job itself (a company-hosted Greenhouse or Jobvite page): kept, all others go. */
-const JOB_ROUTING_PARAMS = ['gh_jid', 'p'];
-
-/** The posting's address without credentials, fragment or any query beyond the job's own routing parameters. */
+/** The posting's address without query, fragment or credentials: job data, never anything about the candidate. */
 function jobUrl(applyUrl: string): string {
   const url = new URL(applyUrl);
-  const route = new URLSearchParams();
-  for (const key of JOB_ROUTING_PARAMS) {
-    const value = url.searchParams.get(key);
-    if (value) route.set(key, value);
-  }
   url.username = '';
   url.password = '';
-  url.search = route.toString();
+  url.search = '';
   url.hash = '';
   return url.href;
 }
@@ -51,7 +43,7 @@ function entryFrom(state: ApplicationState): TrackerEntry {
   };
   if (lastResult) {
     entry.status = (state.finished ? 'submitted' : statusForOutcome(lastResult)) ?? 'draft';
-    addEvent(entry, { type: lastResult.status, at: state.updatedAt, source: 'cli', status: entry.status, ref: lastResult.step });
+    addEvent(entry, { type: lastResult.status, at: state.updatedAt, source: 'cli', status: entry.status, ref: lastResult.step.slice(0, MAX_TEXT) });
   }
   return entry;
 }
@@ -118,9 +110,12 @@ export class Tracker {
       if (next && next !== entry.status && (canTransition(entry.status, next) || sentAfterWithdrawing(entry, next))) {
         entry.status = next;
       }
-      addEvent(entry, {
-        type: lastResult.status, at: this.stamp(), source, status: entry.status, ref: lastResult.step,
-      });
+      const ref = lastResult.step.slice(0, MAX_TEXT);
+      // A rebuild just made from this very state already holds the result: it is not recorded a second time.
+      if (this.recovered && entry.events.some((event) => event.type === lastResult.status && event.ref === ref && event.at === state.updatedAt)) {
+        return entry;
+      }
+      addEvent(entry, { type: lastResult.status, at: this.stamp(), source, status: entry.status, ref });
       return entry;
     });
   }

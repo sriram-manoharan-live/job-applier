@@ -53,7 +53,7 @@ describe('tracking an application', () => {
 
     expect(entry).toEqual({
       appId: state.appId, ats: 'greenhouse', company: 'Acme-Corp', title: null,
-      jobUrl: 'https://boards.example/acme/jobs/101?gh_jid=101', status: 'draft',
+      jobUrl: 'https://boards.example/acme/jobs/101', status: 'draft',
       createdAt: state.createdAt, updatedAt: state.createdAt,
       events: [{ type: 'created', at: state.createdAt, source: 'cli', status: 'draft' }],
     });
@@ -115,13 +115,31 @@ describe('tracking an application', () => {
     expect(await tracker.list()).toHaveLength(2);
   });
 
-  it('keeps only the job\'s own routing parameters in the job URL', async () => {
+  it('strips credentials, query and fragment from the job URL', async () => {
     const state = await applications.create({
       target: { ...targetFor('101'), applyUrl: 'https://u:pw@acme.test/careers?utm_source=x&gh_jid=101&email=a#top' },
       mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'start',
     });
-    expect((await tracker.upsert(state)).jobUrl).toBe('https://acme.test/careers?gh_jid=101');
-    expect(await readFile(file(), 'utf8')).not.toMatch(/utm_source|email|pw|#top/);
+    expect((await tracker.upsert(state)).jobUrl).toBe('https://acme.test/careers');
+    expect(await readFile(file(), 'utf8')).not.toMatch(/utm_source|gh_jid|email|pw|#top/);
+  });
+
+  it('records a result once when the tracker had to be rebuilt just before it', async () => {
+    const state = await withResult(await application(), 'needs-input', 'questions');
+    // No tracker file yet: the rebuild already holds this result.
+    const entry = (await tracker.recordOutcome(state))!;
+    expect(entry.events.map((event) => event.type)).toEqual(['created', 'needs-input']);
+    // A genuinely new result is still added.
+    const next = await withResult(state, 'blocked', 'contact');
+    expect((await tracker.recordOutcome(next))!.events.map((event) => event.type)).toEqual(['created', 'needs-input', 'blocked']);
+  });
+
+  it('keeps the whole tracker valid when a step name is longer than an event reference may be', async () => {
+    await tracker.upsert(await application('102'));
+    const state = await withResult(await application('101'), 'blocked', 's'.repeat(600));
+    expect((await tracker.recordOutcome(state))!.events.at(-1)!.ref).toBe('s'.repeat(500));
+    await rm(file());
+    expect(await tracker.list()).toHaveLength(2);
   });
 
   it('adds an application it has not seen at the status its stored state shows, without repeating the result', async () => {
