@@ -83,10 +83,22 @@ function visibleText(html: string): string {
 const tidy = (text: string): string =>
   text.normalize('NFKC').replace(QUOTES, "'").replace(DOUBLE_QUOTES, '"').replace(FORMAT, '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
 
-/** Up to `TEXT_LIMIT` characters of what a reader would see in the body, normalised. */
+/** At most `limit` UTF-8 bytes of `text`, cut on a character boundary. */
+function clipBytes(text: string, limit: number): string {
+  let bytes = 0;
+  let end = 0;
+  for (const char of text) {
+    bytes += Buffer.byteLength(char);
+    if (bytes > limit) break;
+    end += char.length;
+  }
+  return text.slice(0, end);
+}
+
+/** Up to `TEXT_LIMIT` bytes of what a reader would see in the body, normalised. */
 export function plainText(body: string): string {
   const raw = body.slice(0, RAW_LIMIT).replace(/<!--[\s\S]*?(?:-->|$)/g, ' ');
-  return tidy(decodeEntities(visibleText(raw))).slice(0, TEXT_LIMIT);
+  return clipBytes(tidy(decodeEntities(visibleText(raw))), TEXT_LIMIT);
 }
 
 /** The subject, normalised the same way. */

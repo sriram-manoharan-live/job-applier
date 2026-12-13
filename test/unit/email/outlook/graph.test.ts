@@ -44,9 +44,9 @@ describe('Outlook query translation', () => {
       $filter: "receivedDateTime ge 2026-12-09T11:59:00.000Z and from/emailAddress/address eq 'verify@ats.example'",
       $orderby: 'receivedDateTime desc',
       $top: '5',
-      $select: 'id,from',
+      $select: 'id,from,receivedDateTime',
     });
-    expect(Object.fromEntries(outlookSearchParams({ senders: [sender] }, false))).toEqual({ $top: '50', $select: 'id,from' });
+    expect(Object.fromEntries(outlookSearchParams({ senders: [sender] }, false))).toEqual({ $top: '50', $select: 'id,from,receivedDateTime' });
   });
 
   it('rejects queries it could not translate safely', () => {
@@ -161,7 +161,7 @@ describe('Outlook mail client against a fake Graph server', () => {
     const [request] = ms.graphRequests();
     expect(request!.path).toBe('/graph/v1.0/me/messages');
     expect(request!.headers.authorization).toBe('Bearer fake-access-token-1');
-    expect(request!.query.get('$select')).toBe('id,from');
+    expect(request!.query.get('$select')).toBe('id,from,receivedDateTime');
 
     expect(await outlook.read(refs[1]!)).toEqual([{
       ref: 'outlook:msg:AAMk-synthetic/1+=', sender, subject: 'Your sign-in code', receivedAt: '2026-12-09T12:00:00.000Z',
@@ -320,5 +320,17 @@ describe('Outlook mail client against a fake Graph server', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('says how far back a cut-short search got, even when it found nothing', async () => {
+    ms.options.pageSize = 1;
+    ms.messages = Array.from({ length: 7 }, (_, n) => synthetic({ id: `n${n}`, from: 'news@other.example', receivedDateTime: `2026-12-09T12:0${9 - n}:00Z` }));
+    const refs = await client().search({ senders: [], senderDomains: ['ats.example'], since });
+    expect([...refs]).toEqual([]);
+    expect(refs.oldest).toBe(Date.parse('2026-12-09T12:05:00Z'));
+    // Past the limit the refs themselves say where it stopped.
+    ms.options.pageSize = 10;
+    ms.messages = Array.from({ length: 4 }, (_, n) => synthetic({ id: `a${n}`, from: 'jobs@ats.example', receivedDateTime: `2026-12-09T12:0${9 - n}:00Z` }));
+    expect((await client().search({ senders: [], senderDomains: ['ats.example'], since, limit: 2 })).oldest).toBeUndefined();
   });
 });

@@ -135,3 +135,8 @@ event `source: 'mail'`, `ref` = message id). Scope R36, R41.
 - `font-size:0` no longer hides children that set their own size (MJML wrappers). Typographic apostrophes and quotes, raw or as entities, fold to plain ones.
 - A class read from a partial body (`complete: false`) is never applied: it waits as `ambiguous-class`.
 - Long domain lists are searched in chunks of 100 instead of being cut.
+
+## Adversarial review (applied)
+
+- Fixed: a late assessment mail never moves an interviewed application back (the candidate's own choice still can); mail older than an application (less the window's day) is never matched to it; "will not be moving offices" is no longer a rejection; the "sender named like the company" shortcut is Workday-only; a confirmation subject no longer hides a body asking for an assessment or interview; message text is clipped at 2,048 bytes, not UTF-16 units; the cursor and backlog belong to one mailbox and domain list; Outlook reports how far back a cut-short search looked (also when it found nothing); a backlog page of mail from one instant steps back to the start of that second; a full inbox keeps everything, marks the overflow unhandled and holds the window; confirming or assigning keeps the suggested rule in the timeline note; the integration tests use a fixed clock.
+- Rejected, with reasons on the PR: unverified senders moving forward-only stages, stylesheet-class hiding, portal controls (SRI-104), title matching (titles are not stored yet), unmatched `other` mail kept out of the inbox.

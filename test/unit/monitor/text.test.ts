@@ -89,3 +89,13 @@ describe('subjects and links', () => {
     expect(withoutLinks('Sr. Engineer, e.g. U.S. team: 3.5 years')).toBe('Sr. Engineer, e.g. U.S. team: 3.5 years');
   });
 });
+
+describe('plainText size', () => {
+  it('keeps at most TEXT_LIMIT bytes, cut between characters', () => {
+    const wide = plainText('日'.repeat(TEXT_LIMIT));
+    expect(Buffer.byteLength(wide)).toBeLessThanOrEqual(TEXT_LIMIT);
+    expect(wide).toBe('日'.repeat(Math.floor(TEXT_LIMIT / 3)));
+    expect(plainText(`${'a'.repeat(TEXT_LIMIT - 1)}😀`)).toBe('a'.repeat(TEXT_LIMIT - 1));
+    expect(plainText('a'.repeat(TEXT_LIMIT))).toHaveLength(TEXT_LIMIT);
+  });
+});

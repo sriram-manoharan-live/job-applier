@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { MonitorConfig } from '../config/index.ts';
 import { addressDomain, senderInDomain, type MailMessage, type MailProvider } from '../email/provider.ts';
 import type { Status, Tracker, TrackerEntry } from '../tracker/index.ts';
@@ -49,6 +50,8 @@ export interface SyncReport {
   failed: number;
   /** The search returned as many messages as one pass takes: older mail in the window may not have been seen. */
   truncated: boolean;
+  /** The inbox is full: more mail is waiting, and the window stays until the candidate clears some. */
+  inboxFull: boolean;
 }
 
 /**
@@ -75,7 +78,7 @@ const candidateOf = (entry: TrackerEntry, jobIds: ReadonlyMap<string, string>): 
  * again holds everything where it is.
  */
 function moveOn(
-  searches: readonly { refs: readonly string[]; truncated: boolean }[], reached: ReadonlyMap<string, number>,
+  searches: readonly { refs: readonly string[]; truncated: boolean; oldest?: number }[], reached: ReadonlyMap<string, number>,
   cursor: { syncedThrough?: string; backlog?: Backlog }, started: string, retrying: boolean,
 ): Pick<PassCursor, 'syncedThrough' | 'backlog'> {
   if (retrying) return {};
@@ -84,14 +87,20 @@ function moveOn(
   const cut = searches.filter((search) => search.truncated);
   if (cut.length === 0) return done;
   // Each cut-short search must go on from where it stopped, so the furthest-back point any of them still needs.
-  const stops = cut.map((search) => Math.min(...search.refs.flatMap((ref) => reached.get(ref) ?? [])));
+  const stops = cut.map((search) => Math.min(search.oldest ?? Number.POSITIVE_INFINITY, ...search.refs.flatMap((ref) => reached.get(ref) ?? [])));
   const next = Math.max(...stops);
   // Back past where the last complete pass began: what is older was searched in full then.
   if (cursor.syncedThrough !== undefined && next < Date.parse(cursor.syncedThrough)) return done;
   // No message dated before the last stop: page back no further rather than loop on the same mail. (Reached times
   // are all older than `before`, so every backlog step goes further back.)
   if (!Number.isFinite(next)) return { backlog: null };
-  return { backlog: { before: new Date(next + 1).toISOString(), startedAt: backlog?.startedAt ?? started } };
+  // One millisecond past the oldest message reads it again (it is already handled). But providers cut at whole seconds
+  // and a page of mail from one instant would repeat for ever: when that does not go back past the last step, go
+  // to the start of that second instead.
+  const last = backlog === undefined ? Number.POSITIVE_INFINITY : Math.ceil(Date.parse(backlog.before) / 1000);
+  const further = Math.ceil((next + 1) / 1000) < last;
+  const before = further ? next + 1 : Math.floor(next / 1000) * 1000;
+  return { backlog: { before: new Date(before).toISOString(), startedAt: backlog?.startedAt ?? started } };
 }
 
 /**
@@ -102,7 +111,7 @@ function moveOn(
  */
 export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
   const { provider, tracker, store, settings, timeoutMs, signal } = deps;
-  const report: SyncReport = { scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false };
+  const report: SyncReport = { scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false, inboxFull: false };
   const started = (deps.now ?? (() => new Date()))().toISOString();
   const [listed, jobIds] = await Promise.all([tracker.list(), deps.jobIds ? deps.jobIds() : new Map<string, string>()]);
   const entries = listed.filter((entry) => SENT.has(entry.status));
@@ -112,19 +121,21 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
     return report;
   }
   const candidates = entries.map((entry) => candidateOf(entry, jobIds));
+  const created = new Map(entries.map((entry) => [entry.appId, Date.parse(entry.createdAt)]));
   const domains = [...new Set([...settings.atsSenderDomains, ...candidates.flatMap((candidate) => companyDomains(candidate, settings))])];
   const windowStart = Math.min(...open.map((entry) => Date.parse(entry.createdAt))) - DAY_MS;
   // After a complete pass only newer mail needs looking at; a day's overlap covers mail delivered late.
-  const cursor = await store.cursor();
+  const scope = createHash('sha256').update(`${provider.id}\n${[...domains].sort().join(',')}`).digest('hex').slice(0, 16);
+  const cursor = await store.cursor(scope);
   const since = cursor.syncedThrough === undefined ? windowStart : Math.max(windowStart, Date.parse(cursor.syncedThrough) - DAY_MS);
   const before = cursor.backlog === undefined ? undefined : Date.parse(cursor.backlog.before);
 
   // One search per chunk of domains, so a long list of employers is never cut short.
-  const searches: { refs: readonly string[]; truncated: boolean }[] = [];
+  const searches: { refs: readonly string[]; truncated: boolean; oldest?: number }[] = [];
   for (let at = 0; at < domains.length; at += MAX_DOMAINS) {
     const query = { senders: [], senderDomains: domains.slice(at, at + MAX_DOMAINS), since, limit: PASS_LIMIT, ...(before === undefined ? {} : { before }) };
     const refs = await provider.search(query, timeoutMs, signal);
-    searches.push({ refs, truncated: refs.more === true || refs.length >= PASS_LIMIT });
+    searches.push({ refs, truncated: refs.more === true || refs.length >= PASS_LIMIT, ...(refs.oldest === undefined ? {} : { oldest: refs.oldest }) });
   }
   report.truncated = searches.some((search) => search.truncated);
   const reader = provider.createReadScope?.() ?? provider;
@@ -165,7 +176,10 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
       report.scanned += 1;
       const subject = normalizeSubject(message.subject);
       const found = classify(subject, plainText(message.body));
-      const match = matchApplication({ sender: address, subject, ...(message.authenticatedSender === undefined ? {} : { authenticatedSender: message.authenticatedSender }) }, candidates, settings);
+      // Mail older than an application (give or take the day the window allows) cannot be about it: an earlier
+      // application's rejection never closes a new one at the same employer.
+      const possible = candidates.filter((candidate) => Date.parse(message.receivedAt) >= created.get(candidate.appId)! - DAY_MS);
+      const match = matchApplication({ sender: address, subject, ...(message.authenticatedSender === undefined ? {} : { authenticatedSender: message.authenticatedSender }) }, possible, settings);
       if (found.class === 'other') {
         // Nothing to apply or to ask about.
       } else if (match.kind === 'matched' && !found.ambiguous && message.complete !== false && (match.verified || !NEEDS_VERIFIED.has(found.class))
@@ -196,7 +210,7 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
     handled.push(seenKey(provider.id, key));
   }
   report.inboxed = items.length;
-  await store.record(handled, items, { ...moveOn(searches, reached, cursor, started, blocking > 0), failed: failedKeys, read: readKeys });
+  report.inboxFull = (await store.record(handled, items, { ...moveOn(searches, reached, cursor, started, blocking > 0), scope, failed: failedKeys, read: readKeys })).full;
   return report;
 }
 
@@ -225,7 +239,7 @@ export async function resolveInboxItem(
     status = item.class;
   }
   if (status === 'other') throw new Error('Say which status this message means: `apply mail assign <id> <appId> <status>`');
-  const { entry } = await tracker.applyMail(appId, { ref: item.ref, at: item.receivedAt, class: status, rule: 'candidate' }, { strict: true, source: 'cli' });
+  const { entry } = await tracker.applyMail(appId, { ref: item.ref, at: item.receivedAt, class: status, rule: item.rule === undefined ? 'candidate' : `candidate (${item.rule})` }, { strict: true, source: 'cli' });
   await store.remove(item.id);
   return { item, entry };
 }

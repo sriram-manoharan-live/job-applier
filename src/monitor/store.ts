@@ -42,6 +42,8 @@ const monitorFileSchema = z.strictObject({
   seen: z.array(z.string().min(1).max(520)).max(MAX_SEEN),
   inbox: z.array(inboxItemSchema).max(MAX_INBOX),
   lastSyncAt: timestamp.optional(),
+  /** The mailbox and domains the cursor below belongs to: a different search starts from the window's beginning. */
+  scope: z.string().max(100).optional(),
   /** When the last complete pass started: later passes only search from shortly before it. */
   syncedThrough: timestamp.optional(),
   /**
@@ -60,6 +62,8 @@ export type Backlog = { before: string; startedAt: string };
 export interface PassCursor {
   /** Set when the pass saw everything in the window. */
   syncedThrough?: string;
+  /** The mailbox and domains searched: the cursor only holds for the same search. */
+  scope?: string;
   /** The backlog still to page through; `null` clears it. */
   backlog?: Backlog | null;
   /** Keys (`seenKey` of the ref) whose read failed in this pass. */
@@ -109,8 +113,9 @@ export class MonitorStore {
   }
 
   /** Where the next pass searches from, any backlog being paged through, and how often each ref's read failed. */
-  async cursor(): Promise<{ syncedThrough?: string; backlog?: Backlog; failures: ReadonlyMap<string, number> }> {
-    const { syncedThrough, backlog, failures = [] } = await this.read();
+  async cursor(scope?: string): Promise<{ syncedThrough?: string; backlog?: Backlog; failures: ReadonlyMap<string, number> }> {
+    const { syncedThrough, backlog, failures = [], scope: stored } = await this.read();
+    if (scope !== undefined && stored !== scope) return { failures: new Map(failures.map((entry) => [entry.ref, entry.count])) };
     return {
       ...(syncedThrough === undefined ? {} : { syncedThrough }),
       ...(backlog === undefined ? {} : { backlog }),
@@ -119,17 +124,25 @@ export class MonitorStore {
   }
 
   /** One pass's result: handled keys, new inbox items, when the pass ran, and how the window moves on. */
-  async record(seen: readonly string[], items: readonly InboxItem[], cursor: PassCursor = {}): Promise<void> {
+  async record(seen: readonly string[], items: readonly InboxItem[], cursor: PassCursor = {}): Promise<{ full: boolean }> {
+    let full = false;
     await this.update((file) => {
-      const known = new Set(file.seen);
-      file.seen.push(...seen.filter((key) => !known.has(key)));
-      file.seen = file.seen.slice(-MAX_SEEN);
       const listed = new Set(file.inbox.map((item) => item.id));
-      file.inbox.push(...items.filter((item) => !listed.has(item.id)));
-      file.inbox = file.inbox.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt)).slice(-MAX_INBOX);
+      // A full inbox takes no more: what does not fit is not marked handled, and the window stays where it is until
+      // the candidate has cleared some room, so nothing is lost.
+      const room = MAX_INBOX - file.inbox.length;
+      const fresh = items.filter((item) => !listed.has(item.id));
+      const refused = fresh.slice(Math.max(room, 0));
+      full = refused.length > 0;
+      file.inbox.push(...fresh.slice(0, Math.max(room, 0)));
+      const left = new Set(refused.map((item) => seenKey(item.provider, item.ref)));
+      const known = new Set(file.seen);
+      file.seen.push(...seen.filter((key) => !known.has(key) && !left.has(key)));
+      file.seen = file.seen.slice(-MAX_SEEN);
       file.lastSyncAt = this.now().toISOString();
-      if (cursor.syncedThrough !== undefined) file.syncedThrough = cursor.syncedThrough;
-      if (cursor.backlog === null) delete file.backlog;
+      if (cursor.scope !== undefined) file.scope = cursor.scope;
+      if (!full && cursor.syncedThrough !== undefined) file.syncedThrough = cursor.syncedThrough;
+      if (full) { /* the window stays */ } else if (cursor.backlog === null) delete file.backlog;
       else if (cursor.backlog !== undefined) file.backlog = cursor.backlog;
       const failures = new Map((file.failures ?? []).map((entry) => [entry.ref, entry.count]));
       for (const key of cursor.read ?? []) failures.delete(key);
@@ -137,6 +150,7 @@ export class MonitorStore {
       if (failures.size > 0) file.failures = [...failures].map(([ref, count]) => ({ ref, count })).slice(-MAX_FAILURES);
       else delete file.failures;
     });
+    return { full };
   }
 
   /** An inbox item by its ID or an unambiguous start of it. */

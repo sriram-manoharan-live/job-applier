@@ -171,7 +171,8 @@ export class Tracker {
     return this.run((file) => {
       const entry = find(file, id);
       if (entry.events.some((event) => event.type === 'mail' && event.ref === ref)) return { entry, outcome: 'duplicate' };
-      const allowed = next === entry.status || canTransition(entry.status, next);
+      // Mail arrives out of order: an assessment invitation delivered after the interview one is old news.
+      const allowed = next === entry.status || (canTransition(entry.status, next) && (options.strict || !(entry.status === 'interview' && next === 'assessment')));
       if (!allowed && options.strict) assertTransition(entry.appId, entry.status, next);
       const outcome = !allowed ? 'refused' : next === entry.status ? 'same' : 'moved';
       if (allowed) entry.status = next;

@@ -8,6 +8,7 @@ import type { CommandContext } from '../../../src/cli/commands/types.ts';
 import { configPath, loadConfig } from '../../../src/config/index.ts';
 import { OutlookNotConnectedError, type OutlookAuth } from '../../../src/email/outlook/index.ts';
 import { homePaths } from '../../../src/home/layout.ts';
+import { inboxId, MAX_INBOX, MonitorStore } from '../../../src/monitor/store.ts';
 import { ApplicationStore } from '../../../src/state/index.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
 import { fakeMailbox, mail } from '../../support/fake-mailbox.ts';
@@ -163,6 +164,17 @@ describe('apply mail sync, watch and the inbox', () => {
     expect(outcome.message).toBe(`Mail: ${PASS_LIMIT} new message(s), 0 applied, 0 waiting in \`apply mail inbox\`.\n  More matching mail than one pass reads (${PASS_LIMIT}); older messages are read on the next passes.`);
   });
 
+  it('says when the inbox is full', async () => {
+    const paths = homePaths(home);
+    await new MonitorStore(paths).record([], Array.from({ length: MAX_INBOX }, (_, n) => ({
+      id: inboxId('gmail', `f${n}`), provider: 'gmail' as const, ref: `f${n}`, receivedAt: '2026-12-02T00:00:00.000Z', senderDomain: 'x.example', subject: 's',
+      class: 'interview' as const, reason: 'unmatched' as const, candidates: [],
+    })));
+    const box = fakeMailbox([mail(GH, 'Interview invitation', '', '2026-12-13T09:00:00.000Z')]);
+    const outcome = await createMailCommand({ home: async () => home, provider: async () => box, now })(context(['sync']).context);
+    expect(outcome.message).toContain('The inbox is full: clear some with `apply mail confirm|assign|dismiss`');
+  });
+
   it('syncs once, applying clear mail and listing the rest', async () => {
     const box = fakeMailbox([
       mail(GH, 'Thank you for applying to Acme', '', '2026-12-13T08:00:00.000Z'),
@@ -272,7 +284,7 @@ describe('apply mail sync, watch and the inbox', () => {
     await makeDir(broken, { mode: 0o700 });
     await writeFile(path.join(broken, 'state.json'), 'not json', { mode: 0o600 });
     expect((await createMailCommand({ home: async () => home, provider: async () => box })(context(['sync']).context)).mailSync)
-      .toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false });
+      .toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false, inboxFull: false });
     // With nothing waiting on an employer, the default Gmail provider is built but never searched.
     const tracker = new Tracker(homePaths(home));
     await tracker.mark(appId, 'withdrawn');

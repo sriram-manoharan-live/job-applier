@@ -53,7 +53,7 @@ async function seed(): Promise<Record<string, string>> {
 async function cli(args: string[], provider: MailProvider): Promise<any> {
   const out = { write: vi.fn() };
   const err = { write: vi.fn() };
-  const mailCommand = createMailCommand({ provider: async () => provider });
+  const mailCommand = createMailCommand({ provider: async () => provider, now: () => new Date('2026-12-13T12:00:00.000Z') });
   const code = await main([...args, '--json', '--profile', path.join(root, 'profile.json')], out, err, {
     start: async () => undefined, registry: { ...commandRegistry, mail: mailCommand },
   });
@@ -144,7 +144,7 @@ describe('mail monitor end to end', () => {
       mail(WORKDAY, 'Globex update', text('We are pleased to offer you the position.'), '2026-12-13T08:30:00.000Z'),
     ]);
     const sync = await cli(['mail', 'sync'], box);
-    expect(sync.result.mailSync).toEqual({ scanned: 2, applied: [], inboxed: 2, failed: 0, truncated: false });
+    expect(sync.result.mailSync).toEqual({ scanned: 2, applied: [], inboxed: 2, failed: 0, truncated: false, inboxFull: false });
     expect(await statuses()).toEqual({ acme: 'submitted', initech: 'submitted', globex: 'submitted' });
 
     const { result: listed } = await cli(['mail', 'inbox'], box);
@@ -214,7 +214,7 @@ describe('mail monitor end to end', () => {
         { id: 'news-1', from: 'news@other.example', subject: 'Offer letter', receivedDateTime: '2026-12-13T08:06:00Z', body: 'x' },
       ];
       const report = await syncMail({
-        provider, tracker: new Tracker(home), store: new MonitorStore(home),
+        provider, tracker: new Tracker(home), store: new MonitorStore(home), now: () => new Date('2026-12-13T12:00:00.000Z'),
         settings: { atsSenderDomains: [...DEFAULT_ATS_SENDER_DOMAINS], intervalMinutes: 10, companyDomains: {} },
       });
       expect(report).toMatchObject({ scanned: 2, inboxed: 0, failed: 0 });

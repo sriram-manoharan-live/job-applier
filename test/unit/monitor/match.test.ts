@@ -146,4 +146,12 @@ describe('matchApplication', () => {
     expect(matchApplication({ sender: 'no-reply@greenhouse-mail.io', subject: 'Acme Corporation news' }, [acme], settings))
       .toEqual({ kind: 'unmatched', reason: 'no-match' });
   });
+
+  it('takes a sender named like the company as the employer only on Workday', () => {
+    const greenhouse = { ...acme, company: 'acme' };
+    const result = matchApplication({ sender: 'acme@greenhouse-mail.io', authenticatedSender: 'acme@greenhouse-mail.io', subject: 'Acme update' }, [greenhouse], settings);
+    expect(result).toMatchObject({ kind: 'matched', verified: false });
+    expect(matchApplication({ sender: 'globex@myworkday.com', authenticatedSender: 'globex@myworkday.com', subject: 'An update' }, [globex], settings))
+      .toMatchObject({ kind: 'matched', verified: true });
+  });
 });

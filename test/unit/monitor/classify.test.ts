@@ -115,4 +115,17 @@ describe('classify', () => {
   it('ignores case', () => {
     expect(classify('INTERVIEW INVITATION', '').class).toBe('interview');
   });
+
+  it('does not read an office move or a bare "will not be moving" as a rejection', () => {
+    expect(classify('Office news', 'We will not be moving offices this year.')).toEqual({ class: 'other', ambiguous: false });
+    expect(classify('Update', 'Unfortunately we will not be moving forward with your application.'))
+      .toMatchObject({ class: 'rejected', rule: 'rejected.not-moving-forward' });
+  });
+
+  it('asks when a confirmation subject comes with a body that asks for the next step', () => {
+    expect(classify('Thank you for applying to Acme', 'Please complete the online assessment within 7 days.'))
+      .toMatchObject({ class: 'assessment', ambiguous: true });
+    expect(classify('Thank you for applying to Acme', 'We would like to invite you to a video interview.'))
+      .toMatchObject({ class: 'interview', ambiguous: true });
+  });
 });

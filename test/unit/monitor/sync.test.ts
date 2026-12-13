@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ATS_SENDER_DOMAINS, type MonitorConfig } from '../../../src/config/index.ts';
 import { ensureHome, type HomePaths } from '../../../src/home/layout.ts';
-import { MAX_READ_ATTEMPTS, MonitorStore } from '../../../src/monitor/store.ts';
+import { inboxId, MAX_INBOX, MAX_READ_ATTEMPTS, MonitorStore } from '../../../src/monitor/store.ts';
 import { searchRefs } from '../../../src/email/provider.ts';
 import { messageKey, PASS_LIMIT, resolveInboxItem, syncMail, type SyncDeps } from '../../../src/monitor/sync.ts';
 import { ApplicationStore } from '../../../src/state/index.ts';
@@ -52,7 +52,7 @@ afterEach(async () => {
 
 describe('syncMail', () => {
   it('does not search at all while no application waits on an employer', async () => {
-    expect(await syncMail(deps())).toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false });
+    expect(await syncMail(deps())).toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false, inboxFull: false });
     expect(box.queries).toEqual([]);
     expect(await store.lastSyncAt()).toBe('2026-12-13T10:00:00.000Z');
   });
@@ -70,13 +70,13 @@ describe('syncMail', () => {
     const message = mail(GH, 'Thank you for applying to Acme', '<p>We received it. <a href="https://evil.example">x</a></p>', '2026-12-13T09:00:00.000Z');
     box.deliver(message);
     const report = await syncMail(deps());
-    expect(report).toEqual({ scanned: 1, applied: [{ appId, class: 'confirmed', status: 'confirmed', outcome: 'moved' }], inboxed: 0, failed: 0, truncated: false });
+    expect(report).toEqual({ scanned: 1, applied: [{ appId, class: 'confirmed', status: 'confirmed', outcome: 'moved' }], inboxed: 0, failed: 0, truncated: false, inboxFull: false });
     expect((await tracker.get(appId)).events.at(-1)).toEqual({
       type: 'mail', at: '2026-12-13T09:00:00.000Z', source: 'mail', status: 'confirmed', ref: messageKey(message),
       note: 'confirmed by confirmed.thanks-for-applying',
     });
     // Handled: a second pass does nothing.
-    expect(await syncMail(deps())).toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false });
+    expect(await syncMail(deps())).toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false, inboxFull: false });
   });
 
   it('records a message the lifecycle forbids without moving the status', async () => {
@@ -260,7 +260,7 @@ describe('syncMail', () => {
     // A thread read returns the candidate's own reply and an old message with the one searched for.
     const read = box.read.bind(box);
     box.read = async (ref) => [...(await read(ref)), reply, old];
-    expect(await syncMail(deps())).toEqual({ scanned: 1, applied: [], inboxed: 0, failed: 0, truncated: false });
+    expect(await syncMail(deps())).toEqual({ scanned: 1, applied: [], inboxed: 0, failed: 0, truncated: false, inboxFull: false });
     expect(await store.seen(['gmail:' + messageKey(reply), 'gmail:' + messageKey(old)])).toEqual(new Set(['gmail:' + messageKey(reply)]));
   });
 
@@ -300,6 +300,64 @@ describe('syncMail', () => {
   });
 });
 
+describe('syncMail: out-of-order mail, paging and a full inbox', () => {
+  it('never reads mail older than an application as being about it', async () => {
+    const earlier = new ApplicationStore(home, { now: () => new Date('2026-12-01T07:00:00.000Z') });
+    const first = await earlier.create({ target: acmeTarget, mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'start' });
+    await tracker.upsert(await earlier.update(first.appId, { lastResult: { status: 'submitted', step: 'submit' }, finished: true }));
+    const again = await submitted({ ...acmeTarget, jobId: '4099999', applyUrl: 'https://job-boards.greenhouse.io/acme/jobs/4099999' });
+    box.deliver(mail(GH, 'Thank you for applying to Acme', 'We have received your application.', '2026-12-05T09:00:00.000Z'));
+    await syncMail(deps());
+    expect(await status(first.appId)).toBe('confirmed');
+    expect(await status(again)).toBe('submitted');
+    expect(await store.inbox()).toEqual([]);
+  });
+
+  it('pages back past a cut-short search that found nothing, from how far it looked', async () => {
+    await submitted(acmeTarget);
+    const oldest = Date.parse('2026-12-13T08:00:00.000Z');
+    box.search = async () => searchRefs([], true, oldest);
+    await syncMail(deps());
+    expect((await store.cursor()).backlog?.before).toBe(new Date(oldest + 1).toISOString());
+  });
+
+  it('goes back to the start of the second when a page of mail from one instant would repeat', async () => {
+    await submitted(acmeTarget);
+    const same = '2026-12-13T08:00:00.500Z';
+    box.deliver(...Array.from({ length: PASS_LIMIT + 50 }, () => mail(GH, 'Acme newsletter', '', same)));
+    await syncMail(deps());
+    expect((await store.cursor()).backlog?.before).toBe('2026-12-13T08:00:00.501Z');
+    await syncMail(deps());
+    expect((await store.cursor()).backlog?.before).toBe('2026-12-13T08:00:00.000Z');
+    expect(await syncMail(deps())).toMatchObject({ truncated: false });
+    expect((await store.cursor()).backlog).toBeUndefined();
+  });
+
+  it('starts over when the mailbox or the domains searched change', async () => {
+    await submitted(acmeTarget);
+    await syncMail(deps());
+    await syncMail(deps());
+    const since = box.queries.at(-1)!.since;
+    await syncMail(deps({ settings: { ...settings, companyDomains: { acme: ['acme.example'] } } }));
+    expect(box.queries.at(-1)!.since).toBeLessThan(since!);
+  });
+
+  it('holds the window and says so while the inbox is full', async () => {
+    await submitted(acmeTarget);
+    const filler = Array.from({ length: MAX_INBOX }, (_, n) => ({
+      id: inboxId('gmail', `f${n}`), provider: 'gmail' as const, ref: `f${n}`, receivedAt: '2026-12-02T00:00:00.000Z', senderDomain: 'x.example', subject: 's',
+      class: 'interview' as const, reason: 'unmatched' as const, candidates: [],
+    }));
+    await store.record([], filler);
+    box.deliver(mail(GH, 'Interview invitation', '', '2026-12-13T09:00:00.000Z'));
+    expect(await syncMail(deps())).toMatchObject({ inboxFull: true });
+    expect((await store.cursor()).syncedThrough).toBeUndefined();
+    const [stuck] = await store.inbox();
+    await store.remove(stuck!.id);
+    expect(await syncMail(deps())).toMatchObject({ inboxFull: false, inboxed: 1 });
+  });
+});
+
 describe('resolveInboxItem', () => {
   async function inboxed(subject: string, body = '') {
     box.deliver(mail(GH, subject, body, '2026-12-13T09:00:00.000Z'));
@@ -312,7 +370,7 @@ describe('resolveInboxItem', () => {
     const item = await inboxed('Interview invitation');
     const { entry } = await resolveInboxItem({ tracker, store }, item.id, { kind: 'assign', appId });
     expect(entry).toMatchObject({ appId, status: 'interview' });
-    expect(entry!.events.at(-1)).toMatchObject({ type: 'mail', source: 'cli', ref: item.ref, note: 'interview by candidate' });
+    expect(entry!.events.at(-1)).toMatchObject({ type: 'mail', source: 'cli', ref: item.ref, note: `interview by candidate (${item.rule})` });
     expect(await store.inbox()).toEqual([]);
     const next = await inboxed('Interview invitation round 2');
     await resolveInboxItem({ tracker, store }, next.id, { kind: 'assign', appId: appId.slice(0, 8), status: 'offer' });
@@ -334,6 +392,14 @@ describe('resolveInboxItem', () => {
     expect(entry).toMatchObject({ appId, status: 'offer' });
     const loose = await inboxed('Interview invitation');
     await expect(resolveInboxItem({ tracker, store }, loose.id, { kind: 'confirm' })).rejects.toThrow('not linked to one application');
+  });
+
+  it('records who decided when the suggestion carries no rule', async () => {
+    const appId = await submitted(acmeTarget);
+    const bare = { id: inboxId('gmail', 'bare'), provider: 'gmail' as const, ref: 'bare', receivedAt: '2026-12-13T09:00:00.000Z', senderDomain: 'x.example', subject: 's', class: 'interview' as const, reason: 'ambiguous-match' as const, candidates: [appId] };
+    await store.record([], [bare]);
+    const { entry } = await resolveInboxItem({ tracker, store }, bare.id, { kind: 'confirm' });
+    expect(entry!.events.at(-1)).toMatchObject({ note: 'interview by candidate' });
   });
 
   it('needs a status for stage-less messages and dismisses items', async () => {

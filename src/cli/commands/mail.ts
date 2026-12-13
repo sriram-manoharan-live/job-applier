@@ -47,6 +47,7 @@ const summary = (report: SyncReport): string => {
     `  ${appId.slice(0, ID_WIDTH)}  ${kind}  -> ${status}${outcome === 'refused' ? ' (not applied: the status cannot move back)' : outcome === 'duplicate' ? ' (already recorded)' : ''}`);
   return [
     `Mail: ${report.scanned} new message(s), ${report.applied.length} applied, ${report.inboxed} waiting in \`apply mail inbox\`${report.failed ? `, ${report.failed} could not be read (retried next pass)` : ''}.`,
+    ...(report.inboxFull ? ['  The inbox is full: clear some with `apply mail confirm|assign|dismiss`; the rest of the mail waits until then.'] : []),
     ...(report.truncated ? [`  More matching mail than one pass reads (${PASS_LIMIT}); older messages are read on the next passes.`] : []),
     ...lines,
   ].join('\n');
@@ -125,6 +126,7 @@ export function createMailCommand({
       inboxed: reports.reduce((sum, report) => sum + report.inboxed, 0),
       failed: reports.reduce((sum, report) => sum + report.failed, 0),
       truncated: reports.some((report) => report.truncated),
+      inboxFull: reports.some((report) => report.inboxFull),
     };
     return { kind: 'review', step: 'mail', mailSync: total, message: `Stopped watching mail after ${reports.length} pass(es).` };
   };

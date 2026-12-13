@@ -145,7 +145,7 @@ function score(candidate: MatchCandidate, address: string, subject: readonly str
   const fromAts = (ATS_SENDER_DOMAINS[candidate.ats] ?? []).some((known) => senderInDomain(address, known));
   if (fromAts) total += SCORES.ats;
   // Workday writes from `<tenant>@myworkday.com`.
-  if (fromAts && nameable && local === company) {
+  if (fromAts && candidate.ats === 'workday' && nameable && local === company) {
     total += SCORES.companyAsSender;
     own = true;
   }

@@ -38,11 +38,15 @@ export interface MailMessage {
 }
 
 /** Refs, newest first. `more`: the provider stopped before the end of what matched (a limit or a page cap). */
-export type SearchRefs = readonly string[] & { readonly more?: boolean };
+export type SearchRefs = readonly string[] & {
+  readonly more?: boolean;
+  /** Epoch ms of the oldest message the provider looked at, matching or not: how far back a cut-short search got. */
+  readonly oldest?: number;
+};
 
 /** Refs marked as cut short when `more` holds. */
-export const searchRefs = (refs: readonly string[], more: boolean): SearchRefs =>
-  more ? Object.assign([...refs], { more: true }) : refs;
+export const searchRefs = (refs: readonly string[], more: boolean, oldest?: number): SearchRefs =>
+  more ? Object.assign([...refs], { more: true, ...(oldest === undefined || !Number.isFinite(oldest) ? {} : { oldest }) }) : refs;
 
 export interface MailProvider {
   readonly id: MailProviderId;

@@ -56,7 +56,7 @@ export function outlookSearchParams(query: MailQuery, withSenders = true): URLSe
   // Graph requires $orderby properties to lead the $filter, so order only when time filters.
   if (since !== undefined || before !== undefined) params.set("$orderby", "receivedDateTime desc");
   params.set("$top", String(limit ?? DEFAULT_LIMIT));
-  params.set("$select", "id,from");
+  params.set("$select", "id,from,receivedDateTime");
   return params;
 }
 
@@ -120,9 +120,9 @@ export function createOutlookMailClient(options: OutlookMailOptions): MailProvid
     throw new Error("Outlook mail request failed");
   };
 
+  const rowsOf = (result: Json): unknown[] => (Array.isArray(result.value) ? result.value : []);
   const ids = (result: Json, accept?: (sender: string) => boolean): string[] => {
-    const rows = Array.isArray(result.value) ? result.value : [];
-    return rows.flatMap((row) => {
+    return rowsOf(result).flatMap((row) => {
       const item = object(row);
       const id = text(item?.id);
       if (!id) return [];
@@ -143,14 +143,21 @@ export function createOutlookMailClient(options: OutlookMailOptions): MailProvid
     const accept = (sender: string) => exact.has(sender) || domains.some((domain) => senderInDomain(sender, domain));
     const wanted = query.limit ?? DEFAULT_LIMIT;
     const found: string[] = [];
+    let oldest = Number.POSITIVE_INFINITY;
     let next: string | undefined = `/me/messages?${outlookSearchParams(query, false)}`;
     for (let page = 0; next && page < MAX_FALLBACK_PAGES && found.length < wanted; page += 1) {
       const result = await get(next, timeoutMs, signal);
       found.push(...ids(result, accept));
+      for (const row of rowsOf(result)) {
+        const at = Date.parse(text(object(row)?.receivedDateTime) ?? '');
+        if (Number.isFinite(at)) oldest = Math.min(oldest, at);
+      }
       const link = text(result["@odata.nextLink"]);
       next = link?.startsWith(`${base}/`) ? link.slice(base.length) : undefined;
     }
-    return searchRefs(found.slice(0, wanted), found.length > wanted || next !== undefined);
+    return searchRefs(found.slice(0, wanted), found.length > wanted || next !== undefined,
+      // Past the limit, the refs kept stop short of what was scanned: they say how far back the search got.
+      found.length > wanted ? undefined : oldest);
   };
 
   const provider: MailProvider = {

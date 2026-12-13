@@ -51,10 +51,32 @@ describe('MonitorStore', () => {
     await store.record(Array.from({ length: MAX_SEEN + 10 }, (_, n) => `gmail:${n}`), []);
     const seen = await store.seen(['gmail:0', `gmail:${MAX_SEEN + 9}`]);
     expect(seen).toEqual(new Set([`gmail:${MAX_SEEN + 9}`]));
-    await store.record([], Array.from({ length: MAX_INBOX + 1 }, (_, n) => item(`r${n}`, new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString())));
-    const inbox = await store.inbox();
-    expect(inbox).toHaveLength(MAX_INBOX);
-    expect(inbox.some((entry) => entry.ref === 'r0')).toBe(false);
+  });
+
+  it('keeps every inbox item and holds the window while the inbox is full', async () => {
+    const items = Array.from({ length: MAX_INBOX + 1 }, (_, n) => item(`r${n}`, new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString()));
+    const keys = items.map((entry) => seenKey('gmail', entry.ref));
+    expect(await store.record(keys, items, { syncedThrough: '2026-12-13T10:00:00.000Z', backlog: { before: '2026-12-01T00:00:00.000Z', startedAt: '2026-12-13T10:00:00.000Z' }, scope: 's1' })).toEqual({ full: true });
+    expect(await store.inbox()).toHaveLength(MAX_INBOX);
+    // The one that did not fit is not marked handled, and the window did not move.
+    expect(await store.seen(keys)).toEqual(new Set(keys.slice(0, MAX_INBOX)));
+    expect(await store.cursor('s1')).toMatchObject({});
+    expect((await store.cursor('s1')).syncedThrough).toBeUndefined();
+    expect((await store.cursor('s1')).backlog).toBeUndefined();
+    // A cleared place lets it in.
+    await store.remove(items[0]!.id);
+    expect(await store.record(keys, [items[MAX_INBOX]!])).toEqual({ full: false });
+    expect((await store.inbox()).some((entry) => entry.ref === `r${MAX_INBOX}`)).toBe(true);
+  });
+
+  it('gives a cursor only to the search it was made for', async () => {
+    const cursor = { syncedThrough: '2026-12-13T10:00:00.000Z', backlog: { before: '2026-12-01T00:00:00.000Z', startedAt: '2026-12-13T09:00:00.000Z' }, scope: 'a', failed: ['gmail:x'] };
+    await store.record([], [], cursor);
+    expect(await store.cursor('a')).toMatchObject({ syncedThrough: cursor.syncedThrough, backlog: cursor.backlog });
+    const other = await store.cursor('b');
+    expect(other.syncedThrough).toBeUndefined();
+    expect(other.backlog).toBeUndefined();
+    expect(other.failures.get('gmail:x')).toBe(1);
   });
 
   it('finds items by an unambiguous ID prefix and removes them', async () => {

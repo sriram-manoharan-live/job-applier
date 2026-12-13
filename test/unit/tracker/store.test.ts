@@ -453,4 +453,16 @@ describe('defaults', () => {
     const marked = await plain.mark(state.appId, 'submitted');
     expect(Date.parse(marked.events.at(-1)!.at)).toBeGreaterThan(Date.parse('2026-01-01'));
   });
+
+  it('does not let a late assessment mail move an interviewed application back, unless the candidate says so', async () => {
+    const evidence = (ref: string, kind: string) => ({ ref, at: '2026-01-02T00:00:00Z', class: kind, rule: `${kind}.rule` });
+    const state = await application();
+    await tracker.upsert(state);
+    await tracker.mark(state.appId, 'submitted');
+    await tracker.applyMail(state.appId, evidence('m1', 'interview'));
+    const late = await tracker.applyMail(state.appId, evidence('m2', 'assessment'));
+    expect(late.outcome).toBe('refused');
+    expect(late.entry.status).toBe('interview');
+    expect((await tracker.applyMail(state.appId, evidence('m3', 'assessment'), { strict: true })).entry.status).toBe('assessment');
+  });
 });

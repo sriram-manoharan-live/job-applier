@@ -32,7 +32,7 @@ export const RULES: readonly Rule[] = [
   { id: 'interview.schedule', class: 'interview', in: 'both', pattern: /\b(?:schedule|book|set up|arrange) (?:an?|your|the) (?:(?:phone|video|virtual|onsite|on-site|technical|final|first|second) )?(?:interview|screening call|phone screen)\b/ },
   { id: 'interview.subject', class: 'interview', in: 'subject', pattern: /\binterview(?:s|ing)?\b/ },
 
-  { id: 'rejected.not-moving-forward', class: 'rejected', in: 'both', pattern: /\b(?:not (?:to )?(?:be )?(?:moving|move|proceed|proceeding) forward|will not be (?:moving|proceeding)|won't be (?:moving|proceeding))\b/ },
+  { id: 'rejected.not-moving-forward', class: 'rejected', in: 'both', pattern: /\b(?:not (?:to )?(?:be )?(?:moving|move|proceed|proceeding) forward|will not be (?:moving|proceeding) (?:forward|further|with)|won't be (?:moving|proceeding) (?:forward|further|with))\b/ },
   { id: 'rejected.other-candidates', class: 'rejected', in: 'both', pattern: /\b(?:pursue|pursuing|proceed with|move forward with|moving forward with|go with|selected) (?:other|another|a different) (?:candidates?|applicants?)\b/ },
   { id: 'rejected.regret', class: 'rejected', in: 'both', pattern: /\bregret to inform\b/ },
   { id: 'rejected.filled', class: 'rejected', in: 'both', pattern: /\b(?:position (?:has been|was) (?:filled|closed)|(?:role|position|job|requisition) is no longer (?:open|available))\b/ },
@@ -106,7 +106,9 @@ export function classify(subject: string, text: string): Classification {
   }
   const fromSubject = only(inSubject);
   // A body that rejects or offers overrules nothing silently: "Your interview with Acme… we will not be moving forward".
-  const otherStages = [...inText.keys()].filter((found) => (found === 'rejected' || found === 'offer') && found !== fromSubject?.[0]);
+  // A bare confirmation subject also gives way to a body that asks for the next step ("Please complete the assessment").
+  const otherStages = [...inText.keys()].filter((found) => found !== fromSubject?.[0]
+    && (found === 'rejected' || found === 'offer' || (fromSubject?.[0] === 'confirmed' && (found === 'assessment' || found === 'interview'))));
   if (fromSubject && otherStages.length === 0) return { class: fromSubject[0], rule: fromSubject[1], ambiguous: false };
   const all = new Map([...inText, ...inSubject]);
   if (all.size === 0) return { class: 'other', ambiguous: false };
