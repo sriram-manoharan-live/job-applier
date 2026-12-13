@@ -1,9 +1,10 @@
 import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { SCREENSHOT_STEP } from '../browser/screenshots.ts';
 
 /** The names `captureScreenshot` writes: `<sequence>-<step>.png`. */
-const NAME = /^(\d{2,3})-([a-z\d][a-z\d_-]{0,119})\.png$/i;
+const NAME = new RegExp(`^(\\d{2,3})-(${SCREENSHOT_STEP.source.slice(1, -1)})\\.png$`, 'i');
 
 export interface Screenshot {
   n: number;

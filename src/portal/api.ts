@@ -110,8 +110,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     }],
     ['GET', '/api/applications/:id', async ({ params }) => {
       const application = await entry(params['id']!);
-      const state = await stateOf(application.appId);
-      const screenshots = await listScreenshots(store.paths(application.appId).directory);
+      const [state, screenshots] = await Promise.all([
+        stateOf(application.appId), listScreenshots(store.paths(application.appId).directory),
+      ]);
       return { json: { application, progress: state ? progress(state) : null, screenshots } };
     }],
     ['POST', '/api/applications/:id/status', async ({ params, body }) => {

@@ -3,6 +3,9 @@ import path from 'node:path';
 import type { Page } from 'playwright';
 import { writeFileAtomic } from '../home/atomic.ts';
 
+/** A step name in a screenshot file name: `<sequence>-<step>.png`. */
+export const SCREENSHOT_STEP = /^[a-z\d][a-z\d_-]{0,119}$/i;
+
 export async function captureScreenshot(
   page: Page,
   applicationDir: string,
@@ -10,7 +13,7 @@ export async function captureScreenshot(
   step: string,
   fullPage = false,
 ): Promise<string> {
-  if (!Number.isSafeInteger(sequence) || sequence < 0 || !/^[a-z\d][a-z\d_-]{0,119}$/i.test(step)) {
+  if (!Number.isSafeInteger(sequence) || sequence < 0 || !SCREENSHOT_STEP.test(step)) {
     throw new Error('Invalid screenshot sequence or step');
   }
   await ensurePrivateDirectory(applicationDir);

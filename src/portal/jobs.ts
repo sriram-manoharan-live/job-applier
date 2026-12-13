@@ -67,12 +67,10 @@ export class JobRunner {
     const job: Job = { appId, state: 'running' };
     this.current = job;
     let output = '';
-    let ended = false;
     let settle!: () => void;
     this.ended = new Promise((resolve) => { settle = resolve; });
     const finish = (exitCode: number) => {
-      if (ended) return;
-      ended = true;
+      if (job.state === 'finished') return;
       this.child = undefined;
       job.state = 'finished';
       job.exitCode = exitCode;
