@@ -2,6 +2,7 @@ import { applyCommand } from './apply.ts';
 import { captureCommand } from './capture.ts';
 import { detectCommand } from './detect.ts';
 import { fillCommand } from './fill.ts';
+import { importCommand } from './import.ts';
 import { portalCommand } from './portal.ts';
 import { mailCommand } from './mail.ts';
 import { pruneCommand } from './prune.ts';
@@ -28,4 +29,5 @@ export const commandRegistry = {
   mark: markCommand,
   show: showCommand,
   portal: portalCommand,
+  import: importCommand,
 };

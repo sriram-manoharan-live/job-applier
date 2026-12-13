@@ -1,6 +1,7 @@
 // The profile editor: one form for the profile schema v1, saved through PUT /api/profile (validated by the same
 // schema as the CLI). Invalid fields are marked with the server's reason; no value is ever shown in a message.
 import { el, request, say } from './api.js';
+import { importPanel } from './import.js';
 import { fromProfile, issueField, rowIndexes, SECTIONS, toProfile } from './profile-form.js';
 
 const inputId = (name) => `field-${name.replace(/\./g, '-')}`;
@@ -34,7 +35,8 @@ export function profileEditor(root, hooks) {
   const errors = el('div', { id: 'profile-errors', role: 'alert' });
   const status = el('p', { id: 'profile-status', role: 'status' });
   const dummy = el('button', { type: 'button', id: 'load-dummy', text: 'Load dummy profile' });
-  root.replaceChildren(el('div', { class: 'toolbar' }, dummy), errors, form, status);
+  const imports = importPanel({ onApplied: () => { hooks.onSaved(); return load(); } });
+  root.replaceChildren(imports.node, el('div', { class: 'toolbar' }, dummy), errors, form, status);
 
   /** The form as entries, so a re-render (adding a row) keeps what was typed. */
   function collect() {
@@ -138,10 +140,11 @@ export function profileEditor(root, hooks) {
     }, (error) => say(status, error.message, true));
   });
 
-  return {
-    load: () => request('GET', '/api/profile').then(({ profile }) => {
-      show(profile);
-      say(status, '');
-    }, (error) => say(status, error.message, true)),
-  };
+  const load = () => request('GET', '/api/profile').then(({ profile }) => {
+    show(profile);
+    say(status, '');
+    return imports.load();
+  }, (error) => say(status, error.message, true));
+
+  return { load };
 }

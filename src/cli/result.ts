@@ -1,5 +1,5 @@
 import type { BlockedReason, ExitCode, Outcome, PendingQuestion, RunMode } from '../types.ts';
-import type { ApplicationDetail, ApplicationSummary } from './commands/types.ts';
+import type { ApplicationDetail, ApplicationSummary, ImportSummary } from './commands/types.ts';
 import type { TrackerEntry } from '../tracker/index.ts';
 import type { InboxItem, SyncReport } from '../monitor/index.ts';
 import { createRedactor } from '../log/index.ts';
@@ -16,6 +16,7 @@ export interface CliResult {
   applications?: ApplicationSummary[];
   application?: ApplicationDetail;
   pruned?: string[];
+  imported?: ImportSummary;
   mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
   tracked?: Omit<TrackerEntry, 'events'>[];
   trackedApplication?: TrackerEntry;

@@ -2,6 +2,8 @@ import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { AnswerError, checkAnswers, type Answer } from '../engine/answers.ts';
 import { writeFileAtomic } from '../home/atomic.ts';
+import type { HomePaths } from '../home/layout.ts';
+import { acceptChanges, readProposal, settleChanges } from '../importer/index.ts';
 import {
   AnswerValueSchema, answersQuestion, DUMMY_PROFILE, normalizeQuestionKey, ProfileError, writeProfile,
 } from '../profile/index.ts';
@@ -14,6 +16,8 @@ import type { Route } from './router.ts';
 import { listScreenshots, readScreenshot } from './screenshots.ts';
 
 export interface ApiContext {
+  /** Where an import's proposal waits (`imports/`). */
+  home: HomePaths;
   tracker: Tracker;
   store: ApplicationStore;
   profilePath: string;
@@ -98,16 +102,14 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     }
   }
 
+  /** An invalid profile as a 400 with its issues (paths and reasons only: an issue never carries the value that failed). */
+  const invalidProfile = (error: unknown): never => {
+    if (error instanceof ProfileError) throw new HttpError(400, 'Invalid profile', { issues: error.issues });
+    throw error;
+  };
+
   /** Validated with the CLI's schema, the previous version kept as `.bak`, written atomically with 0600. */
-  async function saveProfile(file: string, raw: Record<string, unknown>): Promise<void> {
-    try {
-      await writeProfile(file, raw);
-    } catch (error) {
-      // Paths and reasons only: an issue never carries the value that failed.
-      if (error instanceof ProfileError) throw new HttpError(400, 'Invalid profile', { issues: error.issues });
-      throw error;
-    }
-  }
+  const saveProfile = (file: string, raw: Record<string, unknown>): Promise<void> => writeProfile(file, raw).then(() => undefined, invalidProfile);
 
   /** Changes the stored answers bank (a change edits its copy, or returns a whole new bank), so a save never drops an answer another write added meanwhile. */
   const editAnswers = (change: (answers: Record<string, unknown>) => Record<string, unknown> | void) => serial(async () => {
@@ -152,6 +154,13 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     }
     return Object.fromEntries(usage);
   }
+
+  /** The change ids a request names. */
+  const changeIds = async (body: () => Promise<unknown>): Promise<Set<string>> => {
+    const ids = asObject(await body())['ids'];
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) throw new HttpError(400, 'ids must be a list of change ids');
+    return new Set(ids as string[]);
+  };
 
   const routes: [string, string, Handler][] = [
     ['GET', '/api/applications', async ({ query }) => {
@@ -309,6 +318,21 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         if (!Object.hasOwn(answers, key)) throw new HttpError(404, 'No answer is saved for that question');
         delete answers[key];
       });
+    }],
+    // The profile changes an import of the candidate's LinkedIn export proposed: applied only when accepted here.
+    ['GET', '/api/import/linkedin', async () => ({ json: { proposal: await readProposal(context.home) ?? null } })],
+    ['POST', '/api/import/linkedin/accept', async ({ body }) => {
+      const ids = await changeIds(body);
+      return serial(async () => {
+        const { file } = await readProfile();
+        const result = await acceptChanges(context.home, file, ids).catch(invalidProfile);
+        answered.clear();
+        return { json: { applied: result.applied.map(({ id }) => id), stale: result.stale.map(({ id }) => id), proposal: await readProposal(context.home) ?? null } };
+      });
+    }],
+    ['POST', '/api/import/linkedin/dismiss', async ({ body }) => {
+      const ids = await changeIds(body);
+      return serial(async () => ({ json: { proposal: await settleChanges(context.home, ids) ?? null } }));
     }],
     ['PUT', '/api/answers', async ({ body }) => {
       const given = asObject(asObject(await body())['answers']);
