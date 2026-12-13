@@ -3,10 +3,11 @@ import path from 'node:path';
 import { AnswerError, checkAnswers, type Answer } from '../engine/answers.ts';
 import { writeFileAtomic } from '../home/atomic.ts';
 import {
-  AnswerValueSchema, normalizeQuestionKey, parseProfile, saveAnswer, type ProfileError,
+  AnswerValueSchema, answersQuestion, DUMMY_PROFILE, normalizeQuestionKey, ProfileError, writeProfile,
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
 import { InvalidTransition, isStatus, type Tracker, type TrackerEntry } from '../tracker/index.ts';
+import { currentFingerprint, isOpen, profileChanged } from './freshness.ts';
 import { asObject, HttpError } from './http.ts';
 import type { JobRunner } from './jobs.ts';
 import type { Route } from './router.ts';
@@ -47,6 +48,8 @@ async function tracked<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
+interface Usage { appId: string; company: string; title?: string | null | undefined; status: string }
+
 const summary = ({ appId, ats, company, title, jobUrl, status, createdAt, updatedAt }: TrackerEntry) =>
   ({ appId, ats, company, title, jobUrl, status, createdAt, updatedAt });
 
@@ -78,10 +81,11 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
   /** The stored progress; an unreadable state counts as none. */
   const stateOf = (appId: string) => store.load(appId).catch(() => undefined);
   const openState = async (id: string) => {
-    const { appId } = await entry(id);
+    const { appId, status } = await entry(id);
     const state = await stateOf(appId);
     if (!state) throw new HttpError(404, 'This application has no stored progress');
-    if (state.finished) throw new HttpError(409, 'This application is finished');
+    // A state still unfinished for an application marked submitted by hand is no longer open for answers or a resume.
+    if (state.finished || !isOpen(status)) throw new HttpError(409, 'This application is finished');
     return state;
   };
 
@@ -94,28 +98,88 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     }
   }
 
+  /** Validated with the CLI's schema, the previous version kept as `.bak`, written atomically with 0600. */
   async function saveProfile(file: string, raw: Record<string, unknown>): Promise<void> {
     try {
-      parseProfile(raw, file);
+      await writeProfile(file, raw);
     } catch (error) {
-      // parseProfile throws only ProfileError. Paths and reasons only: an issue never carries the value that failed.
-      throw new HttpError(400, 'Invalid profile', { issues: (error as ProfileError).issues });
+      // Paths and reasons only: an issue never carries the value that failed.
+      if (error instanceof ProfileError) throw new HttpError(400, 'Invalid profile', { issues: error.issues });
+      throw error;
     }
-    await writeFileAtomic(file, `${JSON.stringify(raw, null, 2)}\n`);
+  }
+
+  /** Changes the stored answers bank (a change edits its copy, or returns a whole new bank), so a save never drops an answer another write added meanwhile. */
+  const editAnswers = (change: (answers: Record<string, unknown>) => Record<string, unknown> | void) => serial(async () => {
+    const { file, raw } = await readProfile();
+    const current = { ...(raw['answers'] ?? {}) as Record<string, unknown> };
+    const answers = change(current) ?? current;
+    await saveProfile(file, { ...raw, answers });
+    answered.clear();
+    return { json: { answers } };
+  });
+
+  const answerKey = (value: unknown): string => {
+    const key = typeof value === 'string' ? normalizeQuestionKey(value) : '';
+    if (!key) throw new HttpError(400, 'An answer has an empty key');
+    return key;
+  };
+  /** An answer already in the bank, by the key it is stored under (an older spelling stays reachable), else normalized. */
+  const savedKey = (answers: Record<string, unknown>, value: unknown): string =>
+    typeof value === 'string' && Object.hasOwn(answers, value) ? value : answerKey(value);
+
+  /**
+   * The applications that asked each saved question: a filled field or a pending question whose normalized label
+   * (or key) is the answer's key. Derived from stored progress; nothing extra is recorded.
+   */
+  async function answerUsage(keys: string[]): Promise<Record<string, Usage[]>> {
+    const [listed, stored] = await Promise.all([tracker.list(), store.list()]);
+    const entries = new Map(listed.map((application) => [application.appId, application]));
+    const usage = new Map<string, Usage[]>();
+    for (const { appId, state } of stored) {
+      const application = entries.get(appId);
+      if (!state || !application) continue;
+      const asked = [
+        ...state.fields.filter(({ status }) => status === 'filled').map(({ key, label }) => normalizeQuestionKey(label ?? key)),
+        ...state.pendingQuestions.flatMap(({ key, label }) => [normalizeQuestionKey(label), normalizeQuestionKey(key)]),
+      ];
+      const { company, title, status } = application;
+      // The engine's own test, so an answer stored under an older spelling shows the applications that used it.
+      for (const key of keys) {
+        if (!asked.some((question) => answersQuestion(key, question))) continue;
+        usage.set(key, [...usage.get(key) ?? [], { appId, company, title, status }]);
+      }
+    }
+    return Object.fromEntries(usage);
   }
 
   const routes: [string, string, Handler][] = [
     ['GET', '/api/applications', async ({ query }) => {
       const status = query.get('status') ?? undefined;
       if (status !== undefined && !isStatus(status)) throw new HttpError(400, 'Unknown status');
-      return { json: { applications: (await tracker.list(status)).map(summary) } };
+      const [applications, fingerprint] = await Promise.all([tracker.list(status), currentFingerprint(profilePath)]);
+      return {
+        json: {
+          applications: await Promise.all(applications.map(async (application) => ({
+            ...summary(application),
+            // Only an open application can be flagged: a finished one needs no state read.
+            profileChanged: isOpen(application.status)
+              && profileChanged(application.status, await stateOf(application.appId), fingerprint),
+          }))),
+        },
+      };
     }],
     ['GET', '/api/applications/:id', async ({ params }) => {
       const application = await entry(params['id']!);
-      const [state, screenshots] = await Promise.all([
-        stateOf(application.appId), listScreenshots(store.paths(application.appId).directory),
+      const [state, screenshots, fingerprint] = await Promise.all([
+        stateOf(application.appId), listScreenshots(store.paths(application.appId).directory), currentFingerprint(profilePath),
       ]);
-      return { json: { application, progress: state ? progress(state) : null, screenshots } };
+      return {
+        json: {
+          application, progress: state ? progress(state) : null, screenshots,
+          profileChanged: profileChanged(application.status, state, fingerprint), open: isOpen(application.status),
+        },
+      };
     }],
     ['POST', '/api/applications/:id/status', async ({ params, body }) => {
       const { status, note } = asObject(await body());
@@ -142,8 +206,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         if (error instanceof AnswerError) throw new HttpError(400, error.message);
         throw error;
       }
-      await serial(async () => {
-        for (const { key, value } of answers) await saveAnswer(profilePath, key, value);
+      // One write for all of them: a failure leaves the bank as it was, never half updated.
+      await editAnswers((bank) => {
+        for (const { key, value } of answers) bank[answerKey(key)] = value;
       });
       answered.set(state.appId, answers);
       return { json: { saved: answers.map(({ key }) => key) } };
@@ -178,17 +243,73 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         throw error;
       }
     }],
+    ['POST', '/api/applications/:id/refill', async ({ params }) => {
+      const application = await entry(params['id']!);
+      const state = await stateOf(application.appId);
+      if (!profileChanged(application.status, state, await currentFingerprint(profilePath))) {
+        throw new HttpError(409, 'Only an open application filled from an older profile can be filled again');
+      }
+      if (runner.busy) throw new HttpError(409, 'Another application is already running');
+      // `apply <stored URL>` resolves to the same appId and restarts it from the current profile; it stops at review
+      // and never submits. The CLI takes only a URL there, not an appId.
+      const args = [state!.target.applyUrl, '--json', ...context.runArgs];
+      return { status: 202, json: { job: runner.start(application.appId, args, undefined, 'refill') } };
+    }],
     ['GET', '/api/jobs/current', async () => ({ json: { job: runner.current ?? null } })],
     ['GET', '/api/profile', async () => ({ json: { profile: (await readProfile()).raw } })],
+    // A starting point for trying the portal: the editor shows it, and nothing is written until it is saved.
+    ['GET', '/api/profile/dummy', async () => ({ json: { profile: DUMMY_PROFILE } })],
     ['PUT', '/api/profile', async ({ body }) => {
-      const profile = asObject(asObject(await body())['profile']);
+      const given = asObject(asObject(await body())['profile']);
       return serial(async () => {
-        await saveProfile(await realpath(profilePath), profile);
+        // The answers bank is the stored one: the page's copy may predate answers saved since (a resume, the bank).
+        // A stored file that is not JSON has no bank to keep: the given profile replaces it (the damaged one is the .bak).
+        const stored = await readProfile().catch((error: unknown) => {
+          if (error instanceof HttpError) return undefined;
+          throw error;
+        });
+        const profile = stored ? { ...given, answers: stored.raw['answers'] } : given;
+        await saveProfile(stored?.file ?? await realpath(profilePath), profile);
         answered.clear();
         return { json: { profile } };
       });
     }],
-    ['GET', '/api/answers', async () => ({ json: { answers: (await readProfile()).raw['answers'] ?? {} } })],
+    ['GET', '/api/answers', async () => {
+      const answers = ((await readProfile()).raw['answers'] ?? {}) as Record<string, unknown>;
+      return { json: { answers, usedBy: await answerUsage(Object.keys(answers)) } };
+    }],
+    ['POST', '/api/answers/edit', async ({ body }) => {
+      const request = asObject(await body());
+      const parsed = AnswerValueSchema.safeParse(request['value']);
+      if (!parsed.success) throw new HttpError(400, 'An answer is invalid');
+      return editAnswers((answers) => {
+        const key = savedKey(answers, request['key']);
+        // Adding never replaces an answer the bank already holds for that question, under any spelling.
+        if (request['create'] === true && Object.keys(answers).some((stored) => answersQuestion(stored, key))) {
+          throw new HttpError(409, 'An answer is already saved for that question: edit it instead');
+        }
+        const previous = request['previousKey'] === undefined ? key : savedKey(answers, request['previousKey']);
+        // An edit or rename of an answer another tab deleted must not bring it back.
+        if (request['previousKey'] !== undefined && !Object.hasOwn(answers, previous)) {
+          throw new HttpError(404, 'No answer is saved for that question');
+        }
+        if (previous !== key) {
+          if (Object.keys(answers).some((stored) => stored !== previous && answersQuestion(stored, key))) {
+            throw new HttpError(409, 'Another answer is already saved for that question');
+          }
+          delete answers[previous];
+        }
+        answers[key] = parsed.data;
+      });
+    }],
+    ['POST', '/api/answers/remove', async ({ body }) => {
+      const requested = asObject(await body())['key'];
+      return editAnswers((answers) => {
+        const key = savedKey(answers, requested);
+        if (!Object.hasOwn(answers, key)) throw new HttpError(404, 'No answer is saved for that question');
+        delete answers[key];
+      });
+    }],
     ['PUT', '/api/answers', async ({ body }) => {
       const given = asObject(asObject(await body())['answers']);
       const bank = new Map<string, unknown>();
@@ -201,12 +322,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         bank.set(key, parsed.data);
       }
       const answers = Object.fromEntries(bank);
-      return serial(async () => {
-        const { file, raw } = await readProfile();
-        await saveProfile(file, { ...raw, answers });
-        answered.clear();
-        return { json: { answers } };
-      });
+      return editAnswers(() => answers);
     }],
   ];
   return routes.map(([method, pattern, handler]) => ({ method, pattern, handler }));

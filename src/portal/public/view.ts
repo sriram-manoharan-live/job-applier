@@ -9,6 +9,8 @@ export interface Summary {
   title: string | null;
   jobUrl: string | null;
   status: string;
+  /** Open and filled from an older profile (the portal marks it for a re-fill). */
+  profileChanged?: boolean;
   createdAt: string;
   updatedAt: string;
 }

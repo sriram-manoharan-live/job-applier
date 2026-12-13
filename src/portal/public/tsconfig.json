@@ -3,7 +3,9 @@
   "extends": "../../../tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "types": []
+    "types": [],
+    "allowJs": true,
+    "checkJs": false
   },
   "include": ["*.ts"],
   "exclude": []

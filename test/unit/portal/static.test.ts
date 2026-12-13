@@ -12,6 +12,7 @@ const NOT_SERVED = ['tsconfig.json'];
 describe('static assets', () => {
   it('serves each allowlisted asset with its type', async () => {
     expect(await readAsset('/')).toMatchObject({ type: 'text/html; charset=utf-8' });
+    expect((await readAsset('/api.js'))?.body.toString()).toContain('/api/session');
     expect(await readAsset('/app.css')).toMatchObject({ type: 'text/css; charset=utf-8' });
     for (const script of ['/app.ts', '/view.ts']) {
       expect(await readAsset(script)).toMatchObject({ type: 'text/javascript; charset=utf-8' });

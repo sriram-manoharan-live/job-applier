@@ -9,13 +9,20 @@
 </head>
 <body>
   <a class="skip" id="skip" href="#main">Skip to content</a>
+  <p id="dry-run" class="banner" role="alert" hidden></p>
   <header>
     <h1>Job Applier</h1>
     <p id="mode" role="status"></p>
+    <nav aria-label="Sections">
+      <a href="#/" id="nav-applications">Applications</a>
+      <a href="#profile" id="nav-profile">Profile</a>
+      <a href="#answers" id="nav-answers">Answers</a>
+    </nav>
   </header>
   <main id="main" tabindex="-1">
     <p id="error" role="alert" hidden></p>
     <p id="action-status" role="status" aria-live="polite"></p>
+    <p id="job-status" role="status"></p>
     <div id="controls" class="controls">
       <form id="filters" role="search" aria-label="Filter applications">
         <fieldset id="status-filters"><legend>Status</legend></fieldset>
@@ -34,6 +41,8 @@
     <div id="board" class="board" role="region" aria-label="Applications by status"></div>
     <div id="table" class="table" hidden></div>
     <article id="detail" class="detail" hidden></article>
+    <section id="view-profile" aria-label="Profile" hidden></section>
+    <section id="view-answers" aria-label="Answers bank" hidden></section>
   </main>
   <dialog id="viewer" aria-labelledby="viewer-caption">
     <figure>

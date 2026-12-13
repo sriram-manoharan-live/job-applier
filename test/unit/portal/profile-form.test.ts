@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+// The browser module, run in Node: it is plain JavaScript with no DOM.
+// @ts-expect-error -- a browser ES module without type declarations
+import { fromProfile, issueField, rowIndexes, SECTIONS, toProfile } from '../../../src/portal/public/profile-form.js';
+import { DUMMY_PROFILE, parseProfile, ProfileError } from '../../../src/profile/index.ts';
+import { syntheticProfile } from '../profile/fixture.ts';
+
+type Entries = Record<string, string | boolean>;
+const form = fromProfile as (profile: unknown) => Entries;
+const profileOf = toProfile as (entries: Entries, base?: unknown) => Record<string, unknown>;
+const issuesOf = (profile: unknown) => {
+  try {
+    parseProfile(profile, '/tmp/profile.json');
+    return [];
+  } catch (error) {
+    return (error as ProfileError).issues;
+  }
+};
+
+const full = syntheticProfile({
+  preferredName: 'Tay', pronouns: 'they/them', location: 'Testville', description: 'Builds things.', phoneType: 'Mobile',
+  address: { line1: 'PO Box 1', line2: 'Unit 2', city: 'Testville', state: 'NY', postalCode: '00000', country: 'US' },
+  links: { linkedin: 'li', github: 'gh', website: 'web' },
+  workAuthorization: { authorizedUS: true, requiresSponsorship: false, authorizedUK: 'no' },
+  experience: [
+    { title: 'Engineer', company: 'A', location: 'X', start: '2020-01', end: '2021-01', description: 'Did things.' },
+    { title: 'Lead', company: 'B', start: '2021-02', current: true },
+  ],
+  education: [{ school: 'U', degree: 'BS', field: 'CS', start: '2015', end: '2019', gpa: '3.9' }],
+  skills: ['TypeScript', 'Testing'],
+  gpa: '3.8',
+  answers: { 'notice period': '2 weeks' },
+  resume: 'cv.pdf',
+  dummy: false,
+  _note: 'kept',
+});
+
+describe('profile form mapping', () => {
+  it('round-trips every section of a full profile, keeping keys the form does not show', () => {
+    expect(profileOf(form(full), full)).toEqual(full);
+    expect(profileOf(form(DUMMY_PROFILE), DUMMY_PROFILE)).toEqual(DUMMY_PROFILE);
+    expect(issuesOf(profileOf(form(full), full))).toEqual([]);
+  });
+
+  it('flattens the profile into named entries, strings for text and booleans for checkboxes', () => {
+    const entries = form(full);
+    expect(entries).toMatchObject({
+      'person.firstName': 'Taylor', 'contact.email': 'taylor@example.com', 'address.city': 'Testville',
+      'workAuthorization.authorizedUS': true, 'workAuthorization.requiresSponsorship': false,
+      'experience.0.title': 'Engineer', 'experience.1.current': true, 'experience.0.current': false,
+      'education.0.gpa': '3.9', skills: 'TypeScript\nTesting',
+    });
+    expect(form({})).toMatchObject({ 'person.firstName': '', skills: '', 'workAuthorization.authorizedUS': false });
+    expect(form({ experience: [null], skills: [1, 'Go'] })).toMatchObject({ 'experience.0.title': '', skills: 'Go' });
+    expect(form({ person: 'not an object', address: { city: 5 } })).toMatchObject({ 'person.firstName': '', 'address.city': '' });
+  });
+
+  it('leaves empty text out, so a required field left empty is reported as required on that field', () => {
+    const entries = { ...form(full), 'person.firstName': '  ', 'contact.email': '' };
+    const profile = profileOf(entries, full);
+    expect(profile['person']).toEqual({ lastName: 'Example' });
+    expect(issuesOf(profile)).toEqual([
+      { path: 'person.firstName', message: 'required' },
+      { path: 'contact.email', message: 'required' },
+    ]);
+    expect(issuesOf(profile).map(({ path }) => issueField(path))).toEqual(['person.firstName', 'contact.email']);
+  });
+
+  it('omits an address or links section left empty, and reports a half-filled address', () => {
+    const cleared: Entries = Object.fromEntries(Object.entries(form(full))
+      .map(([name, value]) => [name, /^(address|links)\./.test(name) ? '' : value]));
+    const profile = profileOf(cleared, full);
+    expect(profile).not.toHaveProperty('address');
+    expect(profile).not.toHaveProperty('links');
+    const half = profileOf({ ...cleared, 'address.city': 'Testville' }, full);
+    expect(issuesOf(half).map(({ path }) => path)).toEqual(['address.line1', 'address.state', 'address.postalCode', 'address.country']);
+  });
+
+  it('adds, removes and re-indexes repeater rows; empty rows are dropped', () => {
+    const entries = form(full);
+    for (const name of Object.keys(entries)) if (name.startsWith('experience.0.')) delete entries[name];
+    entries['experience.5.title'] = 'Founder';
+    entries['experience.5.company'] = 'C';
+    entries['experience.5.start'] = '2023';
+    entries['experience.7.title'] = '';
+    entries['experience.7.current'] = false;
+    expect(rowIndexes(entries, 'experience')).toEqual([1, 5, 7]);
+    expect(rowIndexes(entries, 'education')).toEqual([0]);
+    expect(profileOf(entries, full)['experience']).toEqual([
+      { title: 'Lead', company: 'B', start: '2021-02', current: true },
+      { title: 'Founder', company: 'C', start: '2023' },
+    ]);
+    const missing = profileOf({ ...entries, 'experience.5.company': '' }, full);
+    expect(issuesOf(missing)).toEqual([{ path: 'experience[1].company', message: 'required' }]);
+    expect(issueField('experience[1].company')).toBe('experience.1.company');
+    // With the entries, the saved row is traced back to the form row it came from (row 0 removed, row 7 blank).
+    const fill = { ...entries, 'experience.5.company': '' };
+    expect(issueField('experience[1].company', fill)).toBe('experience.5.company');
+    expect(issueField('experience[0].title', fill)).toBe('experience.1.title');
+    expect(issueField('experience[2].title', fill)).toBeUndefined();
+    expect(issueField('experience', fill)).toBeUndefined();
+    expect(issueField('person.firstName', fill)).toBe('person.firstName');
+  });
+
+  it('splits skills one per line and trims them', () => {
+    expect(profileOf({ ...form(full), skills: ' Go \n\n  Rust\r\n' }, full)['skills']).toEqual(['Go', 'Rust']);
+    expect(profileOf({ ...form(full), skills: true }, full)['skills']).toEqual([]);
+  });
+
+  it('keeps extra work-authorization answers and starts from nothing without a base', () => {
+    const entries = { ...form(full), 'workAuthorization.requiresSponsorship': true };
+    expect(profileOf(entries, full)['workAuthorization']).toEqual({ authorizedUS: true, requiresSponsorship: true, authorizedUK: 'no' });
+    const fresh = profileOf(form(syntheticProfile()));
+    expect(fresh).toEqual({ ...syntheticProfile(), experience: [], education: [], skills: [] });
+    expect(profileOf(form(syntheticProfile()), { workAuthorization: 'broken' })['workAuthorization'])
+      .toEqual({ authorizedUS: true, requiresSponsorship: false });
+  });
+
+  it('maps an issue to its input, or to the first input of the object it is about', () => {
+    expect(issueField('contact.email')).toBe('contact.email');
+    expect(issueField('voluntary')).toBe('voluntary.gender');
+    expect(issueField('workAuthorization')).toBe('workAuthorization.authorizedUS');
+    expect(issueField('education[0].school')).toBe('education.0.school');
+    expect(issueField('experience')).toBeUndefined();
+    expect(issueField('answers.x')).toBeUndefined();
+    expect(issueField('(root)')).toBeUndefined();
+  });
+
+  it('describes every section of the profile schema v1', () => {
+    expect((SECTIONS as { id: string }[]).map(({ id }) => id)).toEqual([
+      'person', 'contact', 'address', 'links', 'work-authorization', 'experience', 'education', 'skills', 'voluntary',
+    ]);
+  });
+});

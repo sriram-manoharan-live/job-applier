@@ -6,6 +6,10 @@ import {
   parseRoute, pendingItems, safeJobUrl, screenshotItems, statusCounts, statusLabel, summaryText, timelineItems,
   formatWhen, routeHref,
 } from './view.ts';
+import { answersBank } from './answers.js';
+import { loadSession } from './api.js';
+import { followJob, questionsForm, refill } from './pending.js';
+import { profileEditor } from './profile.js';
 import type { Filters, Lifecycle, Question, Route, Screenshot, Summary, TimelineEvent } from './view.ts';
 
 interface Session extends Lifecycle {
@@ -16,6 +20,10 @@ interface Session extends Lifecycle {
 
 interface Detail {
   application: Summary & { events: TimelineEvent[] };
+  /** Filled from an older profile than the current one. */
+  profileChanged: boolean;
+  /** Not yet submitted or closed: still open to answers and a re-fill. */
+  open: boolean;
   progress: { pendingQuestions: Question[]; finished: boolean } | null;
   screenshots: Screenshot[];
 }
@@ -41,7 +49,17 @@ const ui = {
   viewerImage: byId<HTMLImageElement>('viewer-image'),
   viewerCaption: byId('viewer-caption'),
   viewerClose: byId<HTMLButtonElement>('viewer-close'),
+  banner: byId('dry-run'),
+  jobStatus: byId('job-status'),
+  profile: byId('view-profile'),
+  answers: byId('view-answers'),
 };
+
+/** The views beside the board, by the page's hash. */
+const OTHER_VIEWS = ['profile', 'answers'] as const;
+let dummyProfile = false;
+let editor: { load: () => Promise<void> };
+let bank: { load: () => Promise<void> };
 
 let session: Session;
 let applications: Summary[] = [];
@@ -71,13 +89,22 @@ function el(tag: string, attributes: Record<string, string> = {}, ...children: (
   return element;
 }
 
+function showBanner(): void {
+  ui.banner.hidden = !(session.dryRun || dummyProfile);
+  ui.banner.textContent = dummyProfile
+    ? 'DRY-RUN: the dummy profile is loaded; nothing will be submitted.'
+    : 'DRY-RUN: nothing will be submitted.';
+}
+
 function showError(message: string): void {
   ui.error.textContent = message;
   ui.error.hidden = !message;
 }
 
 function badges(application: Summary): HTMLElement[] {
-  return badgesFor(application).map(({ kind, label }) => el('span', { class: `badge badge-${kind}` }, label));
+  const flags = badgesFor(application).map(({ kind, label }) => el('span', { class: `badge badge-${kind}` }, label));
+  if (application.profileChanged) flags.push(el('span', { class: 'badge badge-profile-changed' }, 'Profile changed since fill'));
+  return flags;
 }
 
 function renderFilters(): void {
@@ -177,6 +204,27 @@ async function act(appId: string, done: string, action: () => Promise<unknown>):
 const mark = (appId: string, status: string, note: string) =>
   api(`/api/applications/${appId}/status`, 'POST', { status, ...(note && { note }) });
 
+/**
+ * Starts the one background job (resume or re-fill). Its status follows live in the page; when it ends, the list and
+ * the application's detail are drawn again, unless the user has moved on.
+ */
+async function runJob(appId: string, begin: () => Promise<unknown>): Promise<void> {
+  await begin();
+  void followJob(ui.jobStatus).then(() => refreshAfterJob(appId));
+}
+
+async function refreshAfterJob(appId: string): Promise<void> {
+  try {
+    const route = parseRoute(location.hash);
+    await loadApplications();
+    if (route.view === 'detail' && route.appId === appId) await renderDetail(appId);
+  } catch (error) {
+    showError((error as Error).message);
+  }
+}
+
+const resumeJob = (appId: string) => runJob(appId, () => api(`/api/applications/${appId}/resume`, 'POST'));
+
 function actions(detail: Detail): HTMLElement {
   const { application, progress } = detail;
   const { appId } = application;
@@ -197,9 +245,14 @@ function actions(detail: Detail): HTMLElement {
     parts.push(form);
   }
   const buttons = el('p', { class: 'buttons' });
-  if (canResume(application.status, progress)) {
+  if (detail.profileChanged) {
+    // Filled from an older profile, a resume would be refused: the re-fill is the way on.
+    const again = el('button', { type: 'button', id: 'refill' }, 'Re-fill from the current profile');
+    again.addEventListener('click', () => void act(appId, 'Re-fill started', () => runJob(appId, () => refill(appId))));
+    buttons.append(again, ' ');
+  } else if (detail.open && canResume(application.status, progress)) {
     const resume = el('button', { type: 'button', id: 'resume' }, 'Resume application');
-    resume.addEventListener('click', () => void act(appId, 'Resume started', () => api(`/api/applications/${appId}/resume`, 'POST')));
+    resume.addEventListener('click', () => void act(appId, 'Resume started', () => resumeJob(appId)));
     buttons.append(resume, ' ');
   }
   if (canWithdraw(application.status, lifecycle)) {
@@ -249,9 +302,13 @@ async function renderDetail(appId: string, mine = generation): Promise<void> {
     el('p', { class: 'facts' }, `Status: ${statusLabel(application.status)} · ATS: ${application.ats} · Updated ${formatWhen(application.updatedAt)} `, ...badges(application)),
     el('p', {}, jobUrl ? el('a', { href: jobUrl, id: 'job-link', target: '_blank', rel: 'noopener noreferrer' }, 'Open the job page') : 'No job page link.'),
     actions(detail),
+    detail.profileChanged ? el('p', { class: 'flag' }, 'Profile changed since fill: re-fill before answering or resuming.') : el('span'),
     section('Pending questions', questions.length
       ? el('ul', { id: 'questions' }, ...questions.map(({ label, detail: about }) => el('li', {}, el('strong', {}, label), ` (${about})`)))
-      : el('p', {}, 'No questions are pending.')),
+      : el('p', {}, 'No questions are pending.'),
+    ...(detail.open && !detail.profileChanged && progress && !progress.finished && progress.pendingQuestions.length
+      ? [questionsForm(appId, progress.pendingQuestions, () => act(appId, 'Resume started', () => resumeJob(appId)))]
+      : [])),
     gallery(detail),
     section('Timeline', el('ol', { class: 'timeline', id: 'timeline' }, ...timelineItems(application.events).map((item) =>
       el('li', {}, el('time', { datetime: item.at }, item.when), ` · ${item.source} · ${item.status} · ${item.text}`)))),
@@ -264,6 +321,16 @@ function render(): void {
   showError('');
   ui.actionStatus.textContent = '';
   const route: Route = parseRoute(location.hash);
+  const other = OTHER_VIEWS.find((view) => location.hash === `#${view}`);
+  for (const view of OTHER_VIEWS) ui[view].hidden = view !== other;
+  for (const view of ['applications', ...OTHER_VIEWS]) {
+    byId(`nav-${view}`).setAttribute('aria-current', (view === 'applications' ? !other : view === other) ? 'page' : 'false');
+  }
+  if (other) {
+    ui.controls.hidden = ui.summary.hidden = ui.board.hidden = ui.table.hidden = ui.detail.hidden = true;
+    void (other === 'profile' ? editor : bank).load();
+    return;
+  }
   const listing = route.view !== 'detail';
   ui.controls.hidden = !listing;
   ui.summary.hidden = !listing;
@@ -300,6 +367,11 @@ async function loadApplications(): Promise<void> {
 async function start(): Promise<void> {
   let loaded: { applications: Summary[] };
   [session, loaded] = await Promise.all([api<Session>('/api/session'), api<{ applications: Summary[] }>('/api/applications')]);
+  await loadSession(); // the editor and the question forms send their writes through the shared helper
+  editor = profileEditor(ui.profile, { onDummy: (dummy: boolean) => { dummyProfile = dummy; showBanner(); }, onSaved: () => void loadApplications() });
+  bank = answersBank(ui.answers, { onOpen: (appId: string) => { location.hash = routeHref({ view: 'detail', appId }); } });
+  showBanner();
+  void followJob(ui.jobStatus); // a job started before this page was opened
   applications = loaded.applications;
   renderFilters();
   ui.mode.textContent = session.dryRun ? 'DRY RUN: nothing will be submitted' : `Mode: ${session.mode}`;

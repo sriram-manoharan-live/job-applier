@@ -14,6 +14,11 @@ export const ASSETS: Readonly<Record<string, { file: string; type: string; strip
   '/app.ts': { file: 'app.ts', type: JAVASCRIPT, strip: true },
   '/view.ts': { file: 'view.ts', type: JAVASCRIPT, strip: true },
   '/app.css': { file: 'app.css', type: 'text/css; charset=utf-8' },
+  '/api.js': { file: 'api.js', type: 'text/javascript; charset=utf-8' },
+  '/pending.js': { file: 'pending.js', type: 'text/javascript; charset=utf-8' },
+  '/profile.js': { file: 'profile.js', type: 'text/javascript; charset=utf-8' },
+  '/profile-form.js': { file: 'profile-form.js', type: 'text/javascript; charset=utf-8' },
+  '/answers.js': { file: 'answers.js', type: 'text/javascript; charset=utf-8' },
 };
 
 export async function readAsset(pathname: string): Promise<{ body: Buffer; type: string } | undefined> {

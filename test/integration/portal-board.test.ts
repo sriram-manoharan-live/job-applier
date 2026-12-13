@@ -54,7 +54,7 @@ afterEach(async ({ task }) => {
       }
     }
     await portal.close();
-    await rm(seeded.home.root, { recursive: true, force: true });
+    await rm(seeded.home.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
 
@@ -320,6 +320,51 @@ describe('portal board', () => {
     await page.getByRole('button', { name: 'Resume application' }).click();
     await expect.poll(() => page.locator('#action-status').textContent()).toBe('Another application is already running');
     child.finish(0, '{"status":"review","step":"review"}\n');
+  });
+
+  it('re-fills an application filled from an older profile, with the job status live and the detail redrawn at its end', async () => {
+    const child = fakeChild();
+    const spawn = vi.fn<Spawner>(() => child.child as never);
+    const board = await openBoard({ runner: new JobRunner({ spawn }) });
+    const { page } = board;
+    // With a résumé the profile's fingerprint can be told: every seeded application was filled from another one.
+    await writeFile(path.join(board.seeded.home.root, 'resume.pdf'), '%PDF-1.4 fake', { mode: 0o600 });
+    await page.reload();
+    await page.locator('#board .badge-profile-changed').first().waitFor();
+    await page.goto(`${board.portal.origin}/#/applications/${board.ready}`);
+    await page.locator('#refill').waitFor();
+    expect(await page.locator('#resume').count()).toBe(0);
+    await page.locator('#refill').click();
+    await expect.poll(() => page.locator('#action-status').textContent()).toBe('Re-fill started');
+    await expect.poll(() => page.locator('#job-status').textContent()).toMatch(/^Re-fill running for/);
+    child.finish(0, '{"status":"review"}\n');
+    await expect.poll(() => page.locator('#job-status').textContent(), { timeout: 10_000 }).toMatch(/^Re-fill finished for \w+: review$/);
+  });
+
+  it('answers the pending questions into the bank and resumes; the profile and answers views feed the board', async () => {
+    const child = fakeChild();
+    const spawn = vi.fn<Spawner>(() => child.child as never);
+    const board = await openBoard({ runner: new JobRunner({ spawn }) });
+    const { page } = board;
+    await page.goto(`${board.portal.origin}/#/applications/${board.questions}`);
+    await page.locator('#pending-questions').waitFor();
+    await page.getByLabel('Years of experience *').fill('7');
+    await page.locator('#answers-resume').click();
+    await expect.poll(() => page.locator('#action-status').textContent()).toBe('Resume started');
+    expect(spawn).toHaveBeenCalledTimes(1);
+    child.finish(0, '{"status":"review"}\n');
+    await expect.poll(() => page.locator('#job-status').textContent(), { timeout: 10_000 }).toMatch(/^Resume finished/);
+
+    // The answers bank shows who asked; "Asked by" opens that application on the board.
+    await page.getByRole('link', { name: 'Answers' }).click();
+    await page.locator('.answer[data-key="years experience"] .used-by button').click();
+    await page.locator('#detail-heading').waitFor();
+    // The profile view: the dummy profile raises the banner, and saving redraws the board's flags.
+    await page.getByRole('link', { name: 'Profile' }).click();
+    await page.getByRole('button', { name: 'Load dummy profile' }).click();
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await page.getByText(/Profile saved/).waitFor();
+    expect(await page.locator('#dry-run').textContent()).toMatch(/dummy profile is loaded/);
   });
 
   it('reports a missing application and a failed load', async () => {
