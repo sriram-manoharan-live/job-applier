@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic } from '../home/atomic.ts';
+import { ifPresent } from '../state/files.ts';
 
 /** `~/.job-applier/config.json`. Only the `mail` section is defined here; other keys are kept. */
 const outlookSchema = z.object({
@@ -26,8 +27,7 @@ export const configPath = (home: string): string => path.join(home, 'config.json
 
 async function readRaw(home: string): Promise<unknown> {
   // The cause is dropped on purpose: it would name the path, which can hold the user's name.
-  const raw = await readFile(configPath(home), 'utf8').catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return undefined;
+  const raw = await ifPresent(readFile(configPath(home), 'utf8')).catch(() => {
     throw new Error('Could not read config.json');
   });
   if (raw === undefined) return {};

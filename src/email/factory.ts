@@ -31,19 +31,24 @@ export function outlookAuthFor(mail: MailConfig, deps: MailProviderDeps = {}): O
     clientId: mail.outlook.clientId,
     tenant: mail.outlook.tenant,
     secret: deps.secret ?? createKeychainSecret(OUTLOOK_KEYCHAIN_SERVICE),
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    ...fetchOption(deps),
     ...(deps.logger ? { logger: deps.logger } : {}),
+  });
+}
+
+const fetchOption = (deps: MailProviderDeps) => (deps.fetch ? { fetch: deps.fetch } : {});
+
+function outlookProvider(auth: OutlookAuth, deps: MailProviderDeps): MailProvider {
+  return createOutlookMailClient({
+    getAccessToken: (forceRefresh) => auth.getAccessToken(forceRefresh),
+    ...fetchOption(deps),
   });
 }
 
 /** The configured provider: Gmail (default) or Outlook. */
 export function createMailProvider(mail: MailConfig, deps: MailProviderDeps = {}): MailProvider {
   if (mail.provider === "gmail") return createGmailProvider(deps.orca ?? createOrcaGmailClient(), deps.wallNow);
-  const auth = outlookAuthFor(mail, deps);
-  return createOutlookMailClient({
-    getAccessToken: (forceRefresh) => auth.getAccessToken(forceRefresh),
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
-  });
+  return outlookProvider(outlookAuthFor(mail, deps), deps);
 }
 
 /**
@@ -56,8 +61,8 @@ export async function configuredMailProvider(
   deps: MailProviderDeps = {},
 ): Promise<MailProvider> {
   const { mail } = await loadConfig(home);
-  if (mail.provider === "outlook" && !(await outlookAuthFor(mail, deps).status()).connected) {
-    throw new OutlookNotConnectedError();
-  }
-  return createMailProvider(mail, deps);
+  if (mail.provider === "gmail") return createMailProvider(mail, deps);
+  const auth = outlookAuthFor(mail, deps);
+  if (!(await auth.status()).connected) throw new OutlookNotConnectedError();
+  return outlookProvider(auth, deps);
 }
