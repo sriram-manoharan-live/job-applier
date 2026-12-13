@@ -315,3 +315,7 @@ td {
 #linkedin-import { border: 1px solid var(--border, #bbb); border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 1rem; }
 #linkedin-import .changes { list-style: none; padding: 0; }
 #linkedin-import .changes li { display: flex; gap: 0.5rem; align-items: baseline; margin: 0.25rem 0; }
+#resume-import { border: 1px solid var(--border, #bbb); border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 1rem; }
+#resume-import .changes { list-style: none; padding: 0; }
+#resume-import .changes li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; margin: 0.25rem 0; }
+.changes .quote { flex-basis: 100%; margin-left: 1.5rem; font-size: 0.85em; opacity: 0.75; }

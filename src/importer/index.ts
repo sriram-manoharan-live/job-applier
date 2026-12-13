@@ -2,12 +2,12 @@ import type { HomePaths } from '../home/layout.ts';
 import type { ProfileStore } from '../profile/index.ts';
 import { Tracker, type ImportedApplied } from '../tracker/index.ts';
 import { applyChanges, proposeProfileDiff, type Change } from './diff.ts';
-import { parseExport, readExport } from './linkedin.ts';
-import { copyExport, readProposal, saveProposal, settleChanges, type Proposal } from './store.ts';
+import { factsFromExport, parseExport, readExport } from './linkedin.ts';
+import { copyExport, readProposal, saveProposal, settleChanges, type ImportSource, type Proposal } from './store.ts';
 
 export { applyChanges, changeSchema, proposeProfileDiff, type Change } from './diff.ts';
 export { ExportError } from './zip.ts';
-export { importsDir, pruneImports, readProposal, saveProposal, settleChanges, type Proposal } from './store.ts';
+export { importsDir, pruneImports, readProposal, saveProposal, settleChanges, SOURCES, type ImportSource, type Proposal } from './store.ts';
 
 export interface ImportOptions {
   home: HomePaths;
@@ -42,8 +42,9 @@ export async function importLinkedIn(options: ImportOptions): Promise<ImportResu
     ? { added: 0, duplicates: 0 }
     : await new Tracker(home, { now }).importApplied(exported.applications);
   const proposal: Proposal = {
+    source: 'linkedin',
     createdAt: now().toISOString(),
-    changes: proposeProfileDiff(await store.read(), exported),
+    changes: proposeProfileDiff(await store.read(), factsFromExport(exported)),
     files: exported.files,
     applications: { ...imported, savedJobs: exported.savedJobs.length },
   };
@@ -55,13 +56,13 @@ export async function importLinkedIn(options: ImportOptions): Promise<ImportResu
 export interface Accepted { applied: Change[]; stale: Change[] }
 
 /** Applies the chosen proposed changes to the stored profile (validated, with a backup) and settles them. */
-export async function acceptChanges(home: HomePaths, store: ProfileStore, ids: ReadonlySet<string>): Promise<Accepted> {
-  const proposal = await readProposal(home);
+export async function acceptChanges(home: HomePaths, store: ProfileStore, ids: ReadonlySet<string>, source: ImportSource = 'linkedin'): Promise<Accepted> {
+  const proposal = await readProposal(home, source);
   if (!proposal) return { applied: [], stale: [] };
   const chosen = proposal.changes.filter(({ id }) => ids.has(id));
   const { profile, applied, stale } = applyChanges(await store.read(), chosen, ids);
   if (applied.length) await store.write(profile);
-  await settleChanges(home, ids);
+  await settleChanges(home, ids, source);
   return {
     applied: chosen.filter(({ id }) => applied.includes(id)),
     stale: chosen.filter(({ id }) => stale.includes(id)),

@@ -4,6 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { importLinkedIn } from '../../../src/importer/index.ts';
+import type { LlmProvider } from '../../../src/llm/provider.ts';
+import { defaultResumePath } from '../../../src/resume/index.ts';
+import { syntheticResume } from '../../support/pdf.ts';
+import { fakeExtraction } from '../resume/extraction.ts';
 import { createLogger, memorySink, stringLeaves } from '../../../src/log/index.ts';
 import { JobRunner, startPortal, type Portal } from '../../../src/portal/index.ts';
 import type { Spawner } from '../../../src/portal/jobs.ts';
@@ -31,7 +35,7 @@ const layer = (name: string, file = 'profile.json') => path.join(profilesRoot(se
 const json = async (file: string) => JSON.parse(await readFile(file, 'utf8')) as Record<string, any>;
 
 /** A seeded home whose profile is a base and two roles, `lead` (default) and `ic`; a portal over it. */
-async function open(options: { questions?: typeof QUESTIONS; role?: string; mode?: 'dry-run' | 'live' } = {}) {
+async function open(options: { questions?: typeof QUESTIONS; role?: string; mode?: 'dry-run' | 'live'; llm?: () => LlmProvider } = {}) {
   seeded = await seedHome(options.questions);
   const root = seeded.home.root;
   await writeNewLayer(path.join(profilesRoot(root), 'base'), splitProfile(syntheticProfile()).base, { 'veteran status': 'No' });
@@ -47,6 +51,7 @@ async function open(options: { questions?: typeof QUESTIONS; role?: string; mode
     token: 'roles-test-token-0123456789abcdefghijklmnop',
     logger: createLogger({ sink: log, sensitiveValues: [...stringLeaves(syntheticProfile()), SECRET] }),
     runner: new JobRunner({ spawn }),
+    ...(options.llm && { llm: options.llm }),
   });
   return { log, child, spawn, session: await signIn(portal.url) };
 }
@@ -292,5 +297,23 @@ describe('a LinkedIn import per role [R55]', () => {
     expect((await call(session, 'POST', '/api/import/linkedin/accept', { ids, role: 'nobody' })).status).toBe(400);
     expect((await call(session, 'POST', '/api/import/linkedin/accept', { ids })).status).toBe(200);
     expect((await json(layer('lead')))['skills']).toEqual(['TypeScript', 'Distributed Systems', 'Testing']);
+  });
+});
+
+describe('a resume import per role [R45]', () => {
+  const model = (): LlmProvider => ({ label: 'fake', extractResume: async () => fakeExtraction() });
+
+  it('proposes against the role the editor shows, and accept writes only that role', async () => {
+    const { session } = await open({ llm: model });
+    await writeFile(defaultResumePath(seeded.home), syntheticResume());
+    const read = await call(session, 'POST', '/api/import/resume', { role: 'ic' });
+    expect(read.status).toBe(200);
+    const found = (read.json() as any).proposal.changes as { id: string; label: string }[];
+    const skill = found.find(({ label }) => label === 'Add skill: Kubernetes')!;
+    expect((await call(session, 'POST', '/api/import/resume/accept', { ids: [skill.id], role: 'ic' })).status).toBe(200);
+    expect((await json(layer('ic')))['skills']).toEqual(['Kubernetes']);
+    expect((await json(layer('lead')))['skills']).toBeUndefined();
+    expect((await json(layer('base')))['voluntary']).toEqual(syntheticProfile()['voluntary']);
+    expect((await call(session, 'POST', '/api/import/resume', { role: 'nobody' })).status).toBe(400);
   });
 });

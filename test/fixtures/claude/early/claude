@@ -1,0 +1,3 @@
+#!/bin/sh
+# A fake `claude` that exits at once without reading its input.
+exit 1
