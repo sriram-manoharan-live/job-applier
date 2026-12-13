@@ -1,0 +1,91 @@
+/**
+ * Email text, reduced to what the classifier may look at (R41). Mail is hostile input: this only ever turns it into
+ * a short plain string that regexes are run over. Nothing here follows links, loads resources or interprets markup
+ * beyond deciding which text a reader would see.
+ */
+
+/** The classifier reads this much of a body. */
+export const TEXT_LIMIT = 2048;
+/** RFC 5322's line limit: no real subject is longer. */
+export const SUBJECT_LIMIT = 998;
+/** Raw body read before any markup is removed, so hostile mail cannot make the work unbounded. */
+const RAW_LIMIT = 100_000;
+const MAX_DEPTH = 256;
+
+/** Zero-width characters, bidi controls, soft hyphens and other format characters: they render as nothing. */
+const FORMAT = /\p{Cf}/gu;
+const CONTROL = /\p{Cc}/gu;
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+/** Never shown as text, whatever their style. */
+const NOT_TEXT = new Set(['script', 'style', 'head', 'title', 'template', 'noscript', 'svg', 'object', 'iframe']);
+const BLOCK = /^(?:p|div|br|tr|td|th|li|ul|ol|table|h[1-6]|section|article|header|footer|blockquote|hr)$/;
+/** Inline styles and attributes that hide an element from the reader. */
+const HIDDEN = new RegExp([
+  String.raw`display\s*:\s*none`,
+  String.raw`visibility\s*:\s*hidden`,
+  String.raw`(?<![\w-])opacity\s*:\s*0*(?:\.0+)?\s*(?:[;"'!]|$)`,
+  String.raw`(?<![\w-])font-size\s*:\s*0*(?:\.0+)?(?:px|pt|em|rem|%)?\s*(?:[;"'!]|$)`,
+  String.raw`(?<![\w-])(?:max-)?(?:height|width)\s*:\s*0*(?:px)?\s*(?:[;"'!]|$)`,
+  String.raw`mso-hide\s*:\s*all`,
+  String.raw`(?:^|\s)hidden(?:\s|=|$)`,
+  String.raw`aria-hidden\s*=\s*["']?true`,
+].join('|'), 'i');
+const TAG = /<(\/?)([A-Za-z][A-Za-z0-9-]*)\b([^<>]*)>/g;
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,6}));/gi, (whole, dec?: string, hex?: string, name?: string) => {
+    if (name !== undefined) return ENTITIES[name.toLowerCase()] ?? whole;
+    const code = dec !== undefined ? Number(dec) : Number.parseInt(hex!, 16);
+    return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : ' ';
+  });
+}
+
+/** The text a reader would see: hidden and non-text elements dropped with their content, tags removed. */
+function visibleText(html: string): string {
+  const out: string[] = [];
+  const open: { name: string; hidden: boolean }[] = [];
+  let hidden = 0;
+  let last = 0;
+  for (const match of html.matchAll(TAG)) {
+    if (hidden === 0) out.push(html.slice(last, match.index));
+    last = match.index + match[0].length;
+    const [, closing, rawName, attributes] = match as unknown as [string, string, string, string];
+    const name = rawName.toLowerCase();
+    if (hidden === 0 && BLOCK.test(name)) out.push(' ');
+    if (closing) {
+      const at = open.map((element) => element.name).lastIndexOf(name);
+      // A stray closing tag closes nothing; a proper one also closes what was left open inside it.
+      for (const element of at < 0 ? [] : open.splice(at)) if (element.hidden) hidden -= 1;
+      continue;
+    }
+    if (VOID.has(name) || attributes.trimEnd().endsWith('/') || open.length >= MAX_DEPTH) continue;
+    const isHidden = NOT_TEXT.has(name) || HIDDEN.test(attributes);
+    open.push({ name, hidden: isHidden });
+    if (isHidden) hidden += 1;
+  }
+  if (hidden === 0) out.push(html.slice(last));
+  return out.join('');
+}
+
+const tidy = (text: string): string =>
+  text.normalize('NFKC').replace(FORMAT, '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
+
+/** Up to `TEXT_LIMIT` characters of what a reader would see in the body, normalised. */
+export function plainText(body: string): string {
+  const raw = body.slice(0, RAW_LIMIT).replace(/<!--[\s\S]*?(?:-->|$)/g, ' ');
+  return tidy(decodeEntities(visibleText(raw))).slice(0, TEXT_LIMIT);
+}
+
+/** The subject, normalised the same way. */
+export function normalizeSubject(subject: string): string {
+  return tidy(decodeEntities(subject.slice(0, SUBJECT_LIMIT * 2))).slice(0, SUBJECT_LIMIT);
+}
+
+/** Text with anything shaped like a link or an address removed: what may be shown or kept from a subject. */
+export function withoutLinks(text: string): string {
+  return text
+    .replace(/\b(?:https?|ftp|mailto|javascript|data):\S*/gi, '[link]')
+    .replace(/\bwww\.\S+/gi, '[link]')
+    .replace(/\S+@\S+/g, '[address]');
+}

@@ -9,8 +9,9 @@ const DAY_MS = 86_400_000;
  * and a recent `since` this is exactly the SRI-34 query `from:(<sender>) newer_than:1d`.
  */
 export function gmailQuery(query: MailQuery, wallNow: number): string {
-  const { senders, subjectTerms, since } = checkedQuery(query);
-  const parts = [`from:(${senders.join(" OR ")})`];
+  const { senders, senderDomains, subjectTerms, since } = checkedQuery(query);
+  // Gmail's `from:` with a bare domain matches that domain's mail; callers re-check senders locally.
+  const parts = [`from:(${[...senders, ...senderDomains].join(" OR ")})`];
   for (const term of subjectTerms) parts.push(`subject:("${term}")`);
   if (since !== undefined) parts.push(`newer_than:${Math.max(1, Math.ceil((wallNow - since) / DAY_MS))}d`);
   return parts.join(" ");

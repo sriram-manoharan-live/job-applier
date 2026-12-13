@@ -1,0 +1,43 @@
+import { checkedQuery, senderInDomain, type MailMessage, type MailProvider, type MailQuery } from '../../src/email/provider.ts';
+
+/** A mail provider over an in-memory mailbox. Messages can be delivered between passes. */
+export interface FakeMailbox extends MailProvider {
+  deliver(...messages: MailMessage[]): void;
+  queries: MailQuery[];
+  reads: string[];
+  /** Refs whose read fails. */
+  failing: Set<string>;
+}
+
+export function fakeMailbox(initial: MailMessage[] = [], id: 'gmail' | 'outlook' = 'gmail'): FakeMailbox {
+  const messages = [...initial];
+  const box: FakeMailbox = {
+    id,
+    queries: [],
+    reads: [],
+    failing: new Set(),
+    deliver: (...more) => messages.push(...more),
+    async search(query) {
+      const { senders, senderDomains, since, limit } = checkedQuery(query);
+      box.queries.push(query);
+      return messages
+        .filter((message) => senders.includes(message.sender) || senderDomains.some((domain) => senderInDomain(message.sender, domain)))
+        .filter((message) => since === undefined || Date.parse(message.receivedAt) >= since)
+        .map((message) => message.ref)
+        .slice(0, limit);
+    },
+    async read(ref) {
+      box.reads.push(ref);
+      if (box.failing.has(ref)) throw new Error('read failed');
+      return messages.filter((message) => message.ref === ref);
+    },
+  };
+  return box;
+}
+
+let counter = 0;
+/** A message; `body` defaults to plain text. */
+export function mail(sender: string, subject: string, body: string, receivedAt: string, extra: Partial<MailMessage> = {}): MailMessage {
+  counter += 1;
+  return { ref: `msg-${counter}`, sender, subject, body, receivedAt, complete: true, ...extra };
+}

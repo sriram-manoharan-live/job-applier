@@ -1,0 +1,209 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_ATS_SENDER_DOMAINS, type MonitorConfig } from '../../../src/config/index.ts';
+import { ensureHome, type HomePaths } from '../../../src/home/layout.ts';
+import { MonitorStore } from '../../../src/monitor/store.ts';
+import { resolveInboxItem, syncMail, type SyncDeps } from '../../../src/monitor/sync.ts';
+import { ApplicationStore } from '../../../src/state/index.ts';
+import { Tracker } from '../../../src/tracker/index.ts';
+import type { AtsTarget } from '../../../src/types.ts';
+import { fakeMailbox, mail, type FakeMailbox } from '../../support/fake-mailbox.ts';
+
+const fingerprint = `p2:${'1'.repeat(64)}`;
+const now = () => new Date('2026-12-13T10:00:00.000Z');
+const settings: MonitorConfig = { atsSenderDomains: [...DEFAULT_ATS_SENDER_DOMAINS], intervalMinutes: 10, companyDomains: {} };
+const GH = 'no-reply@us.greenhouse-mail.io';
+let home: HomePaths;
+let applications: ApplicationStore;
+let tracker: Tracker;
+let store: MonitorStore;
+let box: FakeMailbox;
+
+async function submitted(target: AtsTarget): Promise<string> {
+  const state = await applications.create({ target, mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'start' });
+  const done = await applications.update(state.appId, { lastResult: { status: 'submitted', step: 'submit' }, finished: true });
+  await tracker.upsert(done);
+  return state.appId;
+}
+
+const acmeTarget: AtsTarget = { ats: 'greenhouse', jobId: '4012345', boardToken: 'acme', applyUrl: 'https://job-boards.greenhouse.io/acme/jobs/4012345' };
+const initechTarget: AtsTarget = { ats: 'greenhouse', jobId: '5550001', boardToken: 'initech', applyUrl: 'https://job-boards.greenhouse.io/initech/jobs/5550001' };
+
+const deps = (extra: Partial<SyncDeps> = {}): SyncDeps => ({ provider: box, tracker, store, settings, ...extra });
+const status = async (appId: string) => (await tracker.get(appId)).status;
+
+beforeEach(async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'ja-sync-'));
+  vi.stubEnv('HOME', root);
+  home = await ensureHome(path.join(root, '.job-applier'));
+  applications = new ApplicationStore(home, { now: () => new Date('2026-12-13T07:00:00.000Z') });
+  tracker = new Tracker(home, { now, applications });
+  store = new MonitorStore(home, { now });
+  box = fakeMailbox();
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  await rm(path.dirname(home.root), { recursive: true, force: true });
+});
+
+describe('syncMail', () => {
+  it('does not search at all while no application waits on an employer', async () => {
+    expect(await syncMail(deps())).toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0 });
+    expect(box.queries).toEqual([]);
+    expect(await store.lastSyncAt()).toBe('2026-12-13T10:00:00.000Z');
+  });
+
+  it('searches ATS and employer domains since a day before the oldest open application', async () => {
+    const appId = await submitted(acmeTarget);
+    await submitted({ ...initechTarget, applyUrl: 'https://careers.initech.example/jobs/1' });
+    await syncMail(deps());
+    const created = Date.parse((await tracker.get(appId)).createdAt);
+    expect(box.queries).toEqual([{ senders: [], senderDomains: [...DEFAULT_ATS_SENDER_DOMAINS, 'initech.example'], since: created - 86_400_000, limit: 100 }]);
+  });
+
+  it('moves a card forward on a clear message and records only ref, date, class and rule', async () => {
+    const appId = await submitted(acmeTarget);
+    const message = mail(GH, 'Thank you for applying to Acme', '<p>We received it. <a href="https://evil.example">x</a></p>', '2026-12-13T09:00:00.000Z');
+    box.deliver(message);
+    const report = await syncMail(deps());
+    expect(report).toEqual({ scanned: 1, applied: [{ appId, class: 'confirmed', status: 'confirmed', outcome: 'moved' }], inboxed: 0, failed: 0 });
+    expect((await tracker.get(appId)).events.at(-1)).toEqual({
+      type: 'mail', at: '2026-12-13T09:00:00.000Z', source: 'mail', status: 'confirmed', ref: message.ref,
+      note: 'confirmed by confirmed.thanks-for-applying',
+    });
+    // Handled: a second pass does nothing.
+    expect(await syncMail(deps())).toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0 });
+  });
+
+  it('records a message the lifecycle forbids without moving the status', async () => {
+    const appId = await submitted(acmeTarget);
+    box.deliver(
+      mail(GH, 'Acme: an update', 'We have decided to pursue other candidates.', '2026-12-13T08:00:00.000Z'),
+      mail(GH, 'Interview invitation from Acme', '', '2026-12-13T09:00:00.000Z'),
+    );
+    const report = await syncMail(deps());
+    expect(report.applied.map(({ class: kind, outcome }) => [kind, outcome])).toEqual([['rejected', 'moved'], ['interview', 'refused']]);
+    expect(await status(appId)).toBe('rejected');
+  });
+
+  it('puts unclear messages in the inbox and applies nothing', async () => {
+    const acme = await submitted(acmeTarget);
+    const acme2 = await submitted({ ...acmeTarget, jobId: '4019999', applyUrl: 'https://job-boards.greenhouse.io/acme/jobs/4019999' });
+    const initech = await submitted(initechTarget);
+    box.deliver(
+      mail(GH, 'Thank you for applying to Acme', '', '2026-12-13T08:00:00.000Z'),
+      mail(GH, 'Interview invitation', 'see https://evil.example/x', '2026-12-13T08:30:00.000Z'),
+      mail(GH, 'Initech update', 'We are pleased to offer you the position.', '2026-12-13T09:00:00.000Z'),
+      mail(GH, 'Initech: offer letter', '', '2026-12-13T09:30:00.000Z', { authenticatedSender: 'spoof@evil.example' }),
+    );
+    const report = await syncMail(deps());
+    expect(report).toMatchObject({ scanned: 4, applied: [], inboxed: 4, failed: 0 });
+    for (const appId of [acme, acme2, initech]) expect(await status(appId)).toBe('submitted');
+    const inbox = await store.inbox();
+    expect(inbox.map(({ reason, class: kind, candidates }) => ({ reason, kind, candidates: [...candidates].sort() }))).toEqual([
+      { reason: 'unverified-sender', kind: 'offer', candidates: [] },
+      { reason: 'ambiguous-class', kind: 'offer', candidates: [initech] },
+      { reason: 'unmatched', kind: 'interview', candidates: [] },
+      { reason: 'ambiguous-match', kind: 'confirmed', candidates: [acme, acme2].sort() },
+    ]);
+    expect(inbox[0]).toMatchObject({ provider: 'gmail', senderDomain: 'us.greenhouse-mail.io', subject: 'Initech: offer letter', rule: 'offer.letter' });
+  });
+
+  it('ignores stage-less mail, mail from other domains and mail older than the window', async () => {
+    await submitted(acmeTarget);
+    const reply = mail('candidate@personal.example', 'Re: Acme interview', '', '2026-12-13T09:00:00.000Z');
+    const old = mail(GH, 'Interview with Acme', '', '2020-01-01T00:00:00.000Z');
+    box.deliver(mail(GH, 'Acme newsletter', 'Life at Acme', '2026-12-13T09:00:00.000Z'), reply, old);
+    // A thread read returns the candidate's own reply and an old message with the one searched for.
+    const read = box.read.bind(box);
+    box.read = async (ref) => [...(await read(ref)), reply, old];
+    expect(await syncMail(deps())).toEqual({ scanned: 1, applied: [], inboxed: 0, failed: 0 });
+    expect(await store.seen(['gmail:' + reply.ref, 'gmail:' + old.ref])).toEqual(new Set(['gmail:' + reply.ref]));
+  });
+
+  it('retries unreadable messages and tracker failures on the next pass', async () => {
+    const appId = await submitted(acmeTarget);
+    const first = mail(GH, 'Thank you for applying to Acme', '', '2026-12-13T09:00:00.000Z');
+    box.deliver(first);
+    box.failing.add(first.ref);
+    expect(await syncMail(deps())).toMatchObject({ scanned: 0, failed: 1 });
+    box.failing.clear();
+    const applyMail = vi.spyOn(tracker, 'applyMail').mockRejectedValueOnce(new Error('locked'));
+    expect(await syncMail(deps())).toMatchObject({ scanned: 1, failed: 1, applied: [] });
+    expect(await syncMail(deps())).toMatchObject({ scanned: 1, failed: 0, applied: [{ appId, status: 'confirmed' }] });
+    expect(applyMail).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops at once when aborted during a read', async () => {
+    await submitted(acmeTarget);
+    const controller = new AbortController();
+    box.deliver(mail(GH, 'Acme', '', '2026-12-13T09:00:00.000Z'));
+    box.read = async () => {
+      controller.abort();
+      throw new Error('aborted');
+    };
+    await expect(syncMail(deps({ signal: controller.signal }))).rejects.toThrow('aborted');
+  });
+
+  it('uses a read scope and the requisition IDs of stored applications', async () => {
+    const appId = await submitted({ ...acmeTarget, boardToken: 'zz' });
+    const scope = fakeMailbox();
+    scope.deliver(mail('acme@myworkday.com', 'Interview for 4012345', '', '2026-12-13T09:00:00.000Z', { ref: 'scoped' }));
+    box.deliver(mail('acme@myworkday.com', 'x', '', '2026-12-13T09:00:00.000Z', { ref: 'scoped' }));
+    box.createReadScope = () => scope;
+    const report = await syncMail(deps({ jobIds: async () => new Map([[appId, '4012345']]) }));
+    expect(report.applied).toEqual([{ appId, class: 'interview', status: 'interview', outcome: 'moved' }]);
+    expect(box.reads).toEqual([]);
+  });
+});
+
+describe('resolveInboxItem', () => {
+  async function inboxed(subject: string, body = '') {
+    box.deliver(mail(GH, subject, body, '2026-12-13T09:00:00.000Z'));
+    await syncMail(deps());
+    return (await store.inbox())[0]!;
+  }
+
+  it('assigns a message to an application, with its proposed class or a chosen status', async () => {
+    const appId = await submitted(acmeTarget);
+    const item = await inboxed('Interview invitation');
+    const { entry } = await resolveInboxItem({ tracker, store }, item.id, { kind: 'assign', appId });
+    expect(entry).toMatchObject({ appId, status: 'interview' });
+    expect(entry!.events.at(-1)).toMatchObject({ type: 'mail', source: 'cli', ref: item.ref, note: 'interview by candidate' });
+    expect(await store.inbox()).toEqual([]);
+    const next = await inboxed('Interview invitation round 2');
+    await resolveInboxItem({ tracker, store }, next.id, { kind: 'assign', appId: appId.slice(0, 8), status: 'offer' });
+    expect(await status(appId)).toBe('offer');
+  });
+
+  it('refuses a move the lifecycle forbids and keeps the item', async () => {
+    const appId = await submitted(acmeTarget);
+    const item = await inboxed('Interview invitation');
+    await tracker.mark(appId, 'rejected');
+    await expect(resolveInboxItem({ tracker, store }, item.id, { kind: 'assign', appId })).rejects.toThrow('Cannot move');
+    expect(await store.inbox()).toHaveLength(1);
+  });
+
+  it('confirms a suggestion linked to one application, and refuses otherwise', async () => {
+    const appId = await submitted(acmeTarget);
+    const suggestion = await inboxed('Acme update', 'We are pleased to offer you the position.');
+    const { entry } = await resolveInboxItem({ tracker, store }, suggestion.id, { kind: 'confirm' });
+    expect(entry).toMatchObject({ appId, status: 'offer' });
+    const loose = await inboxed('Interview invitation');
+    await expect(resolveInboxItem({ tracker, store }, loose.id, { kind: 'confirm' })).rejects.toThrow('not linked to one application');
+  });
+
+  it('needs a status for stage-less messages and dismisses items', async () => {
+    const appId = await submitted(acmeTarget);
+    const item = await inboxed('Interview invitation');
+    const other = { ...item, class: 'other' as const };
+    vi.spyOn(store, 'get').mockResolvedValueOnce(other);
+    await expect(resolveInboxItem({ tracker, store }, item.id, { kind: 'assign', appId })).rejects.toThrow('Say which status');
+    expect(await resolveInboxItem({ tracker, store }, item.id, { kind: 'dismiss' })).toEqual({ item });
+    expect(await store.inbox()).toEqual([]);
+    expect(await status(appId)).toBe('submitted');
+  });
+});

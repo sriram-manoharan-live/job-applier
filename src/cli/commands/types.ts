@@ -1,4 +1,5 @@
 import type { LoadedProfile } from '../../profile/index.ts';
+import type { InboxItem, SyncReport } from '../../monitor/index.ts';
 import type { TrackerEntry } from '../../tracker/index.ts';
 import type { AtsName, BlockedReason, FieldStatus, Outcome, PendingQuestion, RunMode } from '../../types.ts';
 
@@ -60,6 +61,10 @@ export interface CommandOutcome {
   application?: ApplicationDetail;
   /** `apply mail`: the configured provider and whether it can read mail. */
   mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
+  /** `mail sync` / `mail watch`: what the pass(es) did. */
+  mailSync?: SyncReport;
+  /** `mail inbox`: messages waiting for the candidate; `assign`/`confirm`/`dismiss`: the one decided. */
+  inbox?: InboxItem[];
   /** `list`: the tracked applications, without their timelines. */
   tracked?: Omit<TrackerEntry, 'events'>[];
   /** `show` and `mark`: one tracked application with its timeline. */

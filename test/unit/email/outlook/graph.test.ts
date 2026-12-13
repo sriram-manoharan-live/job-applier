@@ -31,6 +31,8 @@ describe('Outlook query translation', () => {
       " and contains(subject,'sign-in code') and contains(subject,'Verify')",
     );
     expect(outlookFilter({ senders: [sender] }, false)).toBe('');
+    // Domains are never sent to Graph: they are checked locally.
+    expect(outlookFilter({ senders: [], senderDomains: ['ats.example'], since })).toBe('receivedDateTime ge 2026-12-09T11:59:00.000Z');
   });
 
   it('orders newest first only when it filters by time, and caps $top', () => {
@@ -183,6 +185,19 @@ describe('Outlook mail client against a fake Graph server', () => {
     ms.messages = [synthetic(), synthetic({ id: 'other', from: 'news@other.example' })];
     expect(await client().search({ senders: ['VERIFY@ats.example'], since })).toEqual(['outlook:msg:AAMk-synthetic/1+=']);
     expect(ms.graphRequests()[1]!.query.get('$filter')).toBe('receivedDateTime ge 2026-12-09T11:59:00.000Z');
+  });
+
+  it('searches sender domains by time only and keeps mail from the domain or its subdomains', async () => {
+    ms.messages = [
+      synthetic({ id: 'sub', from: 'no-reply@us.ats.example' }),
+      synthetic({ id: 'exact', from: 'jobs@ats.example', receivedDateTime: '2026-12-09T12:01:00Z' }),
+      synthetic({ id: 'lookalike', from: 'x@notats.example' }),
+      synthetic({ id: 'listed', from: 'person@other.example' }),
+    ];
+    expect(await client().search({ senders: ['person@other.example'], senderDomains: ['ATS.example'], since }))
+      .toEqual(['outlook:msg:exact', 'outlook:msg:sub', 'outlook:msg:listed']);
+    const [request] = ms.graphRequests();
+    expect(request!.query.get('$filter')).toBe('receivedDateTime ge 2026-12-09T11:59:00.000Z');
   });
 
   it('follows Graph paging in the fallback so unrelated newer mail cannot hide a code', async () => {

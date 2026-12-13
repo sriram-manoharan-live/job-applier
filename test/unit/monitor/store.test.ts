@@ -1,0 +1,70 @@
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ensureHome, type HomePaths } from '../../../src/home/layout.ts';
+import { inboxId, MAX_INBOX, MAX_SEEN, MonitorStore, seenKey, type InboxItem } from '../../../src/monitor/store.ts';
+
+let home: HomePaths;
+let store: MonitorStore;
+const now = () => new Date('2026-12-13T10:00:00.000Z');
+const file = () => path.join(home.root, 'mail-monitor.json');
+
+const item = (ref: string, receivedAt = '2026-12-01T00:00:00.000Z'): InboxItem => ({
+  id: inboxId('gmail', ref), provider: 'gmail', ref, receivedAt, senderDomain: 'greenhouse-mail.io', subject: 'Interview',
+  class: 'interview', rule: 'interview.subject', reason: 'unmatched', candidates: [],
+});
+
+beforeEach(async () => {
+  home = await ensureHome(path.join(await mkdtemp(path.join(tmpdir(), 'ja-monitor-')), '.job-applier'));
+  store = new MonitorStore(home, { now });
+});
+afterEach(async () => { await rm(path.dirname(home.root), { recursive: true, force: true }); });
+
+describe('MonitorStore', () => {
+  it('starts empty and keeps handled refs, inbox items and the last pass time in a private file', async () => {
+    expect(await store.inbox()).toEqual([]);
+    expect(await store.lastSyncAt()).toBeUndefined();
+    await store.record([seenKey('gmail', 'a')], [item('a')]);
+    await store.record([seenKey('gmail', 'a'), seenKey('gmail', 'b')], [item('a'), item('b', '2026-12-02T00:00:00.000Z')]);
+    expect(await store.seen(['gmail:a', 'gmail:b', 'gmail:c'])).toEqual(new Set(['gmail:a', 'gmail:b']));
+    expect((await store.inbox()).map((entry) => entry.ref)).toEqual(['b', 'a']);
+    expect(await store.lastSyncAt()).toBe('2026-12-13T10:00:00.000Z');
+    expect((await stat(file())).mode & 0o777).toBe(0o600);
+  });
+
+  it('bounds what it remembers', async () => {
+    await store.record(Array.from({ length: MAX_SEEN + 10 }, (_, n) => `gmail:${n}`), []);
+    const seen = await store.seen(['gmail:0', `gmail:${MAX_SEEN + 9}`]);
+    expect(seen).toEqual(new Set([`gmail:${MAX_SEEN + 9}`]));
+    await store.record([], Array.from({ length: MAX_INBOX + 1 }, (_, n) => item(`r${n}`, new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString())));
+    const inbox = await store.inbox();
+    expect(inbox).toHaveLength(MAX_INBOX);
+    expect(inbox.some((entry) => entry.ref === 'r0')).toBe(false);
+  });
+
+  it('finds items by an unambiguous ID prefix and removes them', async () => {
+    await store.record([], [item('a')]);
+    const { id } = item('a');
+    expect((await store.get(id.slice(0, 6).toUpperCase())).ref).toBe('a');
+    await expect(store.get('abc')).rejects.toThrow('Give at least 6 characters of the inbox ID');
+    await expect(store.get('ffffffffffffffff')).rejects.toThrow('No inbox item has that ID');
+    await store.remove(id);
+    expect(await store.inbox()).toEqual([]);
+  });
+
+  it('refuses an ID prefix shared by two items', async () => {
+    const twins = [item('x'), { ...item('y'), id: `${item('x').id.slice(0, 8)}00000000` }];
+    await store.record([], twins);
+    await expect(store.get(item('x').id.slice(0, 8))).rejects.toThrow('matches more than one');
+  });
+
+  it('moves a damaged file aside and starts over', async () => {
+    await writeFile(file(), '{"schemaVersion":1,"seen":[],"inbox":[{"body":"x"}]}', { mode: 0o600 });
+    expect(await store.inbox()).toEqual([]);
+    expect((await readdir(home.root)).some((name) => name.startsWith('mail-monitor.json.corrupt-'))).toBe(true);
+    await writeFile(file(), 'not json', { mode: 0o600 });
+    await store.record(['gmail:z'], []);
+    expect(JSON.parse(await readFile(file(), 'utf8'))).toEqual({ schemaVersion: 1, seen: ['gmail:z'], inbox: [], lastSyncAt: '2026-12-13T10:00:00.000Z' });
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { checkedQuery, createGmailProvider, gmailQuery, MailReadError, OrcaReadError, type OrcaGmailClient } from '../../../src/email/index.ts';
+import { checkedQuery, createGmailProvider, gmailQuery, MailReadError, OrcaReadError, senderInDomain, type OrcaGmailClient } from '../../../src/email/index.ts';
 
 const sender = 'verify@ats.example';
 const now = Date.parse('2026-12-09T12:00:00.000Z');
@@ -17,10 +17,25 @@ describe('Gmail query translation', () => {
     expect(gmailQuery({ senders: [sender] }, now)).toBe('from:(verify@ats.example)');
   });
 
+  it('searches sender domains with bare domains in from:', () => {
+    expect(gmailQuery({ senders: [], senderDomains: ['greenhouse-mail.io', 'acme.example'], since: now - DAY }, now))
+      .toBe('from:(greenhouse-mail.io OR acme.example) newer_than:1d');
+    expect(gmailQuery({ senders: [sender], senderDomains: ['acme.example'] }, now)).toBe('from:(verify@ats.example OR acme.example)');
+    expect(() => gmailQuery({ senders: [], senderDomains: ['acme.example) OR (x'] }, now)).toThrow('Unsupported mail query');
+    expect(() => gmailQuery({ senders: [], senderDomains: [] }, now)).toThrow('Unsupported mail query');
+  });
+
+  it('knows which addresses are at a domain', () => {
+    expect(senderInDomain('a@ats.example', 'ATS.example')).toBe(true);
+    expect(senderInDomain('a@mail.ats.example', 'ats.example')).toBe(true);
+    expect(senderInDomain('a@notats.example', 'ats.example')).toBe(false);
+    expect(senderInDomain('ats.example', 'ats.example')).toBe(false);
+  });
+
   it('rejects input that could escape Gmail syntax', () => {
     expect(() => gmailQuery({ senders: ['a) OR (b@x.example'] }, now)).toThrow('Unsupported mail query');
     expect(() => gmailQuery({ senders: [sender], subjectTerms: ['"x" OR from:y'] }, now)).toThrow('Unsupported mail query');
-    expect(checkedQuery({ senders: [sender], limit: 5 })).toEqual({ senders: [sender], subjectTerms: [], limit: 5 });
+    expect(checkedQuery({ senders: [sender], limit: 5 })).toEqual({ senders: [sender], senderDomains: [], subjectTerms: [], limit: 5 });
   });
 });
 
