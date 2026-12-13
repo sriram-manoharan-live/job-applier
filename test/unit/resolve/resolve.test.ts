@@ -10,6 +10,8 @@ const hackajob = "https://hackajob.com/job/ab0fc12a-e8b8-11f1-b4a8-0a05e249917d-
 const workday = "https://workday.wd5.myworkdayjobs.com";
 const workdayPune = workday + "/en-US/Workday/job/IND.Pune/XMLNAME--GW--Associate-Accounts-Payable-Analyst_JR-0111903/apply/autofillWithResume";
 const workdayNy = workday + "/Workday/job/USA-NY-Remote/Principal-Software-Development-Engineer_JR-0112177";
+const workdayNvidia = "https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite/job/US-CA-Santa-Clara/Senior-Software-Engineer--Agentic-Engineering_JR2018162";
+const workdaySalesforce = "https://salesforce.wd12.myworkdayjobs.com/en-US/External_Career_Site/job/California---Palo-Alto/Senior-Member-of-Technical-Staff---AI-Research--SMTS-_JR371465";
 const linkedIn = "https://www.linkedin.com/jobs/view/example";
 const credentialedUrl = new URL("https://boards.greenhouse.io/org/jobs/123");
 credentialedUrl.username = "example";
@@ -36,6 +38,8 @@ describe("author URLs", () => {
     [ashby + "/application", ashbyTarget],
     [workdayPune, { ats: "workday", tenant: "workday", jobId: "JR-0111903", applyUrl: workdayPune }],
     [workdayNy, { ats: "workday", tenant: "workday", jobId: "JR-0112177", applyUrl: workdayNy + "/apply" }],
+    [workdayNvidia, { ats: "workday", tenant: "nvidia", jobId: "JR2018162", applyUrl: workdayNvidia + "/apply" }],
+    [workdaySalesforce, { ats: "workday", tenant: "salesforce", jobId: "JR371465", applyUrl: workdaySalesforce + "/apply" }],
   ])("resolves %s without a request", async (url, target) => {
     const { client, fetch } = offline();
     expect(await resolve(url, client)).toEqual(target);
