@@ -16,7 +16,6 @@ describe('the loopback mock origin (R32)', () => {
   it.each([
     `http://127.0.0.1:${port}/`,
     `http://127.0.0.1:${port}/job/1/greenhouse/hosted.html?step=1#top`,
-    `http://[::1]:${port}/x`,
     // WHATWG parsing turns these into 127.0.0.1 itself.
     `http://2130706433:${port}/`,
     `http://0x7f.1:${port}/`,
@@ -31,7 +30,8 @@ describe('the loopback mock origin (R32)', () => {
     `http://app.localhost:${port}/`,
     `http://127.0.0.1.nip.io:${port}/`,
     `http://localtest.me:${port}/`,
-    // Other loopback addresses, mapped forms, other ports, schemes and credentials.
+    // IPv6 loopback on the same port is another service. Other loopback addresses, mapped forms, other ports, schemes and credentials.
+    `http://[::1]:${port}/x`,
     `http://127.0.0.2:${port}/`,
     `http://[::ffff:127.0.0.1]:${port}/`,
     `http://[0:0:0:0:0:0:0:1]:${port + 1}/`,
@@ -50,8 +50,8 @@ describe('the loopback mock origin (R32)', () => {
     expect(isLoopbackMockOrigin(url, port)).toBe(false);
   });
 
-  it('accepts the bracketed IPv6 loopback only on its own port', () => {
-    expect(isLoopbackMockOrigin(`http://[0:0:0:0:0:0:0:1]:${port}/`, port)).toBe(true);
+  it('refuses the IPv6 loopback in any spelling, which the mock does not listen on', () => {
+    expect(isLoopbackMockOrigin(`http://[0:0:0:0:0:0:0:1]:${port}/`, port)).toBe(false);
   });
 });
 

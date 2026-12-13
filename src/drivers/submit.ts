@@ -24,6 +24,8 @@ const confirmation = (root: Root) =>
   root.getByText(/application (?:has been |was )?(?:submitted|received|sent)|thanks? (?:you )?for (?:applying|your application)/i).visible();
 /** An empty live region is not an error. */
 const alerts = (root: Root) => root.getByRole('alert').visible().filter({ hasText: /\S/ });
+/** A confirmation already on the page before the click is not an answer to it. */
+const confirmations = async (root: Root) => confirmation(root).count();
 
 const shown = (locator: Locator) => locator.first().isVisible();
 
@@ -34,16 +36,16 @@ const shown = (locator: Locator) => locator.first().isVisible();
  */
 async function answer(
   at: () => Root, { timeoutMs = 30_000, pollMs = 100, alertGraceMs = 2_000 }: SubmitterOptions,
-  alertsBefore: number, codeStep: boolean,
+  before: { alerts: number; confirmations: number }, codeStep: boolean,
 ): Promise<Answer> {
   const deadline = Date.now() + timeoutMs;
   let alertSeen: number | undefined;
   for (;;) {
     const root = at();
-    if (await shown(confirmation(root))) return 'submitted';
+    if (await confirmations(root) > before.confirmations) return 'submitted';
     if (codeStep && await shown(codeInput(root))) return 'verification';
     const now = Date.now();
-    if (await alerts(root).count() > alertsBefore) {
+    if (await alerts(root).count() > before.alerts) {
       alertSeen ??= now;
       if (now - alertSeen >= alertGraceMs) return 'error';
     } else {
@@ -70,7 +72,7 @@ export function createSubmitter(
     const root = at();
     const button = submitControl(root).visible().first();
     if (!await shown(button)) return { kind: 'failed', detail: 'The submit button is not on the page.' };
-    const before = await alerts(root).count();
+    const before = { alerts: await alerts(root).count(), confirmations: await confirmations(root) };
     await guard(button, { kind: 'click' }, await authorize(button));
     const first = await answer(at, options, before, true);
     if (first === 'submitted') return { kind: 'submitted' };
@@ -78,11 +80,14 @@ export function createSubmitter(
     return {
       kind: 'verification',
       async enter(code, authorizeVerify) {
-        const step = at();
+        // The code goes only to the document the click was made in: a frame that has gone is not looked up
+        // again in whatever the page shows now.
+        if (frame?.isDetached()) return { kind: 'failed', detail: 'The application frame closed before the code could be entered.' };
+        const step = root;
         const verify = await shown(verifyButton(step)) ? verifyButton(step).first() : submitControl(step).visible().first();
         if (!await shown(verify)) return { kind: 'failed', detail: 'The verification step has no Verify button.' };
         await codeInput(step).first().fill(code);
-        const count = await alerts(step).count();
+        const count = { alerts: await alerts(step).count(), confirmations: await confirmations(step) };
         await guard(verify, { kind: 'click' }, await authorizeVerify(verify));
         const next = await answer(at, options, count, false);
         return next === 'submitted'

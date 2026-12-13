@@ -26,8 +26,10 @@ beforeEach(() => {
   mock.accounts.length = 0;
 });
 
-const post = async (pathname: string, body: unknown) => {
-  const response = await fetch(mock.url(pathname), { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) });
+const post = async (pathname: string, body: unknown, headers: Record<string, string> = {}) => {
+  const response = await fetch(mock.url(pathname), {
+    method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
   return { status: response.status, body: await response.json().catch(() => undefined) as Record<string, unknown> | undefined };
 };
 /** The last code the fake Orca sent, as the candidate's mailbox would show it. */
@@ -102,6 +104,14 @@ describe('the mock ATS server', () => {
     expect(mock.submissions).toEqual([]);
   });
 
+  it('sends no mail for a post from another site or one that is not JSON', async () => {
+    const flow = { ats: 'greenhouse', kind: 'submit', jobId: '1001' };
+    expect((await post('/__mock/flow', flow, { origin: 'http://evil.example' })).status).toBe(403);
+    expect((await post('/__mock/flow', flow, { 'content-type': 'text/plain' })).status).toBe(415);
+    const own = await post('/__mock/flow', flow, { origin: new URL(mock.url('/')).origin });
+    expect(own.status).toBe(200);
+  });
+
   it('records sign-ins and refuses malformed requests', async () => {
     expect((await post('/__mock/sign-in', { ats: 'workday' })).status).toBe(200);
     expect(mock.accounts.map(({ kind }) => kind)).toEqual(['sign-in']);
@@ -118,7 +128,7 @@ describe('the mock ATS server', () => {
     const broken = await startMockAts({ orca: path.resolve('test/fixtures/orca/fake-orca'), mailbox: 'me@mail.example' });
     try {
       const response = await fetch(broken.url('/__mock/flow'), {
-        method: 'POST', body: JSON.stringify({ ats: 'ashby', kind: 'submit', jobId: 'a1' }),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ats: 'ashby', kind: 'submit', jobId: 'a1' }),
       });
       expect(response.status).toBe(502);
       expect(await response.json()).toEqual({ error: 'orca gmail draft failed' });

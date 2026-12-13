@@ -155,4 +155,30 @@ describe('the shared submitter', () => {
     if (!frame) throw new Error('no application frame');
     expect(await submitter({ ...context(page).ctx, frame })).toEqual({ kind: 'submitted' });
   });
+
+  it('does not take a confirmation that was already on the page for the answer to Submit', async () => {
+    const page = await open(`document.getElementById('go').addEventListener('click', () => show('<p role="alert">Missing field</p>'));`,
+      '<p>Thank you for applying (to our newsletter)</p><form><button type="submit" id="go">Submit application</button></form>');
+    expect(await submitter(context(page).ctx)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('showed an error') });
+  });
+
+  it('types no code once the application frame is gone', async () => {
+    const page = await open('', '<iframe id="app" srcdoc="<form><button type=submit id=go>Submit application</button></form>"></iframe>');
+    await page.evaluate(`(() => {
+      const frame = document.getElementById('app');
+      frame.contentDocument.addEventListener('submit', (event) => event.preventDefault());
+      frame.contentDocument.getElementById('go').addEventListener('click', () => {
+        frame.contentDocument.body.insertAdjacentHTML('beforeend', '<label for="c">Security code</label><input id="c">');
+      });
+    })()`);
+    await page.evaluate(`document.body.insertAdjacentHTML('beforeend', '<label for="other">Verification code</label><input id="other">')`);
+    const frame = page.frames().find((f) => f !== page.mainFrame());
+    if (!frame) throw new Error('no application frame');
+    const { ctx, authorize } = context(page);
+    const result = await submitter({ ...ctx, frame });
+    if (result.kind !== 'verification') throw new Error(`expected a verification step, got ${result.kind}`);
+    await page.evaluate(`document.getElementById('app').remove()`);
+    expect(await result.enter('AB12CD', authorize)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('frame closed') });
+    expect(await page.inputValue('#other')).toBe('');
+  });
 });

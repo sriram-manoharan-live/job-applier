@@ -6,8 +6,8 @@ import { SAFE_SENDER } from '../email/provider.ts';
  * R32: the one exception to the dry-run guard. A dummy profile may click submit, create-account and
  * send-code controls only on the local mock ATS that a test harness started on a loopback port.
  *
- * The rule is hard-coded and never configurable: the origin must be `http://127.0.0.1:<port>` or
- * `http://[::1]:<port>`, literally. Names (`localhost`, `*.localhost`, anything resolving to loopback)
+ * The rule is hard-coded and never configurable: the origin must be `http://127.0.0.1:<port>`, literally
+ * (the address the mock listens on; an IPv6 listener on the same port is another service). Names (`localhost`, `*.localhost`, anything resolving to loopback)
  * are refused without a lookup. The port comes from a grant object that only code holding the mock
  * server creates and hands to the engine directly; nothing reads it from the CLI, config or the environment.
  */
@@ -20,7 +20,6 @@ export interface MockAtsGrant {
 }
 
 const grants = new WeakSet<MockAtsGrant>();
-const loopbackHosts = new Set(['127.0.0.1', '[::1]']);
 
 /** A grant for the mock ATS the caller started on `port`. Only a test harness calls this. */
 export function createMockAtsGrant(port: number, mailbox: string): MockAtsGrant {
@@ -31,10 +30,10 @@ export function createMockAtsGrant(port: number, mailbox: string): MockAtsGrant 
   return grant;
 }
 
-/** Exactly `http://127.0.0.1:<port>` or `http://[::1]:<port>`, with nothing in between. */
+/** Exactly `http://127.0.0.1:<port>`, with nothing in between. */
 export function isLoopbackMockOrigin(address: string | URL, port: number): boolean {
   const url = URL.parse(String(address));
-  return url !== null && url.protocol === 'http:' && loopbackHosts.has(url.hostname) &&
+  return url !== null && url.protocol === 'http:' && url.hostname === '127.0.0.1' &&
     url.port === String(port) && url.username === '' && url.password === '';
 }
 
@@ -72,10 +71,10 @@ export async function onMockOrigin(grant: MockAtsGrant | undefined, element: Ele
 }
 
 /**
- * The browser of a mock run sends everything but loopback to a proxy that does not exist, so nothing it
+ * The browser of a mock run sends everything but 127.0.0.1 to a proxy that does not exist, so nothing it
  * loads (a redirect included, which request routing does not see) can reach another machine.
  */
-export const LOOPBACK_ONLY_PROXY = { server: 'http://127.0.0.1:1', bypass: '127.0.0.1,[::1]' } as const;
+export const LOOPBACK_ONLY_PROXY = { server: 'http://127.0.0.1:1', bypass: '127.0.0.1' } as const;
 
 /**
  * Network confinement for a mock run, on top of the proxy: every request to any other origin, loopback

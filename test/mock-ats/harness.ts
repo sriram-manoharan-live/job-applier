@@ -180,7 +180,7 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
 
     const screenshots = path.join(home, 'applications', appId, 'screenshots');
     const numbers = (await readdir(screenshots)).map((name) => Number.parseInt(name, 10)).filter(Number.isInteger);
-    await captureScreenshot(page!, path.join(home, 'applications', appId), Math.max(0, ...numbers) + 1, 'submitted', true);
+    await captureScreenshot(page!, path.join(home, 'applications', appId), Math.max(0, ...numbers) + 1, options.expectRefusal ? 'refused' : 'submitted', true);
     await page!.close();
     if (await resumed.held !== 0) throw new Error(`${ats}: the review window did not close cleanly`);
 

@@ -81,10 +81,10 @@ server records each submission (field names only). Screenshots and a report (sta
 mail bodies) go to `test-results/e2e-mock/`.
 
 The dummy profile may click submit, create-account and send-code controls **only** on the mock's own origin: exactly
-`http://127.0.0.1:<port>` or `http://[::1]:<port>` on the port the harness started. That check is hard-coded in
+`http://127.0.0.1:<port>` on the port the harness started (an IPv6 listener on that port is refused). That check is hard-coded in
 `src/browser/mock-ats.ts`. The port reaches the engine only as a grant object the harness passes in code; no
 option, config or environment variable turns it on. A mock run's browser also blocks every request off the
-mock's origin and sends everything except loopback to a proxy that does not exist.
+mock's origin and sends everything except 127.0.0.1 to a proxy that does not exist.
 
 Offline, a fake `orca` (`test/fixtures/orca/fake-orca-mail`) stands in for Gmail. For the real-Gmail variant, the
 mock sends the code from your connected account to itself with `orca gmail draft` and `orca gmail send`, subject

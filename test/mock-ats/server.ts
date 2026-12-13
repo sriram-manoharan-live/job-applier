@@ -99,6 +99,13 @@ export async function startMockAts({ orca, mailbox }: MockAtsOptions): Promise<M
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'POST' && url.pathname.startsWith('/__mock/')) {
+      // Only the mock's own pages post here: a JSON body (which another site cannot send without a
+      // preflight) and no foreign Origin, so a web page elsewhere cannot make it send mail.
+      const from = req.headers.origin;
+      if (from !== undefined && from !== origin) throw new HttpError(403, 'foreign origin');
+      if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'expected JSON');
+    }
     if (req.method === 'POST' && url.pathname === '/__mock/flow') return startFlow(res, await body(req));
     if (req.method === 'POST' && url.pathname === '/__mock/verify') return verify(res, await body(req));
     if (req.method === 'POST' && url.pathname === '/__mock/sign-in') {
