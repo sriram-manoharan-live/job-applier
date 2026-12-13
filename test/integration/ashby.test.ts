@@ -136,6 +136,21 @@ describe('Ashby driver through the engine', () => {
     expect(server().requests.filter((request) => request.method === 'POST' && request.path === '/ashby/submit')).toEqual([]);
   });
 
+  it('is not stopped by the invisible reCAPTCHA Ashby loads, and the resume is verified', async () => {
+    const run = await cli(setup(), [url()]);
+    expect(run.result).toMatchObject({ status: 'review' });
+    const { fields } = await state(applicationId(target()));
+    expect(fields.find((field) => field.key === 'resume')).toMatchObject({ status: 'filled' });
+  });
+
+  it.each(['?captcha=visible', '?captcha=escalated'])(
+    'still stops with exit 20 on a visible reCAPTCHA (%s)', async (query) => {
+      const run = await cli({ ...setup(), resolve: vi.fn<EngineDeps['resolve']>(async () => target(query)) }, [url(query)]);
+      expect(run.code).toBe(20);
+      expect(run.result).toMatchObject({ status: 'blocked', blocked: { reason: 'captcha' } });
+    },
+  );
+
   it('stops with exit 10 on an unknown required question, then resume reaches review', async () => {
     const id = applicationId(target());
     const run = await cli(setup('application-unknown'), [url('', 'application-unknown')]);

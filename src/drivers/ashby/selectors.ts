@@ -10,8 +10,6 @@ export const selectors = {
   /** The yes/no pair: two buttons, the chosen one has `aria-pressed="true"`. */
   yesNo,
   yesNoButton: `${yesNo} button`,
-  /** Where the accepted resume's file name shows. */
-  fileName: '.ashby-application-form-file-name',
   /** Where the chosen place shows (the location input itself is cleared on commit). */
   locationValue: '.ashby-application-form-location-value',
   /** Present, with `aria-busy="true"`, while "autofill from resume" is parsing. */
