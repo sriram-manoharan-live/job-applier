@@ -64,6 +64,22 @@ describe('tracking an application', () => {
     expect((await readdir(home.root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
+  it('keeps the role profile an application was filled with, the latest run\'s, and none for a single file [R55]', async () => {
+    const state = await applications.create({ target: targetFor('7'), mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'start', role: 'lead' });
+    expect(state.role).toBe('lead');
+    expect((await tracker.upsert(state)).role).toBe('lead');
+    // A rerun with another role: the state and the tracker follow it.
+    const restarted = await applications.restart(state.appId, { target: targetFor('7'), mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'start', role: 'ic' });
+    expect(restarted.role).toBe('ic');
+    expect((await tracker.recordOutcome(await withResult(restarted, 'review', 'review')))!.role).toBe('ic');
+    // One with a single profile file has no role.
+    const plain = await applications.restart(state.appId, { target: targetFor('7'), mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'start' });
+    expect(plain.role).toBeUndefined();
+    expect((await tracker.recordOutcome(await withResult(plain, 'review', 'review')))!.role).toBeUndefined();
+    // A tracker file from before roles still reads.
+    expect((await stored()).applications[0]).not.toHaveProperty('role');
+  });
+
   it('keeps the existing entry when the same application is added again', async () => {
     const state = await application();
     await tracker.upsert(state);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   allowedMoves, atsOptions, badgesFor, canResume, canWithdraw, filterApplications, formatWhen, groupByStatus, matches, nextFocus,
-  NO_FILTERS, parseRoute, pendingItems, routeHref, safeJobUrl, screenshotItems, sourceLabel, statusCounts, statusLabel,
+  NO_FILTERS, parseRoute, pendingItems, roleOptions, routeHref, safeJobUrl, screenshotItems, sourceLabel, statusCounts, statusLabel,
   summaryText, timelineItems, type Summary,
 } from '../../../src/portal/public/view.ts';
 import { STATUSES, TRANSITIONS } from '../../../src/tracker/index.ts';
@@ -47,9 +47,17 @@ describe('portal view model', () => {
     expect(names({ ...NO_FILTERS, text: '  platform ' })).toEqual(['Initech']);
     expect(names({ ...NO_FILTERS, text: 'WORKDAY' })).toEqual(['Globex']);
     expect(names({ ...NO_FILTERS, text: 'glob' })).toEqual(['Globex']); // an untitled one still matches its company
-    expect(names({ statuses: ['needs-input'], ats: 'greenhouse', text: 'acme' })).toEqual(['Acme']);
-    expect(names({ statuses: ['needs-input'], ats: 'workday', text: '' })).toEqual([]);
+    expect(names({ ...NO_FILTERS, statuses: ['needs-input'], ats: 'greenhouse', text: 'acme' })).toEqual(['Acme']);
+    expect(names({ ...NO_FILTERS, statuses: ['needs-input'], ats: 'workday', text: '' })).toEqual([]);
     expect(matches(apps[0]!, { ...NO_FILTERS, text: 'nothing like it' })).toBe(false);
+  });
+
+  it('filters by role and lists the roles present [R55]', () => {
+    const roled = [app({ company: 'A', role: 'lead' }), app({ company: 'B', role: 'ic' }), app({ company: 'C', role: null }), app({ company: 'D', role: 'lead' })];
+    expect(filterApplications(roled, { ...NO_FILTERS, role: 'lead' }).map(({ company }) => company)).toEqual(['A', 'D']);
+    expect(filterApplications(roled, { ...NO_FILTERS, text: 'IC' }).map(({ company }) => company)).toEqual(['B']);
+    expect(roleOptions(roled)).toEqual(['ic', 'lead']);
+    expect(roleOptions([])).toEqual([]);
   });
 
   it('lists the ATS names present, sorted and once each', () => {

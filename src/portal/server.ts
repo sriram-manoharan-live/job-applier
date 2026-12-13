@@ -1,8 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import path from 'node:path';
 import type { HomePaths } from '../home/layout.ts';
 import { consoleSink, createLogger, type Logger } from '../log/index.ts';
+import { fileSource, roleSource, type ProfileSource } from '../profile/index.ts';
 import { ApplicationStore } from '../state/index.ts';
 import { STATUSES, Tracker, TRANSITIONS } from '../tracker/index.ts';
 import type { RunMode } from '../types.ts';
@@ -35,9 +35,10 @@ const METHODS = new Set(['GET', 'POST', 'PUT']);
 
 export interface PortalOptions {
   home: HomePaths;
-  profilePath: string;
+  /** One profile file, or role profiles with the role the Apply page pre-selects (R55). */
+  profileSource: ProfileSource;
   mode: RunMode;
-  /** Passed on to each `apply resume` the portal starts. */
+  /** Passed on to each run the portal starts. */
   headless?: boolean;
   runner?: JobRunner;
   /** Request log; one line per request with the method, the route pattern and the status, nothing else (R24). */
@@ -57,7 +58,8 @@ export interface Portal {
 /** Starts the portal on a random free loopback port. */
 export async function startPortal(options: PortalOptions): Promise<Portal> {
   const { home, mode } = options;
-  const profilePath = path.resolve(options.profilePath);
+  const given = options.profileSource;
+  const source = given.kind === 'file' ? fileSource(given.path) : roleSource(given.home, given.role);
   const logger = options.logger ?? createLogger({ sink: consoleSink() });
   const sessions = new Sessions(options.token);
   const runner = options.runner ?? new JobRunner();
@@ -65,10 +67,10 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
   const routes = apiRoutes({
     tracker: new Tracker(home, { applications: store }),
     store,
-    profilePath,
+    source,
     runner,
     tempRoot: home.root,
-    runArgs: ['--profile', profilePath, ...(mode === 'live' ? ['--live'] : []), ...(options.headless ? ['--headless'] : [])],
+    runArgs: [...(mode === 'live' ? ['--live'] : []), ...(options.headless ? ['--headless'] : [])],
   });
   let origin = '';
 

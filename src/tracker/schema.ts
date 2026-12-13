@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { appIdSchema, atsName, timestamp } from '../state/schema.ts';
+import { appIdSchema, atsName, roleSlug, timestamp } from '../state/schema.ts';
 import { STATUSES } from './lifecycle.ts';
 
 const text = z.string().min(1).max(500);
@@ -26,6 +26,8 @@ export const entrySchema = z.strictObject({
   title: text.nullable(),
   jobUrl: z.url({ protocol: /^https?$/ }).nullable(),
   status: statusSchema,
+  /** The role profile the application was last filled with (R55); a slug, never a profile value. */
+  role: roleSlug.optional(),
   createdAt: timestamp,
   updatedAt: timestamp,
   events: z.array(eventSchema),

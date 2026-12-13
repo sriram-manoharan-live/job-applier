@@ -295,3 +295,20 @@ td {
 .timeline {
   padding-left: 1.25rem;
 }
+
+/* Role profiles (R55): the role on a card, the role pickers and where an answer is kept. */
+.role {
+  display: block;
+  font-size: 0.85em;
+}
+
+.role-picker,
+.note {
+  margin: 0.5rem 0;
+}
+
+.answer .scope {
+  margin: 0 0.5rem;
+  font-size: 0.85em;
+  font-style: italic;
+}

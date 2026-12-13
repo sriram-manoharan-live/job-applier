@@ -1,4 +1,4 @@
-import type { LoadedProfile } from '../../profile/index.ts';
+import type { LoadedProfile, ProfileSource, RoleSummary } from '../../profile/index.ts';
 import type { TrackerEntry } from '../../tracker/index.ts';
 import type { AtsName, BlockedReason, FieldStatus, Outcome, PendingQuestion, RunMode } from '../../types.ts';
 
@@ -7,7 +7,10 @@ export interface CommandContext {
   args: string[];
   options: Record<string, string | boolean | undefined>;
   mode: RunMode;
-  profilePath: string;
+  /** Where `profile` comes from: a file (`--profile`) or a role profile (R55). */
+  profileSource: ProfileSource;
+  /** The role profile in use, or null for a single-file profile. */
+  role: string | null;
   profile: LoadedProfile;
   io: CommandIo;
   /** Adds values learned during the run to the ones hidden from the output. */
@@ -64,6 +67,8 @@ export interface CommandOutcome {
   tracked?: Omit<TrackerEntry, 'events'>[];
   /** `show` and `mark`: one tracked application with its timeline. */
   trackedApplication?: TrackerEntry;
+  /** `apply profile`: the role profiles, by slug and title. */
+  roles?: RoleSummary[];
   /** Applications whose stored progress `prune` removed. */
   pruned?: string[];
   /** Settles when the browser left open at review is done with; the process stays alive until then. */

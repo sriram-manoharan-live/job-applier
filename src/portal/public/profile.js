@@ -1,6 +1,6 @@
 // The profile editor: one form for the profile schema v1, saved through PUT /api/profile (validated by the same
 // schema as the CLI). Invalid fields are marked with the server's reason; no value is ever shown in a message.
-import { el, request, say } from './api.js';
+import { el, request, rolePicker, say, withRole } from './api.js';
 import { fromProfile, issueField, rowIndexes, SECTIONS, toProfile } from './profile-form.js';
 
 const inputId = (name) => `field-${name.replace(/\./g, '-')}`;
@@ -34,7 +34,13 @@ export function profileEditor(root, hooks) {
   const errors = el('div', { id: 'profile-errors', role: 'alert' });
   const status = el('p', { id: 'profile-status', role: 'status' });
   const dummy = el('button', { type: 'button', id: 'load-dummy', text: 'Load dummy profile' });
-  root.replaceChildren(el('div', { class: 'toolbar' }, dummy), errors, form, status);
+  // With role profiles, the form shows the chosen role over the shared base; a save splits it back (R55).
+  const picker = rolePicker('profile-role', 'Role profile', () => void load());
+  const shared = el('p', {
+    id: 'profile-shared', class: 'note', hidden: true,
+    text: 'Name, contact, address, links, work authorization, education and voluntary answers are shared by every role, unless this role overrides them.',
+  });
+  root.replaceChildren(el('div', { class: 'toolbar' }, picker.node, dummy), shared, errors, form, status);
 
   /** The form as entries, so a re-render (adding a row) keeps what was typed. */
   function collect() {
@@ -92,7 +98,7 @@ export function profileEditor(root, hooks) {
   function showIssues(issues, submitted) {
     const list = el('ul');
     for (const issue of issues) {
-      list.append(el('li', { text: `${issue.path}: ${issue.message}` }));
+      list.append(el('li', { text: `${issue.file ? `${issue.file} ` : ''}${issue.path}: ${issue.message}` }));
       const name = issueField(issue.path, submitted);
       const control = name && form.querySelector(`#${inputId(name)}`);
       if (!control) continue;
@@ -116,7 +122,7 @@ export function profileEditor(root, hooks) {
     say(status, 'Saving…');
     const submitted = collect();
     const profile = toProfile(submitted, base);
-    request('PUT', '/api/profile', { profile }).then((saved) => {
+    request('PUT', withRole('/api/profile', picker.value), { profile }).then((saved) => {
       show(saved.profile);
       say(status, 'Profile saved. The previous version was kept as a backup.');
       hooks.onSaved();
@@ -138,10 +144,18 @@ export function profileEditor(root, hooks) {
     }, (error) => say(status, error.message, true));
   });
 
-  return {
-    load: () => request('GET', '/api/profile').then(({ profile }) => {
+  async function load() {
+    try {
+      const { layered } = await picker.load();
+      shared.hidden = !layered;
+      const { profile } = await request('GET', withRole('/api/profile', picker.value));
+      clearIssues();
       show(profile);
       say(status, '');
-    }, (error) => say(status, error.message, true)),
-  };
+    } catch (error) {
+      say(status, error.message, true);
+    }
+  }
+
+  return { load };
 }

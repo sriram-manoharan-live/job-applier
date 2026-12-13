@@ -18,6 +18,7 @@ export interface CliResult {
   mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
   tracked?: Omit<TrackerEntry, 'events'>[];
   trackedApplication?: TrackerEntry;
+  roles?: { slug: string; title: string; default: boolean }[];
 }
 
 export const OUTCOME_EXIT_CODE = {

@@ -4,7 +4,7 @@ import type { ZodIssue } from 'zod';
 import { resolveHomeRoot } from '../home/layout.ts';
 import { ProfileSchema, type Profile } from './schema.ts';
 
-export interface ProfileIssue { path: string; message: string }
+export interface ProfileIssue { path: string; message: string; /** For a role profile: the file, relative to `profiles/`. */ file?: string }
 export type LoadedProfile = Profile & { resumePath: string };
 
 export class ProfileError extends Error {

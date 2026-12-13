@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { ROLE_SLUG } from '../profile/role-slug.ts';
 import type { AtsTarget, FieldStatus, PendingQuestion, RunMode } from '../types.ts';
 
 export const atsName = z.enum(['workday', 'greenhouse', 'ashby', 'jobvite']);
@@ -7,6 +8,8 @@ export const appIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const timestamp = z.iso.datetime();
 const text = z.string().min(1);
 export const jobId = text.regex(/^[\w./%:-]+$/);
+/** The role profile an application was filled with (R55); absent for a single-file profile and older states. */
+export const roleSlug = z.string().regex(ROLE_SLUG);
 
 export function applicationId(target: Pick<AtsTarget, 'ats' | 'jobId'>): string {
   return createHash('sha256').update(JSON.stringify([target.ats, target.jobId])).digest('hex');
@@ -63,6 +66,7 @@ export const stateSchema = z.object({
   target: targetSchema.transform(persistedTarget),
   mode,
   profileFingerprint: z.string().regex(/^p2:[a-f0-9]{64}$/),
+  role: roleSlug.optional(),
   currentStep: text,
   completedSteps: z.array(text),
   fields: z.array(field),

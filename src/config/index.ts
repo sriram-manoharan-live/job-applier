@@ -1,1 +1,1 @@
-export { configPath, loadConfig, saveMailProvider, type AppConfig, type MailConfig } from './config.ts';
+export { configPath, loadConfig, saveDefaultRole, saveMailProvider, type AppConfig, type MailConfig } from './config.ts';

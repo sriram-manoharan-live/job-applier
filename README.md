@@ -27,6 +27,29 @@ Hard rules (non-negotiable):
 
 Engineering: TypeScript on Node 23, Playwright for the browser, deterministic scripts (the `apply` CLI: resolve, detect, fill, review, submit), per-application resumable state, screenshots per step. Tests run against saved, sanitized HTML fixtures of each ATS served locally (no live sites in unit tests), 100% line/branch/function coverage. Live QA = dry runs against the six test links above, recording screenshots locally and a non-PII step log.
 
+## Role profiles
+
+A candidate who applies for different kinds of roles keeps one profile per role on a shared base (R55):
+
+```
+~/.job-applier/profiles/base/profile.json      person, contact, address, links, work authorization, education, voluntary
+~/.job-applier/profiles/base/answers.json      answers that do not depend on the role (contact, authorization, demographics)
+~/.job-applier/profiles/<role>/profile.json    title, headline, summary, experience, skills, location, own resume / coverLetter, overrides
+~/.job-applier/profiles/<role>/answers.json    that role's answer bank
+```
+
+A run uses the base deep-merged with the role (objects merge, arrays and values of the role replace the base's),
+validated as a whole; an error names the file and the field path, never the value. Answers are looked up in the role
+first, then the base, and an answer given during a run is saved to the role, or to the base for a question about the
+person. If either layer has `"dummy": true`, the whole run is dry-run.
+
+- `apply profile list | create <name> | copy <from> <to> | rename <from> <to> | delete <role> | default <role>`
+- `apply <url> --role <role>` (default: `defaultRole` in `config.json`); `apply resume <appId>` uses the application's own role.
+- `apply portal [--role <role>]`: the **Apply** page takes a job URL and a role (pre-selected to the default) and starts a
+  run that stops at review; the board shows and filters applications by role; the profile and answers editors work
+  per role and can copy answers between roles.
+- A single `~/.job-applier/profile.json` from before roles is migrated on first use into `base` + the role `default`
+  (validated first; the old file is kept as `profile.json.migrated`). `--profile <file>` still runs with one file.
 
 ## Authoring fixtures
 
