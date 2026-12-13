@@ -11,7 +11,7 @@ describe('[R47] page identification', () => {
   it('names a page by its heading, with the step number in front', () => {
     expect(identifyPage(snapshot())).toEqual({ key: 'contact-details' });
     expect(identifyPage(snapshot({ indicator: { text: 'Step 2 of 4', current: 2, total: 4 } }))).toEqual({
-      key: '2-contact-details', index: 2, total: 4,
+      key: '2-contact-details',
     });
   });
 

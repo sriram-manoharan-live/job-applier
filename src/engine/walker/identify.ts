@@ -31,9 +31,6 @@ export interface PageSnapshot {
 export interface PageIdentity {
   /** Stable name of the page: what its screenshot and state step are called. */
   key: string;
-  /** 1-based position from the step indicator, when the page shows one. */
-  index?: number;
-  total?: number;
 }
 
 /** Lower-case words joined by dashes, at most 60 characters: a name safe for files and state. */
@@ -56,12 +53,8 @@ function route(url: string): string {
  */
 export function identifyPage(snapshot: PageSnapshot): PageIdentity {
   const name = [snapshot.heading, snapshot.markers[0] ?? '', route(snapshot.url)].map(slug).find(Boolean) ?? 'page';
-  const { current, total } = snapshot.indicator;
-  return {
-    key: current === undefined ? name : `${current}-${name}`.slice(0, 60),
-    ...(current !== undefined && { index: current }),
-    ...(total !== undefined && { total }),
-  };
+  const { current } = snapshot.indicator;
+  return { key: current === undefined ? name : `${current}-${name}`.slice(0, 60) };
 }
 
 /**
@@ -87,4 +80,8 @@ export function pageChanged(before: PageSnapshot, after: PageSnapshot): boolean 
 
 /** Errors the page shows that it did not show before the click. */
 export const freshErrors = (snapshot: PageSnapshot): ValidationError[] =>
-  snapshot.errors.filter((error) => !error.stale).map(({ key, message }) => ({ key, message }));
+  plainErrors(snapshot.errors.filter((error) => !error.stale));
+
+/** The errors without their read-time `stale` mark. */
+export const plainErrors = (errors: readonly ValidationError[]): ValidationError[] =>
+  errors.map(({ key, message }) => ({ key, message }));

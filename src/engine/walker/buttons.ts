@@ -81,15 +81,20 @@ export function chooseAdvance(buttons: readonly Button[], chosen?: string): Choi
   const usable = buttons.filter((button) => !button.disabled);
   if (chosen !== undefined) {
     const picked = usable.find((button) => normalizeName(button.name) === normalizeName(chosen));
-    if (picked && classifyButton(picked.name) !== 'final' && classifyButton(picked.name) !== 'back') {
-      return { kind: 'advance', button: picked };
-    }
+    const kind = picked && classifyButton(picked.name);
+    if (picked && kind !== 'final' && kind !== 'back') return { kind: 'advance', button: picked };
   }
   // The first of buttons sharing a name (the top one of a top and a bottom Next).
-  const names = (kind: ButtonClass) => [...new Map(usable.filter((button) => classifyButton(button.name) === kind).reverse()
-    .map((button) => [normalizeName(button.name), button])).values()].reverse();
-  const advance = names('advance');
-  const unclear = names('ambiguous');
+  const advance: Button[] = [];
+  const unclear: Button[] = [];
+  const seen = new Set<string>();
+  for (const button of usable) {
+    const kind = classifyButton(button.name);
+    const name = `${kind}:${normalizeName(button.name)}`;
+    if ((kind !== 'advance' && kind !== 'ambiguous') || seen.has(name)) continue;
+    seen.add(name);
+    (kind === 'advance' ? advance : unclear).push(button);
+  }
   if (advance.length === 1 && unclear.length === 0) return { kind: 'advance', button: advance[0]! };
   if (advance.length === 0 && unclear.length === 0) return { kind: 'none' };
   return { kind: 'ambiguous', options: [...advance, ...unclear].map((button) => button.name) };

@@ -79,7 +79,7 @@ describe('apply through the engine with the real Workday driver', () => {
       status: 'needs-input', step: 'my-information',
       pendingQuestions: [{ key: 'phonenumber', label: 'Phone Number: Error: Phone Number is required', type: 'text', required: true }],
     });
-    expect(run.state).toMatchObject({ completedSteps: ['my-information'], walker: { pageIndex: 1, pages: ['my-information'] } });
+    expect(run.state).toMatchObject({ completedSteps: ['my-information'], walker: { pages: ['my-information'] } });
   });
 
   it('stops for answers it does not have', async () => {

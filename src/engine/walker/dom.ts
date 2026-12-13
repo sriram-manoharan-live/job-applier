@@ -4,7 +4,7 @@ import type { ActionGuard } from '../../browser/guard.ts';
 import type { Profile } from '../../profile/index.ts';
 import type { RunContext, StepResult } from '../../types.ts';
 import { chooseAdvance, chooseBack } from './buttons.ts';
-import { identifyPage, isFinalPage, type PageSnapshot } from './identify.ts';
+import { identifyPage, isFinalPage, plainErrors, type PageSnapshot } from './identify.ts';
 import { buttonAttribute, readPage } from './page-scripts/snapshot.ts';
 import { waitForChange } from './transition.ts';
 import { walkPages, type PageAdapter, type PageFill, type WalkPage } from './walker.ts';
@@ -71,7 +71,7 @@ export function domAdapter({ root, guard, fill, timeoutMs = 15_000, idleMs = 2_0
       return answer.kind === 'errors' ? answer : { kind: 'stuck', detail: `"${choice.button.name}" did not change the page` };
     },
     async errors() {
-      return (await read()).errors.map(({ key, message }) => ({ key, message }));
+      return plainErrors((await read()).errors);
     },
     async back() {
       const before = await read();

@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { freshErrors, pageChanged, type PageSnapshot, type ValidationError } from './identify.ts';
+import { freshErrors, pageChanged, plainErrors, type PageSnapshot, type ValidationError } from './identify.ts';
 
 export type Transition =
   | { kind: 'changed'; after: PageSnapshot }
@@ -41,6 +41,6 @@ export async function waitForChange(
     if (now() >= deadline) break;
     await wait(pollMs);
   }
-  const settled = last?.errors.map(({ key, message }) => ({ key, message })) ?? [];
+  const settled = plainErrors(last?.errors ?? []);
   return settled.length > 0 ? { kind: 'errors', errors: settled } : { kind: 'same' };
 }

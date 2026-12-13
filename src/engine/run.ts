@@ -276,7 +276,7 @@ async function openApplication(current: Run): Promise<Application> {
     const step = resumePoint(stored, profileFingerprint, options.mode);
     current.resume = {
       step, completedSteps: stored.completedSteps,
-      ...(stored.walker && { pages: stored.walker.pages, pageIndex: stored.walker.pageIndex }),
+      ...(stored.walker && { pages: stored.walker.pages }),
     };
     state = await store.update(appId, { pendingQuestions: [], lastResult: null, session });
   } else {
@@ -392,15 +392,15 @@ async function saveStep(current: Run, page: Page, result: Extract<StepResult, { 
   // Only these keys are kept: a driver cannot smuggle a value into state through an extra one.
   const fields: FieldStatus[] = result.fields.map(({ key, label, status }) =>
     ({ key: redact(key), step, status, ...(label ? { label: redact(label) } : {}) }));
+  // The walker's pages go with the step, so a resumed run knows which pages it has walked (R47).
+  const walker = result.page ? { walker: { pages: result.page.pages.map(redact) } } : {};
   if (app.state.completedSteps.includes(step)) {
     // Completing a step twice keeps the first fields, so a repeat replaces them here.
-    await record(current, { fields: [...app.state.fields.filter((field) => field.step !== step), ...fields] });
+    await record(current, { fields: [...app.state.fields.filter((field) => field.step !== step), ...fields], ...walker });
   } else {
-    await record(current, { currentStep: step });
+    await record(current, { currentStep: step, ...walker });
     app.state = await app.store.completeStep(appId, { step, nextStep: `after:${step}`, fields });
   }
-  // The walker's place goes with the page, so a resumed run knows which pages it has walked (R47).
-  if (result.page) await record(current, { walker: { pageIndex: result.page.index, pages: result.page.pages.map(redact) } });
   for (const field of fields) app.logger.info({ step, fieldKey: field.key, status: field.status });
   app.logger.info({ step, status: 'done' });
 }

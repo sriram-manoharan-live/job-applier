@@ -72,9 +72,8 @@ export const stateSchema = z.object({
     step: text,
   }).nullable(),
   finished: z.boolean(),
-  /** The multi-page walker's progress (R47): the pages walked, in order, and the last one's place. */
+  /** The multi-page walker's progress (R47): the pages walked, in order. */
   walker: z.object({
-    pageIndex: z.number().int().positive(),
     pages: z.array(text).min(1).max(100),
   }).optional(),
   /**

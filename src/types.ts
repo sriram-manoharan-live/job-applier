@@ -107,7 +107,6 @@ export interface RunContext {
     completedSteps: readonly string[];
     /** The multi-page walker's progress (R47): the pages walked so far, in order, and the last one's place. */
     pages?: readonly string[];
-    pageIndex?: number;
   };
   /** Live runs only: sign in or create the tenant account. */
   account?: AccountServices;

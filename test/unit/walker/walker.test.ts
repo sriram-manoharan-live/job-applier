@@ -271,14 +271,14 @@ describe('[R47] the walker', () => {
   it('asks about an error naming a field of a page from before the resume, whose fields it never saw', async () => {
     const { adapter, jump } = app(pages('a', 'b', 'c'), { back: true, advance: { c: [{ kind: 'errors', errors: [{ key: 'email', message: 'Required' }] }] } });
     jump(2);
-    const { results } = await walk(adapter, { resume: { step: 'after:b', completedSteps: ['a', 'b'], pages: ['a', 'b', 'c'], pageIndex: 2 } });
+    const { results } = await walk(adapter, { resume: { step: 'after:b', completedSteps: ['a', 'b'], pages: ['a', 'b', 'c'] } });
     expect(results.at(-1)).toMatchObject({ kind: 'needs-input', step: 'c', questions: [{ key: 'email' }] });
   });
 
   it('continues a draft the ATS kept at its page, with the pages before it counted', async () => {
     const { adapter, jump } = app(pages('a', 'b', 'c'), { advance: { c: [{ kind: 'final' }] } });
     jump(2);
-    const resume = { step: 'after:b', completedSteps: ['a', 'b'], pages: ['a', 'b'], pageIndex: 2 };
+    const resume = { step: 'after:b', completedSteps: ['a', 'b'], pages: ['a', 'b'] };
     expect((await walk(adapter, { resume: { ...resume, pages: ['a', 'b', 'c'] } })).results[0]).toMatchObject({
       step: 'c', page: { index: 3, pages: ['a', 'b', 'c'] },
     });

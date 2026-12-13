@@ -248,7 +248,7 @@ describe('[R47] through the engine', { timeout: 180_000 }, () => {
     ]);
     expect(await stored()).toMatchObject({
       completedSteps: [contact, authorization, sponsorship, experience],
-      walker: { pageIndex: 4, pages: [contact, authorization, sponsorship, experience] },
+      walker: { pages: [contact, authorization, sponsorship, experience] },
     });
     expect(posts()).toEqual([]);
   });
@@ -281,14 +281,14 @@ describe('[R47] through the engine', { timeout: 180_000 }, () => {
     const url = server().url(`/multipage/spa.html${query}`);
     const first = await apply(url, killedAfter(3, seen, summaries, walked), spaProfile());
     expect(first).toMatchObject({ kind: 'error', message: 'killed' });
-    expect(await stored()).toMatchObject({ completedSteps: [contact, authorization, experience], walker: { pageIndex: 3 } });
+    expect(await stored()).toMatchObject({ completedSteps: [contact, authorization, experience], walker: { pages: [contact, authorization, experience] } });
 
     const driver = killedAfter(3, seen, summaries, walked);
     const resumed = await apply(url, driver, spaProfile(), true);
     expect(resumed).toMatchObject({ kind: 'review' });
     expect(seen[1]).toEqual({
       step: `after:${experience}`, completedSteps: [contact, authorization, experience],
-      pages: [contact, authorization, experience], pageIndex: 3,
+      pages: [contact, authorization, experience],
     });
     // A restarted ATS is walked again from page 1; a kept draft is not. Either way, one employer.
     expect(summaries).toEqual(['Employers: 1']);
@@ -355,7 +355,7 @@ describe('[R47] through the engine', { timeout: 180_000 }, () => {
     expect(outcome).toMatchObject({ kind: 'review', step: 'review' });
     expect(await shots('workday')).toEqual([...pages.map((name, at) => `${String(at + 1).padStart(2, '0')}-${name}.png`),
       `${String(pages.length + 1).padStart(2, '0')}-review.png`]);
-    expect((await stored('workday')).walker).toEqual({ pageIndex: pages.length, pages });
+    expect((await stored('workday')).walker).toEqual({ pages });
   });
 
   it('pauses a Workday run whose session ends mid-flow', async () => {

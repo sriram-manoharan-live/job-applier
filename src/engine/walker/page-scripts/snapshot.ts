@@ -94,7 +94,8 @@ export function readPage(root: Page | Frame, markStale = false): Promise<PageSna
     for (const node of all('[role="alert"], .error, .field-error, .invalid-feedback, [data-automation-id="errorMessage"], [data-error]')
       .filter(visible)) {
       const linked = node.querySelector('a[href^="#"]')?.getAttribute('href')?.slice(1);
-      const control = node.getAttribute('data-field') ?? linked ?? (controlFor(node) ? fieldKey(controlFor(node)!) : '');
+      const target = controlFor(node);
+      const control = node.getAttribute('data-field') ?? linked ?? (target ? fieldKey(target) : '');
       add(control, text(node), node);
     }
     for (const node of all('[aria-invalid="true"]').filter(visible)) {
