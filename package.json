@@ -22,12 +22,14 @@
     "check": "npm run typecheck && npm run lint && npm run coverage"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.20.0",
     "@azure/msal-node": "7.2.4",
     "@napi-rs/keyring": "^2.1.0",
     "fs-native-extensions": "1.6.0",
     "parse5": "8.1.1",
     "playwright": "1.65.2",
     "undici": "^7.30.5",
+    "unpdf": "3.1.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {

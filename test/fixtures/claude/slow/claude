@@ -1,0 +1,3 @@
+#!/bin/sh
+# A fake `claude` that never answers in time.
+sleep 5

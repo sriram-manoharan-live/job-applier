@@ -1,0 +1,53 @@
+import { execFile } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { LlmError, type ExtractInput, type LlmProvider } from './provider.ts';
+
+export interface RunResult { stdout: string; code: number | null; missing?: boolean; timedOut?: boolean }
+
+/** Runs `claude` with the given arguments and text on stdin. Tests pass a fake; the default spawns the real binary. */
+export type ClaudeRunner = (args: string[], stdin: string) => Promise<RunResult>;
+
+export const CLAUDE_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_OUTPUT = 16 * 1024 * 1024;
+
+export const spawnClaude = (binary: string, timeout = CLAUDE_TIMEOUT_MS): ClaudeRunner => (args, stdin) => new Promise((resolve) => {
+  // No shell, and a neutral working directory so no project's own instructions are loaded.
+  const child = execFile(binary, args, { cwd: tmpdir(), timeout, maxBuffer: MAX_OUTPUT, encoding: 'utf8' }, (error, stdout) => {
+    const failure = error as (NodeJS.ErrnoException & { killed?: boolean }) | null;
+    if (failure?.code === 'ENOENT') resolve({ stdout: '', code: null, missing: true });
+    else if (failure?.killed) resolve({ stdout: '', code: null, timedOut: true });
+    else resolve({ stdout, code: failure ? 1 : 0 });
+  });
+  child.stdin?.on('error', () => undefined);
+  child.stdin?.end(stdin);
+});
+
+export interface ClaudeCodeOptions {
+  model: string;
+  run?: ClaudeRunner;
+}
+
+/**
+ * Headless Claude Code (`claude -p`) for a candidate signed in to Claude without an API key. It has no tools, so it
+ * cannot read files: it gets the resume's extracted text on stdin, and answers in the extraction's JSON schema.
+ */
+export function createClaudeCodeProvider({ model, run = spawnClaude('claude') }: ClaudeCodeOptions): LlmProvider {
+  return {
+    label: `Claude Code (${model})`,
+    async extractResume({ text, jsonSchema, instructions }: ExtractInput): Promise<unknown> {
+      const args = ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(jsonSchema), '--tools', '', '--no-session-persistence', '--model', model];
+      const result = await run(args, `${instructions}\n\n<resume>\n${text}\n</resume>\n`);
+      if (result.missing) throw new LlmError('failed', 'the `claude` command is not installed; install Claude Code or set llm.provider to "anthropic"');
+      if (result.timedOut) throw new LlmError('unavailable', 'Claude Code took too long');
+      let reply: { is_error?: boolean; structured_output?: unknown };
+      try {
+        reply = JSON.parse(result.stdout) as typeof reply;
+      } catch {
+        throw new LlmError(result.code === 0 ? 'bad-output' : 'failed', result.code === 0 ? undefined : 'Claude Code exited with an error');
+      }
+      if (result.code !== 0 || reply.is_error) throw new LlmError('failed', 'Claude Code reported an error: is it signed in? Run `claude` once to check');
+      if (reply.structured_output === undefined || reply.structured_output === null) throw new LlmError('bad-output');
+      return reply.structured_output;
+    },
+  };
+}

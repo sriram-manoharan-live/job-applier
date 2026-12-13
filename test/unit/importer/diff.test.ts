@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyChanges, changeSchema, proposeProfileDiff, type Change } from '../../../src/importer/diff.ts';
+import { applyChanges, changeSchema, proposeProfileDiff as proposeFromFacts, type Change, type ProfileFacts } from '../../../src/importer/diff.ts';
+import { factsFromExport } from '../../../src/importer/linkedin.ts';
 import { parseExport, readExport } from '../../../src/importer/linkedin.ts';
 import { parseProfile } from '../../../src/profile/load.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
@@ -15,6 +16,8 @@ const empty = (over: Partial<LinkedInExport> = {}): LinkedInExport => ({
 });
 const all = (changes: Change[]) => new Set(changes.map(({ id }) => id));
 const profile = (over: Record<string, unknown> = {}) => syntheticProfile(over);
+
+const proposeProfileDiff = (profile: Parameters<typeof proposeFromFacts>[0], exported: Parameters<typeof factsFromExport>[0]) => proposeFromFacts(profile, factsFromExport(exported));
 
 describe('proposeProfileDiff', () => {
   it('proposes everything the export has that a bare profile lacks', async () => {
@@ -183,5 +186,61 @@ describe('applyChanges', () => {
     expect(result.profile).toEqual({ skills: ['Go'], experience: [{ title: 'Dev', company: 'Acme', start: '2020-01', current: true }] });
     const again = applyChanges(result.profile, changes, all(changes));
     expect(again.stale).toHaveLength(2);
+  });
+});
+
+describe('[R45] resume facts', () => {
+  const facts = (over: Partial<ProfileFacts> = {}): ProfileFacts => ({ links: {}, positions: [], education: [], skills: [], ...over });
+
+  it('proposes changes from facts, carrying the source quote of each (not part of the id)', () => {
+    const found = proposeFromFacts(profile(), facts({
+      firstName: { value: 'Avery', quote: 'Avery Example' }, email: { value: 'avery@example.test', quote: 'avery@example.test' },
+      links: { linkedin: { value: 'linkedin.com/in/avery', quote: 'linkedin.com/in/avery' } },
+      positions: [{ title: 'Dev', company: 'Acme Example', start: '2020-01', quote: 'Dev, Acme Example - Jan 2020' }],
+      education: [{ school: 'Example College', quote: 'Example College' }],
+      skills: [{ value: 'Go', quote: 'Go' }],
+    }));
+    expect(found.map(({ path: at, quote }) => [at, quote])).toEqual([
+      ['person.firstName', 'Avery Example'], ['contact.email', 'avery@example.test'], ['links.linkedin', 'linkedin.com/in/avery'],
+      ['experience', 'Dev, Acme Example - Jan 2020'], ['education', 'Example College'], ['skills', 'Go'],
+    ]);
+    const plain = proposeFromFacts(profile(), facts({ skills: [{ value: 'Go' }] }));
+    expect(plain[0]!.id).toBe(found.at(-1)!.id);
+    expect(plain[0]).not.toHaveProperty('quote');
+    for (const change of found) expect(changeSchema.parse(change)).toEqual(change);
+  });
+
+  it('carries the quote onto field changes of a matching experience and school', () => {
+    const stored = profile({
+      experience: [{ title: 'Dev', company: 'Acme Example', start: '2019-01', current: false, end: '2020-01' }],
+      education: [{ school: 'Example College', degree: 'BA' }],
+    });
+    const found = proposeFromFacts(stored, facts({
+      positions: [{ title: 'Dev', company: 'Acme Example', start: '2020-02', quote: 'Dev at Acme Example' }],
+      education: [{ school: 'Example College', degree: 'BA', field: 'Math', quote: 'BA Math, Example College' }],
+    }));
+    expect(found.map(({ path: at, quote }) => [at, quote])).toEqual([
+      ['experience.0.start', 'Dev at Acme Example'],
+      ['experience.0.current', 'Dev at Acme Example'], ['education.0.field', 'BA Math, Example College'],
+    ]);
+  });
+
+  it('never applies a change under voluntary, workAuthorization, answers, dummy or resume, even when asked', () => {
+    const forged: Change[] = ['voluntary.gender', 'voluntary.race', 'workAuthorization.authorizedUS', 'answers', 'dummy', 'resume'].map((at, index) => ({
+      id: `${String(index).repeat(12)}`, section: 'person', op: 'change', path: at, label: 'forged', before: undefined, after: 'x',
+    }));
+    const stored = profile();
+    const result = applyChanges(stored, forged, all(forged));
+    expect(result.applied).toEqual([]);
+    expect(result.stale).toHaveLength(forged.length);
+    expect(result.profile).toEqual(stored);
+  });
+
+  it('applies nothing that was not accepted', async () => {
+    const found = proposeFromFacts(profile(), facts({ skills: [{ value: 'Go' }, { value: 'Rust' }] }));
+    const result = applyChanges(profile(), found, new Set([found[0]!.id]));
+    expect(result.profile['skills']).toContain('Go');
+    expect(result.profile['skills']).not.toContain('Rust');
+    expect(applyChanges(profile(), found, new Set()).applied).toEqual([]);
   });
 });

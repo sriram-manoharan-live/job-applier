@@ -6,17 +6,24 @@ import type { HomePaths } from '../home/layout.ts';
 import { changeSchema, type Change } from './diff.ts';
 import type { ExportFile } from './zip.ts';
 
-const PROPOSAL = 'linkedin-proposal.json';
+export const SOURCES = ['linkedin', 'resume'] as const;
+export type ImportSource = (typeof SOURCES)[number];
+const proposalFile = (source: ImportSource): string => `${source}-proposal.json`;
 
 /** What an import left for the candidate to decide: the profile changes, never the raw export. */
 export const proposalSchema = z.strictObject({
+  /** A proposal saved before resumes could be imported has no source: it came from LinkedIn. */
+  source: z.enum(SOURCES).default('linkedin'),
   createdAt: z.iso.datetime(),
   changes: z.array(changeSchema),
   files: z.strictObject({ found: z.array(z.string()), missing: z.array(z.string()) }),
-  applications: z.strictObject({ added: z.number(), duplicates: z.number(), savedJobs: z.number() }),
+  /** LinkedIn only: the applied jobs added to the board. */
+  applications: z.strictObject({ added: z.number(), duplicates: z.number(), savedJobs: z.number() }).optional(),
+  /** Resume only: how many values were left out because the resume's text does not back them, by section. */
+  dropped: z.record(z.string(), z.number()).optional(),
 });
 
-export type Proposal = z.infer<typeof proposalSchema>;
+export type Proposal = z.input<typeof proposalSchema> & { source: ImportSource };
 
 export const importsDir = (home: HomePaths): string => path.join(home.root, 'imports');
 
@@ -29,25 +36,26 @@ async function ensureImports(home: HomePaths): Promise<string> {
 }
 
 export async function saveProposal(home: HomePaths, proposal: Proposal): Promise<void> {
-  await writeFileAtomic(path.join(await ensureImports(home), PROPOSAL), `${JSON.stringify(proposalSchema.parse(proposal))}\n`);
+  const parsed = proposalSchema.parse(proposal);
+  await writeFileAtomic(path.join(await ensureImports(home), proposalFile(parsed.source)), `${JSON.stringify(parsed)}\n`);
 }
 
 /** The pending proposal, or undefined when there is none (or what is there is not one). */
-export async function readProposal(home: HomePaths): Promise<Proposal | undefined> {
+export async function readProposal(home: HomePaths, source: ImportSource = 'linkedin'): Promise<Proposal | undefined> {
   try {
-    return proposalSchema.parse(JSON.parse(await readFile(path.join(importsDir(home), PROPOSAL), 'utf8')));
+    return { ...proposalSchema.parse(JSON.parse(await readFile(path.join(importsDir(home), proposalFile(source)), 'utf8'))), source };
   } catch {
     return undefined;
   }
 }
 
 /** Takes the decided changes off the proposal; the proposal goes away with its last change. */
-export async function settleChanges(home: HomePaths, ids: ReadonlySet<string>): Promise<Proposal | undefined> {
-  const proposal = await readProposal(home);
+export async function settleChanges(home: HomePaths, ids: ReadonlySet<string>, source: ImportSource = 'linkedin'): Promise<Proposal | undefined> {
+  const proposal = await readProposal(home, source);
   if (!proposal) return undefined;
   const changes: Change[] = proposal.changes.filter(({ id }) => !ids.has(id));
   if (changes.length === 0) {
-    await rm(path.join(importsDir(home), PROPOSAL), { force: true });
+    await rm(path.join(importsDir(home), proposalFile(source)), { force: true });
     return undefined;
   }
   const next = { ...proposal, changes };

@@ -52,10 +52,13 @@ export interface ApplicationDetail {
   updatedAt: string;
 }
 
-/** `import linkedin`: what was read, what was added to the board, and which profile changes still wait. */
+/** `import linkedin|resume`: what was read, what was added to the board, and which profile changes still wait. */
 export interface ImportSummary {
   files: { found: string[]; missing: string[] };
-  applications: { added: number; duplicates: number; savedJobs: number };
+  /** LinkedIn only. */
+  applications?: { added: number; duplicates: number; savedJobs: number };
+  /** Resume only: values left out because the resume's text does not back them, by section (no values). */
+  dropped?: Record<string, number>;
   changes: { id: string; section: string; op: string; label: string }[];
   applied: string[];
   stale: string[];

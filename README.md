@@ -68,6 +68,28 @@ copy of your data), keep it **outside this repo**, and run:
   Accepted changes go through the normal profile save (validated, previous version kept as `profile.json.bak`).
 - LinkedIn job links in the tracker are still resolved only through the public page (`apply resolve`).
 
+## Importing your resume
+
+Put your resume PDF at `~/.job-applier/resume.pdf` (or pass a path) and run:
+
+    apply import resume [resume.pdf]      # or the "Import resume" button on the portal's Profile page
+
+- **Where it goes.** The PDF's text is extracted on this machine, then the resume is sent to a model to read, only on this
+  command or button press (the CLI says so first). Nothing is sent otherwise, and nothing is stored but the proposal.
+  - `anthropic` (default): the Claude API, model `claude-opus-5-5` at `high` effort, the PDF sent inline. Sign in with
+    `ant auth login` (no key to create) or set `ANTHROPIC_API_KEY`; this tool never reads, stores or prints a key.
+  - `claude-code`: headless `claude -p` with no tools, using your Claude Code sign-in (no API key). It gets the
+    extracted text, not the file.
+  - Choose in `~/.job-applier/config.json`: `{ "llm": { "provider": "anthropic", "model": "claude-opus-5-5", "effort": "high" } }`,
+    or for one run `--provider anthropic|claude-code`.
+- **Every value is checked against the resume.** The model must quote the words each value came from; a value whose
+  quote is not in the PDF's own text (or that is not inside its quote) is dropped, and you are told how many.
+- **Nothing is applied until you accept it.** Changes are proposed like the LinkedIn import (`--accept all|<ids>`, or the
+  portal's panel, which shows each change with the resume's words). Gender, race, veteran, disability, work
+  authorization and your saved answers are never read from the resume and never changed by an import.
+- The proposal (values and quotes) waits in `~/.job-applier/imports/resume-proposal.json` (0600) until decided;
+  `apply import prune` removes it. Resume text is never written to logs.
+
 ## Authoring fixtures
 
 Driver fixtures are built from rendered pages, because Workday and Ashby forms do not exist in the server's HTML.

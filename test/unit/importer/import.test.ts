@@ -27,6 +27,7 @@ beforeEach(async () => {
 afterEach(async () => { await rm(home.root, { recursive: true, force: true }); });
 
 const sample = (over: Partial<Proposal> = {}): Proposal => ({
+  source: 'linkedin',
   createdAt: '2026-12-13T10:00:00.000Z',
   changes: [
     { id: 'aaaaaaaaaaaa', section: 'skills', op: 'add', path: 'skills', label: 'Add skill: Go', after: 'Go' },
@@ -87,6 +88,35 @@ describe('the imports folder', () => {
   });
 });
 
+describe('[R45] one proposal per source', () => {
+  it('keeps the LinkedIn and the resume proposals apart, and reads one saved before sources existed', async () => {
+    await saveProposal(home, sample());
+    await saveProposal(home, sample({ source: 'resume', applications: undefined, dropped: { skills: 2 } }));
+    expect((await readProposal(home))!.source).toBe('linkedin');
+    expect(await readProposal(home, 'resume')).toMatchObject({ source: 'resume', dropped: { skills: 2 } });
+    expect(await mode(path.join(importsDir(home), 'resume-proposal.json'))).toBe(0o600);
+    const legacy: Record<string, unknown> = { ...sample() };
+    delete legacy['source'];
+    await writeFile(path.join(importsDir(home), 'linkedin-proposal.json'), JSON.stringify(legacy));
+    expect((await readProposal(home))!.source).toBe('linkedin');
+    expect(await readProposal(home, 'resume')).toMatchObject({ source: 'resume' });
+  });
+
+  it('settles and accepts per source, and prunes both', async () => {
+    await saveProposal(home, sample());
+    await saveProposal(home, sample({ source: 'resume' }));
+    expect(await settleChanges(home, new Set(['aaaaaaaaaaaa']), 'resume')).toMatchObject({ source: 'resume', changes: [{ id: 'bbbbbbbbbbbb' }] });
+    expect((await readProposal(home))!.changes).toHaveLength(2);
+    const { applied } = await acceptChanges(home, store, new Set(['bbbbbbbbbbbb']), 'resume');
+    expect(applied.map(({ id }) => id)).toEqual(['bbbbbbbbbbbb']);
+    expect(await readProposal(home, 'resume')).toBeUndefined();
+    expect(await readProposal(home)).toBeDefined();
+    await saveProposal(home, sample({ source: 'resume' }));
+    expect(await pruneImports(home)).toBe(2);
+    expect(await readProposal(home)).toBeUndefined();
+  });
+});
+
 describe('importLinkedIn', () => {
   it('adds the applications to the board and leaves the profile untouched until accepted', async () => {
     const before = await readFile(profilePath, 'utf8');
@@ -113,7 +143,7 @@ describe('importLinkedIn', () => {
     expect(await readdir(path.join(importsDir(home), again.copy!))).toHaveLength(8);
     const skipped = await importLinkedIn({ home, profile: store, source: FULL, applications: false });
     expect(skipped.imported).toEqual({ added: 0, duplicates: 0 });
-    expect(skipped.proposal.applications.added).toBe(0);
+    expect(skipped.proposal.applications!.added).toBe(0);
     expect(await new Tracker(home).list()).toHaveLength(2);
   });
 

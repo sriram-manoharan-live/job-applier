@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { loadConfig, type LlmSettings } from '../config/config.ts';
 import type { HomePaths } from '../home/layout.ts';
+import { createProvider, type LlmProvider } from '../llm/index.ts';
 import { consoleSink, createLogger, type Logger } from '../log/index.ts';
 import { fileSource, roleSource, type ProfileSource } from '../profile/index.ts';
 import { ApplicationStore } from '../state/index.ts';
@@ -45,6 +47,8 @@ export interface PortalOptions {
   logger?: Logger;
   /** The launch token; random unless a test fixes it. */
   token?: string;
+  /** The model that reads a resume; by default the one config.json names. Tests pass a fake. */
+  llm?: (settings: LlmSettings) => LlmProvider;
 }
 
 export interface Portal {
@@ -71,6 +75,7 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
     source,
     runner,
     tempRoot: home.root,
+    provider: async () => (options.llm ?? createProvider)((await loadConfig(home.root)).llm),
     runArgs: [...(mode === 'live' ? ['--live'] : []), ...(options.headless ? ['--headless'] : [])],
   });
   let origin = '';

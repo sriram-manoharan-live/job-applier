@@ -2,6 +2,7 @@
 const PARAMS: Record<string, RegExp> = {
   id: /^[a-f0-9]{8,64}$/,
   n: /^\d{1,3}$/,
+  source: /^(?:linkedin|resume)$/,
 };
 
 export interface Route<H> {

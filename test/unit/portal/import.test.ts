@@ -137,6 +137,6 @@ describe('logging', () => {
     await call(session, 'POST', '/api/import/linkedin/accept', { ids: found.changes.map(({ id }) => id) });
     const text = log.lines.join("\n");
     for (const value of ['Globex', 'Initech', 'avery@mail.example.test', 'Staff Engineer', 'TypeScript']) expect(text).not.toContain(value);
-    expect(text).toContain('/api/import/linkedin/accept');
+    expect(text).toContain('/api/import/:source/accept');
   });
 });
