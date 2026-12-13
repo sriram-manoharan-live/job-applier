@@ -153,15 +153,15 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
       const args = ['resume', state.appId, '--json', ...context.runArgs];
       if (!state.pendingQuestions.length) return { status: 202, json: { job: runner.start(state.appId, args) } };
-      const stored = answered.get(state.appId);
-      if (!stored) throw new HttpError(409, 'Answer the pending questions first');
+      // With nothing answered yet, questions that are all optional need no answers; a required one does.
+      const stored = answered.get(state.appId) ?? [];
       // The questions may have changed since (a resume from the terminal): stale answers are asked for again.
       let answers: Answer[];
       try {
         answers = await checkAnswers(Object.fromEntries(stored.map(({ key, value }) => [key, value])), state.pendingQuestions);
       } catch {
-        answered.delete(state.appId);
-        throw new HttpError(409, 'The pending questions have changed; answer them again');
+        const changed = answered.delete(state.appId);
+        throw new HttpError(409, changed ? 'The pending questions have changed; answer them again' : 'Answer the pending questions first');
       }
       // The resume asks every pending question again; a non-interactive child takes them from a file.
       const directory = await tempDir();
@@ -182,6 +182,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['GET', '/api/profile', async () => ({ json: { profile: (await readProfile()).raw } })],
     ['PUT', '/api/profile', async ({ body }) => {
       const profile = asObject(asObject(await body())['profile']);
+      answered.clear();
       return serial(async () => {
         await saveProfile(await realpath(profilePath), profile);
         return { json: { profile } };
@@ -200,6 +201,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         bank.set(key, parsed.data);
       }
       const answers = Object.fromEntries(bank);
+      answered.clear();
       return serial(async () => {
         const { file, raw } = await readProfile();
         await saveProfile(file, { ...raw, answers });

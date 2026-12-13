@@ -391,6 +391,26 @@ describe('resume clean-up', () => {
   });
 });
 
+describe('resume answers', () => {
+  it('forgets answered questions when the answer bank or the profile is replaced', async () => {
+    const { session, spawn } = await open({ questions: QUESTIONS });
+    const target = `/api/applications/${seeded.appId}/resume`;
+    for (const change of [['/api/answers', { answers: {} }], ['/api/profile', { profile: syntheticProfile() }]] as const) {
+      await call(session, 'POST', `/api/applications/${seeded.appId}/answers`, { answers: { years_experience: '7' } });
+      expect((await call(session, 'PUT', change[0], change[1])).status).toBe(200);
+      expect((await call(session, 'POST', target, {})).json()).toEqual({ error: 'Answer the pending questions first' });
+    }
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('resumes without answers when every pending question is optional', async () => {
+    const { session, spawn } = await open({ questions: [QUESTIONS[1]!] });
+    expect((await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {})).status).toBe(202);
+    const args = spawn.mock.calls[0]![1] as string[];
+    expect(args).toContain('--answers');
+  });
+});
+
 describe('GET/PUT /api/profile', () => {
   it('returns the stored profile and saves a valid one atomically with mode 0600', async () => {
     const { session } = await open();
