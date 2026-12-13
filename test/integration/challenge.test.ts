@@ -66,6 +66,36 @@ describe('challenge and injected responses in Chromium', () => {
     expect(await detectChallenge(page)).toBeUndefined();
   });
 
+  const frame = (query: string, style: string) =>
+    `<iframe title="reCAPTCHA" src="about:blank#/recaptcha/api2/${query}" style="${style}"></iframe>`;
+
+  it.each([
+    ['the invisible badge', `<div class="grecaptcha-badge" style="position:fixed;bottom:14px;right:0;width:256px;height:60px">${frame('anchor?size=invisible', 'width:256px;height:60px')}</div>`],
+    ['an invisible anchor frame', frame('anchor?ar=1&size=invisible', 'width:256px;height:60px')],
+    ['an invisible g-recaptcha container', `<div class="g-recaptcha" data-size="invisible"></div>`],
+    ['the idle challenge frame parked off-screen', `<div style="position:absolute;top:-10000px">${frame('bframe', 'width:400px;height:580px')}</div>`],
+    ['a display:none frame', frame('anchor', 'display:none')],
+    ['a visibility:hidden frame', frame('anchor', 'visibility:hidden;width:300px;height:80px')],
+    ['a zero-size frame', frame('anchor', 'width:0;height:0;border:0')],
+    ['a hidden g-recaptcha container', '<div class="g-recaptcha" hidden></div>'],
+  ])('does not flag %s', async (_name, body) => {
+    const page = await newPage();
+    await page.setContent(`<main><form><input></form>${body}</main>`);
+    expect(await detectChallenge(page)).toBeUndefined();
+  });
+
+  it.each([
+    ['a visible checkbox widget', `<div class="g-recaptcha">${frame('anchor?size=normal', 'width:304px;height:78px')}</div>`],
+    ['a visible compact frame', frame('anchor?size=compact', 'width:164px;height:144px')],
+    ['an on-screen challenge popup beside the badge',
+      `<div class="grecaptcha-badge">${frame('anchor?size=invisible', 'width:256px;height:60px')}</div>` +
+      frame('bframe', 'position:fixed;top:20px;left:20px;width:400px;height:580px')],
+  ])('still flags %s as a captcha', async (_name, body) => {
+    const page = await newPage();
+    await page.setContent(`<main><form><input></form>${body}</main>`);
+    expect(await detectChallenge(page)).toBe('captcha');
+  });
+
   it('ignores subresource and iframe HTTP 429 responses', async () => {
     server().inject('/resource-limit', { status: 429 });
     server().inject('/document', {

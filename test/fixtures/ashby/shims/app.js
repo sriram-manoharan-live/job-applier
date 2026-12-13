@@ -2,7 +2,10 @@
 // rendered capture, and simulates "autofill from resume". State lives in window.__fixture.model and
 // changes only when events arrive, like framework state: writing `element.value` alone changes nothing.
 //
-// Query switches:  ?parse=late  one more overwrite lands once the LinkedIn field is edited
+// Query switches:  ?captcha=visible  a visible reCAPTCHA checkbox widget is on the page
+//                  ?captcha=escalated  the idle challenge frame is on screen
+//                  (default) Ashby's invisible reCAPTCHA: a badge, and an idle challenge frame off-screen
+//  ?parse=late  one more overwrite lands once the LinkedIn field is edited
 //                  ?parse=hang  the resume parse never finishes
 (() => {
   const params = new window.URLSearchParams(window.location.search);
@@ -69,7 +72,8 @@
 
   const file = (field) => {
     const input = el('input', { id: field.path, name: field.path, type: 'file', hidden: '' });
-    const name = el('span', { class: 'ashby-application-form-file-name' });
+    // Like the live page: the accepted file shows in a row with a delete button, under no known class.
+    const name = el('div', { class: 'resume-row' });
     const button = el('button', { type: 'button' }, 'Upload File');
     button.addEventListener('click', () => input.click());
     set(field.path, '');
@@ -185,6 +189,23 @@
 
   const entry = (field) => el('div', { class: 'ashby-application-form-field-entry' }, ...renderers[field.type](field));
 
+  // reCAPTCHA as Google embeds it. The frames load about:blank so nothing leaves the fixture server.
+  const frame = (query, style) => el('iframe', {
+    title: 'reCAPTCHA', src: `about:blank#/recaptcha/api2/${query}`, style,
+  });
+  const recaptcha = () => {
+    const mode = params.get('captcha');
+    if (mode === 'visible') {
+      return [el('div', { class: 'g-recaptcha' }, frame('anchor?ar=1&size=normal', 'width:304px;height:78px'))];
+    }
+    return [
+      el('div', { class: 'grecaptcha-badge', style: 'position:fixed;bottom:14px;right:0;width:256px;height:60px' },
+        frame('anchor?ar=1&size=invisible', 'width:256px;height:60px')),
+      el('div', { style: mode === 'escalated' ? '' : 'position:absolute;top:-10000px;visibility:hidden' },
+        frame('bframe?hl=en', 'width:400px;height:580px')),
+    ];
+  };
+
   // The page's own JS needs a moment, as the real one does.
   setTimeout(() => {
     const fields = [...data.form.fields];
@@ -200,6 +221,7 @@
       ...fields.map(entry),
       el('h2', {}, 'U.S. Equal Employment Opportunity Information'),
       ...data.form.eeo.map(entry),
+      ...recaptcha(),
       submit));
   }, 300);
 })();

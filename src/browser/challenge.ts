@@ -1,5 +1,6 @@
 import type { Page, Response } from 'playwright';
 import type { BlockedReason } from '../types.ts';
+import { hasVisibleRecaptcha } from './page-scripts/recaptcha.ts';
 
 export async function detectChallenge(
   page: Page,
@@ -13,9 +14,7 @@ export async function detectChallenge(
   if (await page.locator('#challenge-form, #challenge-running').count()) {
     return 'challenge';
   }
-  if (await page.locator('iframe[title*="recaptcha" i], iframe[src*="/recaptcha/"], .g-recaptcha').count()) {
-    return 'captcha';
-  }
+  if (await hasVisibleRecaptcha(page)) return 'captcha';
   if (await page.locator('[data-interstitial]').count() || await page.getByRole('heading', {
     name: /^(?:verify (?:that )?you are human|checking your browser|just a moment\.{0,3}|access denied)[.!]?$/i,
   }).count()) {
