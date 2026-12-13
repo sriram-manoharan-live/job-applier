@@ -25,6 +25,7 @@ import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHint
 import { openChannel, socketPath } from '../submission/channel.ts';
 import { createSubmissionAuthority, pidAlive, type SubmissionAuthority } from '../submission/gate.ts';
 import { attemptSubmit, promptSubmit, type LiveSession } from '../submission/session.ts';
+import { Tracker } from '../tracker/index.ts';
 import { signals, waitForClose } from './hold.ts';
 
 export type Stage = 'resolve' | 'detect' | 'fill' | 'review';
@@ -75,6 +76,7 @@ const jobClosed = 'Job closed: the application system reports it is no longer ac
 /** The persisted record of one application, and the writers that go with it. */
 interface Application {
   store: ApplicationStore;
+  tracker: Tracker;
   state: ApplicationState;
   logger: Logger;
   directory: string;
@@ -282,6 +284,8 @@ async function openApplication(current: Run): Promise<Application> {
     state = await store.update(appId, { session });
   }
   const logger = await store.stepLogger(appId, { sensitiveValues: stringLeaves(options.profile) });
+  const tracker = new Tracker(await deps.home());
+  await track(tracker, logger, (t) => t.upsert(state));
   const { directory, screenshots } = store.paths(appId);
   // Earlier runs keep their screenshots, so numbering carries on after them.
   const numbers = (await readdir(screenshots)).map((name) => Number.parseInt(name, 10)).filter(Number.isInteger);
@@ -289,7 +293,7 @@ async function openApplication(current: Run): Promise<Application> {
   const sensitive = stringLeaves(options.profile);
   const redactor = createRedactor(sensitive);
   const redact = (text: string) => redactText(text, redactor.text, sensitive);
-  return { store, state, logger, directory, screenshots, sequence: Math.max(0, ...numbers), redact };
+  return { store, tracker, state, logger, directory, screenshots, sequence: Math.max(0, ...numbers), redact };
 }
 
 /** The posting a URL names: a job page, or an embed that carries the job in its query. */
@@ -372,7 +376,15 @@ async function screenshot(current: Run, page: Page, name: string, fullPage = fal
 
 async function record(current: Run, progress: Parameters<ApplicationStore['update']>[1]): Promise<void> {
   const { app } = current;
-  if (app) app.state = await app.store.update(current.appId, progress);
+  if (!app) return;
+  app.state = await app.store.update(current.appId, progress);
+  if (progress.lastResult) await track(app.tracker, app.logger, (t) => t.recordOutcome(app.state));
+}
+
+/** The tracker is an index that can be rebuilt: when it cannot be updated, the run goes on and says so. */
+async function track(tracker: Tracker, logger: Logger, action: Parameters<Tracker['quietly']>[0]): Promise<void> {
+  const failure = await tracker.quietly(action);
+  if (failure) logger.warn({ step: 'tracker', status: 'failed', msg: `tracker: ${failure}` });
 }
 
 async function saveStep(current: Run, page: Page, result: Extract<StepResult, { kind: 'filled' }>): Promise<void> {

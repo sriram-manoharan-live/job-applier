@@ -1,13 +1,11 @@
 import { constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout } from 'node:timers/promises';
-import { tryLock } from 'fs-native-extensions';
 import { z } from 'zod';
 import { syncDir } from '../home/atomic.ts';
 import type { HomePaths } from '../home/layout.ts';
-import { openPrivateFile } from './files.ts';
-import { appIdSchema, applicationId, atsName, jobId, timestamp, validate } from './schema.ts';
+import { openPrivateFile, readPrivateFile, withFileLock } from './files.ts';
+import { appIdSchema, applicationId, atsName, jobId, parseJson, timestamp, validate } from './schema.ts';
 
 const auditSchema = z.object({
   appId: appIdSchema,
@@ -32,10 +30,7 @@ async function completeLength(file: FileHandle): Promise<number> {
 export async function appendAudit(home: HomePaths, entry: AuditEntry): Promise<void> {
   const data = Buffer.from(JSON.stringify(validate(auditSchema, entry, 'audit entry')) + '\n');
   const logPath = path.join(home.root, 'audit.log');
-  const guard = await openPrivateFile(`${logPath}.guard`, constants.O_CREAT | constants.O_RDWR);
-  try {
-    // Poll: a blocking lock wait would occupy the threadpool the holder needs for its I/O.
-    while (!tryLock(guard.fd)) await setTimeout(10);
+  await withFileLock(logPath, async () => {
     const file = await openPrivateFile(logPath, constants.O_RDWR | constants.O_APPEND | constants.O_CREAT);
     try {
       const end = await completeLength(file);
@@ -50,7 +45,18 @@ export async function appendAudit(home: HomePaths, entry: AuditEntry): Promise<v
     } finally {
       await file.close();
     }
-  } finally {
-    await guard.close();
+  });
+}
+
+/** Every valid entry in the log, oldest first. A line that does not parse or validate is skipped. */
+export async function readAudit(home: HomePaths): Promise<AuditEntry[]> {
+  const entries: AuditEntry[] = [];
+  for (const line of (await readPrivateFile(path.join(home.root, 'audit.log')) ?? '').split('\n')) {
+    try {
+      entries.push(validate(auditSchema, parseJson(line), 'audit entry'));
+    } catch {
+      // A crash can leave a partial record behind; the rest of the log is still good.
+    }
   }
+  return entries;
 }

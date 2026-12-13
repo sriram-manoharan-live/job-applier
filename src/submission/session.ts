@@ -5,6 +5,7 @@ import type { CommandIo } from '../cli/commands/types.ts';
 import { createLineAsker, plain } from '../cli/prompt.ts';
 import { readVerificationCode, type OrcaGmailClient } from '../email/index.ts';
 import type { HomePaths } from '../home/layout.ts';
+import { Tracker } from '../tracker/index.ts';
 import { appendAudit, type ApplicationStore } from '../state/index.ts';
 import type { AtsDriver, AtsTarget, RunContext, RunMode, SubmitContext, SubmitResult } from '../types.ts';
 import { failed, type Ask, type Reported } from './channel.ts';
@@ -98,7 +99,9 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
     }
     // The click cannot be undone, so it is recorded before anything that can still go wrong.
     await audit(live, 'submitted');
-    await live.store.update(live.appId, { finished: true, lastResult: { status: 'submitted', step: 'submit' } });
+    const sent = await live.store.update(live.appId, { finished: true, lastResult: { status: 'submitted', step: 'submit' } });
+    // The tracker can be rebuilt from this state and the audit entry: it never changes what the candidate is told.
+    await new Tracker(live.home).quietly((tracker) => tracker.recordOutcome(sent));
     if (result.kind === 'submitted') return submitted;
     // The application is sent whatever happens next, so the candidate is told so and can finish by hand.
     return await verify(live, result, trigger, ask).catch((error: unknown) => unverified(errorMessage(error)));

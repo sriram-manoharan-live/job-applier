@@ -1,0 +1,224 @@
+import { rename } from 'node:fs/promises';
+import path from 'node:path';
+import { writeFileAtomic, type AtomicDeps } from '../home/atomic.ts';
+import type { HomePaths } from '../home/layout.ts';
+import { expectedCompany } from '../submission/gate.ts';
+import { ApplicationStore, readAudit, type ApplicationState } from '../state/index.ts';
+import { parseJson, validate } from '../state/schema.ts';
+import { readPrivateFile, withFileLock } from '../state/files.ts';
+import { assertTransition, canTransition, isStatus, statusForOutcome, STATUSES, type Status } from './lifecycle.ts';
+import { trackerFileSchema, type Source, type TrackerEntry, type TrackerEvent, type TrackerFile } from './schema.ts';
+
+const MIN_ID_PREFIX = 8;
+const MAX_NOTE = 500;
+
+export interface TrackerOptions {
+  now?: () => Date;
+  atomic?: Partial<AtomicDeps>;
+  /** The per-application state to rebuild from; defaults to the store under `home`. */
+  applications?: ApplicationStore;
+}
+
+/** The posting's address without query, fragment or credentials: job data, never anything about the candidate. */
+function jobUrl(applyUrl: string): string {
+  const url = new URL(applyUrl);
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  return url.href;
+}
+
+function entryFrom(state: ApplicationState): TrackerEntry {
+  const { appId, ats, target, createdAt } = state;
+  return {
+    appId, ats, company: expectedCompany(target), title: null, jobUrl: jobUrl(target.applyUrl),
+    status: 'draft', createdAt, updatedAt: createdAt,
+    events: [{ type: 'created', at: createdAt, source: 'cli', status: 'draft' }],
+  };
+}
+
+function addEvent(entry: TrackerEntry, event: TrackerEvent): void {
+  entry.events.push(event);
+  entry.updatedAt = event.at > entry.updatedAt ? event.at : entry.updatedAt;
+}
+
+/**
+ * The tracker of every application on this machine: `tracker.json` in the home directory. It is an index, so it
+ * can always be rebuilt from the per-application state and the audit log; what only it knows (manual marks and
+ * their notes, later mail events) is lost by a rebuild, which is why a damaged file is moved aside, not deleted.
+ */
+export class Tracker {
+  private readonly file: string;
+  private readonly now: () => Date;
+  private readonly atomic: Partial<AtomicDeps>;
+  private readonly applications: ApplicationStore;
+  private readonly home: HomePaths;
+  /** Set when the last operation had to make a new file: why. */
+  recovered: string | undefined;
+
+  constructor(home: HomePaths, options: TrackerOptions = {}) {
+    this.home = home;
+    this.file = path.join(home.root, 'tracker.json');
+    this.now = options.now ?? (() => new Date());
+    this.atomic = options.atomic ?? {};
+    this.applications = options.applications ?? new ApplicationStore(home);
+  }
+
+  /** Newest first, optionally of one status. */
+  async list(status?: Status): Promise<TrackerEntry[]> {
+    const { applications } = await this.run((file) => file, false);
+    return applications
+      .filter((entry) => status === undefined || entry.status === status)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  /** An application by its ID, or by an unambiguous start of it (the list shows only the start). */
+  async get(id: string): Promise<TrackerEntry> {
+    return this.run((file) => find(file, id), false);
+  }
+
+  /** Adds the application as a draft when it is not tracked yet. */
+  async upsert(state: ApplicationState): Promise<TrackerEntry> {
+    return this.run((file) => file.applications.find((entry) => entry.appId === state.appId) ??
+      track(file, entryFrom(state)));
+  }
+
+  /**
+   * A pipeline result. The event is always kept; the status follows it only when the lifecycle allows the move,
+   * so the pipeline never fails on tracker grounds (say, a result arriving after a manual `withdrawn`).
+   */
+  async recordOutcome(state: ApplicationState, source: Source = 'cli'): Promise<TrackerEntry | undefined> {
+    const { lastResult } = state;
+    if (!lastResult) return undefined;
+    return this.run((file) => {
+      const entry = file.applications.find((item) => item.appId === state.appId) ?? track(file, entryFrom(state));
+      const next = statusForOutcome(lastResult);
+      if (next && next !== entry.status && canTransition(entry.status, next)) entry.status = next;
+      addEvent(entry, {
+        type: lastResult.status, at: this.stamp(), source, status: entry.status, ref: lastResult.step,
+      });
+      return entry;
+    });
+  }
+
+  /** The candidate's (or the portal's, or the mail monitor's) own word on where an application stands. */
+  async mark(id: string, status: string, options: { note?: string; source?: Source } = {}): Promise<TrackerEntry> {
+    if (!isStatus(status)) throw new Error(`Unknown status "${status}"; use one of: ${STATUSES.join(', ')}`);
+    const note = options.note?.trim();
+    if (note !== undefined && (note.length === 0 || note.length > MAX_NOTE)) {
+      throw new Error(`A note must be 1 to ${MAX_NOTE} characters`);
+    }
+    return this.run((file) => {
+      const entry = find(file, id);
+      if (entry.status !== status) assertTransition(entry.appId, entry.status, status);
+      entry.status = status;
+      addEvent(entry, {
+        type: 'mark', at: this.stamp(), source: options.source ?? 'cli', status, ref: 'mark',
+        ...(note !== undefined && { note }),
+      });
+      return entry;
+    });
+  }
+
+  /** Runs a tracker action that must never fail its caller; says why it did when it did. */
+  async quietly(action: (tracker: Tracker) => Promise<unknown>): Promise<string | undefined> {
+    try {
+      await action(this);
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'tracker update failed';
+    }
+  }
+
+  private stamp(): string {
+    return this.now().toISOString();
+  }
+
+  /**
+   * One read-modify-write under the cross-process lock. A missing or damaged file is rebuilt first. The file is
+   * written only when something changed (or was rebuilt), so listing never touches a healthy tracker.
+   */
+  private async run<T>(operation: (file: TrackerFile) => T, write = true): Promise<T> {
+    return withFileLock(this.file, async () => {
+      this.recovered = undefined;
+      const file = await this.load();
+      const result = operation(file);
+      if (write) await this.save(file);
+      return result;
+    });
+  }
+
+  /** The stored file; when there is none, a rebuilt one, saved at once so the next reader finds it. */
+  private async load(): Promise<TrackerFile> {
+    const stored = await this.read();
+    if (stored) return stored;
+    const file = await this.rebuild();
+    await this.save(file);
+    return file;
+  }
+
+  private async save(file: TrackerFile): Promise<void> {
+    await writeFileAtomic(this.file, JSON.stringify(validate(trackerFileSchema, file, 'tracker')) + '\n', this.atomic);
+  }
+
+  /** The stored file, or undefined (with `recovered` set) when it is missing or unusable. */
+  private async read(): Promise<TrackerFile | undefined> {
+    let raw: string | undefined;
+    try {
+      raw = await readPrivateFile(this.file);
+      if (raw === undefined) {
+        this.recovered = 'tracker.json was missing and has been rebuilt from the stored applications.';
+        return undefined;
+      }
+      return validate(trackerFileSchema, parseJson(raw), 'tracker');
+    } catch {
+      // Unreadable, not private, or not a tracker: keep it for inspection and start over from the records.
+      const aside = `${this.file}.corrupt-${this.now().getTime()}`;
+      await rename(this.file, aside);
+      this.recovered = `tracker.json was unreadable and has been rebuilt; the old file is ${path.basename(aside)}.`;
+      return undefined;
+    }
+  }
+
+  /** From each readable application's state and the audit log (which also remembers pruned applications). */
+  private async rebuild(): Promise<TrackerFile> {
+    const entries = new Map<string, TrackerEntry>();
+    for (const { state } of await this.applications.list()) {
+      if (!state) continue;
+      const entry = entryFrom(state);
+      const { lastResult } = state;
+      if (lastResult) {
+        entry.status = (state.finished ? 'submitted' : statusForOutcome(lastResult)) ?? 'draft';
+        addEvent(entry, { type: lastResult.status, at: state.updatedAt, source: 'cli', status: entry.status, ref: lastResult.step });
+      }
+      entries.set(state.appId, entry);
+    }
+    for (const audit of (await readAudit(this.home)).filter((item) => item.outcome === 'submitted')) {
+      const entry = entries.get(audit.appId) ?? {
+        appId: audit.appId, ats: audit.ats, company: audit.ats, title: null, jobUrl: null,
+        status: 'submitted' as const, createdAt: audit.timestamp, updatedAt: audit.timestamp, events: [],
+      };
+      entries.set(audit.appId, entry);
+      entry.status = 'submitted';
+      if (!entry.events.some((event) => event.type === 'submitted')) {
+        addEvent(entry, { type: 'submitted', at: audit.timestamp, source: 'cli', status: 'submitted', ref: 'audit' });
+      }
+    }
+    for (const entry of entries.values()) entry.events.sort((a, b) => a.at.localeCompare(b.at));
+    return { schemaVersion: 1, applications: [...entries.values()] };
+  }
+}
+
+function track(file: TrackerFile, entry: TrackerEntry): TrackerEntry {
+  file.applications.push(entry);
+  return entry;
+}
+
+function find(file: TrackerFile, id: string): TrackerEntry {
+  const matches = file.applications.filter((entry) => entry.appId === id ||
+    (id.length >= MIN_ID_PREFIX && entry.appId.startsWith(id)));
+  if (matches.length > 1) throw new Error('That ID matches more than one application; use more of it');
+  if (!matches[0]) throw new Error('No tracked application has that ID');
+  return matches[0];
+}

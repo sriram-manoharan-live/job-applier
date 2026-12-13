@@ -143,6 +143,10 @@ describe('a real profile', () => {
       appId, ats: 'greenhouse', jobId: '1', timestamp: '2026-12-09T11:59:00.000Z', outcome: 'submitted',
     }]);
     expect(await state()).toMatchObject({ finished: true, lastResult: { status: 'submitted', step: 'submit' } });
+    // The tracker agrees: submitted, with the event that says how.
+    const tracker = JSON.parse(await readFile(path.join(home, 'tracker.json'), 'utf8')) as { applications: { events: Record<string, unknown>[] }[] };
+    expect(tracker.applications).toMatchObject([{ appId, status: 'submitted', company: 'acme' }]);
+    expect(tracker.applications[0]!.events.at(-1)).toMatchObject({ type: 'submitted', status: 'submitted', ref: 'submit', source: 'cli' });
 
     // A second request cannot click again.
     expect((await applySubmit(...confirm())).code).toBe(20);
