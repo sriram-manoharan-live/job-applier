@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ensureHome, type HomePaths } from '../../../src/home/layout.ts';
 import { acceptChanges, importLinkedIn } from '../../../src/importer/index.ts';
 import { copyExport, importsDir, pruneImports, readProposal, saveProposal, settleChanges, type Proposal } from '../../../src/importer/store.ts';
-import { ProfileError } from '../../../src/profile/index.ts';
+import { fileSource, ProfileError, profileStore, type ProfileStore } from '../../../src/profile/index.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
 import { zipOfDirectory } from '../../support/zip.ts';
@@ -17,9 +17,11 @@ const mode = async (file: string) => (await stat(file)).mode & 0o777;
 
 let home: HomePaths;
 let profilePath: string;
+let store: ProfileStore;
 beforeEach(async () => {
   home = await ensureHome(await mkdtemp(path.join(tmpdir(), 'ja-import-')));
   profilePath = path.join(home.root, 'profile.json');
+  store = profileStore(fileSource(profilePath));
   await writeFile(profilePath, JSON.stringify(syntheticProfile({ answers: { 'years of experience': '5' } })), { mode: 0o600 });
 });
 afterEach(async () => { await rm(home.root, { recursive: true, force: true }); });
@@ -88,7 +90,7 @@ describe('the imports folder', () => {
 describe('importLinkedIn', () => {
   it('adds the applications to the board and leaves the profile untouched until accepted', async () => {
     const before = await readFile(profilePath, 'utf8');
-    const result = await importLinkedIn({ home, profilePath, source: FULL, now });
+    const result = await importLinkedIn({ home, profile: store, source: FULL, now });
     expect(result.imported).toEqual({ added: 2, duplicates: 1 });
     expect(result.proposal.applications).toEqual({ added: 2, duplicates: 1, savedJobs: 1 });
     expect(result.proposal.changes.length).toBeGreaterThan(5);
@@ -104,12 +106,12 @@ describe('importLinkedIn', () => {
   it('is idempotent for the applications, can skip them, and can keep a copy (also from a ZIP)', async () => {
     const zip = path.join(home.root, 'export.zip');
     await writeFile(zip, await zipOfDirectory(FULL));
-    await importLinkedIn({ home, profilePath, source: zip, now });
-    const again = await importLinkedIn({ home, profilePath, source: FULL, now, copy: true });
+    await importLinkedIn({ home, profile: store, source: zip, now });
+    const again = await importLinkedIn({ home, profile: store, source: FULL, now, copy: true });
     expect(again.imported).toEqual({ added: 0, duplicates: 3 });
     expect(again.copy).toMatch(/^linkedin-/);
     expect(await readdir(path.join(importsDir(home), again.copy!))).toHaveLength(8);
-    const skipped = await importLinkedIn({ home, profilePath, source: FULL, applications: false });
+    const skipped = await importLinkedIn({ home, profile: store, source: FULL, applications: false });
     expect(skipped.imported).toEqual({ added: 0, duplicates: 0 });
     expect(skipped.proposal.applications.added).toBe(0);
     expect(await new Tracker(home).list()).toHaveLength(2);
@@ -118,15 +120,15 @@ describe('importLinkedIn', () => {
   it('reads a profile reached through a symlink', async () => {
     const link = path.join(home.root, 'link.json');
     await symlink(profilePath, link);
-    expect((await importLinkedIn({ home, profilePath: link, source: FULL })).proposal.changes.length).toBeGreaterThan(5);
+    expect((await importLinkedIn({ home, profile: profileStore(fileSource(link)), source: FULL })).proposal.changes.length).toBeGreaterThan(5);
   });
 });
 
 describe('acceptChanges', () => {
   it('applies only the accepted changes through the profile save, keeping a backup and the answers', async () => {
-    const { proposal } = await importLinkedIn({ home, profilePath, source: FULL, now });
+    const { proposal } = await importLinkedIn({ home, profile: store, source: FULL, now });
     const skills = proposal.changes.filter(({ section }) => section === 'skills');
-    const result = await acceptChanges(home, profilePath, new Set(skills.map(({ id }) => id)));
+    const result = await acceptChanges(home, store, new Set(skills.map(({ id }) => id)));
     expect(result.applied).toHaveLength(3);
     expect(result.stale).toEqual([]);
     const saved = JSON.parse(await readFile(profilePath, 'utf8')) as Record<string, unknown>;
@@ -139,23 +141,23 @@ describe('acceptChanges', () => {
   });
 
   it('reports a change as stale when the profile moved on, and writes nothing then', async () => {
-    const { proposal } = await importLinkedIn({ home, profilePath, source: FULL, now });
+    const { proposal } = await importLinkedIn({ home, profile: store, source: FULL, now });
     const skill = proposal.changes.find(({ section }) => section === 'skills')!;
     await writeFile(profilePath, JSON.stringify(syntheticProfile({ skills: [String(skill.after).toLowerCase()] })));
     const before = await readFile(profilePath, 'utf8');
-    const result = await acceptChanges(home, profilePath, new Set([skill.id]));
+    const result = await acceptChanges(home, store, new Set([skill.id]));
     expect(result).toMatchObject({ applied: [], stale: [{ id: skill.id }] });
     expect(await readFile(profilePath, 'utf8')).toBe(before);
     await expect(readFile(`${profilePath}.bak`)).rejects.toThrow();
   });
 
   it('does nothing without a proposal, and keeps the proposal when the profile would be invalid', async () => {
-    expect(await acceptChanges(home, profilePath, new Set(['aaaaaaaaaaaa']))).toEqual({ applied: [], stale: [] });
-    const { proposal } = await importLinkedIn({ home, profilePath, source: FULL, now });
+    expect(await acceptChanges(home, store, new Set(['aaaaaaaaaaaa']))).toEqual({ applied: [], stale: [] });
+    const { proposal } = await importLinkedIn({ home, profile: store, source: FULL, now });
     const email = proposal.changes.find(({ path: at }) => at === 'contact.email')!;
     // A change that would make the profile invalid is refused by the schema, and stays proposed.
     await saveProposal(home, { ...proposal, changes: [{ ...email, after: 'not an email' }] });
-    await expect(acceptChanges(home, profilePath, new Set([email.id]))).rejects.toBeInstanceOf(ProfileError);
+    await expect(acceptChanges(home, store, new Set([email.id]))).rejects.toBeInstanceOf(ProfileError);
     expect((await readProposal(home))?.changes).toHaveLength(1);
     await chmod(profilePath, 0o600);
   });

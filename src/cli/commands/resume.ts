@@ -3,7 +3,7 @@ import type { EngineDeps } from '../../engine/run.ts';
 import { ensureHome, resolveHomeRoot } from '../../home/layout.ts';
 import { AnswerError } from '../../engine/answers.ts';
 import {
-  applicationProfileFingerprint, loadProfile, normalizeQuestionKey, saveAnswer,
+  applicationProfileFingerprint, loadFromSource, normalizeQuestionKey, saveAnswer,
 } from '../../profile/index.ts';
 import { ApplicationStore, resumePoint } from '../../state/index.ts';
 import { promptAnswers } from '../prompt.ts';
@@ -24,17 +24,18 @@ async function resume(context: CommandContext, deps: Partial<EngineDeps>): Promi
     context.protect(answers.flatMap(({ value }) => value).filter((value) => typeof value === 'string'));
     // Checked before the first write, so an unusable key saves nothing.
     if (answers.some(({ key }) => !normalizeQuestionKey(key))) throw new AnswerError('A pending question has no key');
-    for (const { key, value } of answers) await saveAnswer(context.profilePath, key, value);
+    for (const { key, value } of answers) await saveAnswer(context.profileSource, key, value);
   } catch (error) {
     // Refusals, invalid answers and failed saves are this application's outcome, not a misuse of the CLI.
     return { kind: 'error', appId, step: 'resume', message: (error as Error).message };
   }
-  const profile = answers.length ? await loadProfile(context.profilePath) : context.profile;
+  const profile = answers.length ? await loadFromSource(context.profileSource) : context.profile;
   // Loaded on demand: the engine brings in Playwright, which no other command should pay for.
   const { run } = await import('../../engine/run.ts');
   return run(appId, {
     until: 'review',
     resume: true,
+    role: context.role,
     mode: context.mode,
     headless: context.options['headless'] === true,
     profile,

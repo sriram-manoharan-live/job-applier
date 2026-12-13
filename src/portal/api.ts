@@ -5,7 +5,9 @@ import { writeFileAtomic } from '../home/atomic.ts';
 import type { HomePaths } from '../home/layout.ts';
 import { acceptChanges, readProposal, settleChanges } from '../importer/index.ts';
 import {
-  AnswerValueSchema, answersQuestion, DUMMY_PROFILE, normalizeQuestionKey, ProfileError, writeProfile,
+  answerLayer, AnswerValueSchema, answersQuestion, deepMerge, DUMMY_PROFILE, isRoleSlug, listRoles, normalizeQuestionKey,
+  ProfileError, profileStore, readRoleFiles, roleExists, roleSource, splitForRole, writeProfile, writeRoleFiles, type AnswerBank,
+  type ProfileSource,
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
 import { InvalidTransition, isStatus, type Tracker, type TrackerEntry } from '../tracker/index.ts';
@@ -20,9 +22,10 @@ export interface ApiContext {
   home: HomePaths;
   tracker: Tracker;
   store: ApplicationStore;
-  profilePath: string;
+  /** The portal's profile: one file, or role profiles with the role the portal was started with (R55). */
+  source: ProfileSource;
   runner: JobRunner;
-  /** Options every `apply resume` the portal starts gets: the profile, and `--live` only when the portal is live. */
+  /** Options every run the portal starts gets: `--live` only when the portal is live, `--headless` when asked. */
   runArgs: string[];
   /** The private (0700) directory a resume's answers file is written under, in a new 0700 directory each time. */
   tempRoot: string;
@@ -54,8 +57,18 @@ async function tracked<T>(operation: () => Promise<T>): Promise<T> {
 
 interface Usage { appId: string; company: string; title?: string | null | undefined; status: string }
 
-const summary = ({ appId, ats, company, title, jobUrl, status, createdAt, updatedAt }: TrackerEntry) =>
-  ({ appId, ats, company, title, jobUrl, status, createdAt, updatedAt });
+const summary = ({ appId, ats, company, title, jobUrl, status, role, createdAt, updatedAt }: TrackerEntry) =>
+  ({ appId, ats, company, title, jobUrl, status, role: role ?? null, createdAt, updatedAt });
+
+/** A job URL the portal may start a run for: http(s) only, at most 2000 characters. */
+function jobUrl(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 2000) throw new HttpError(400, 'Enter the job\'s http(s) address');
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
+  } catch { /* refused below */ }
+  throw new HttpError(400, 'Enter the job\'s http(s) address');
+}
 
 const progress = (state: ApplicationState) => ({
   mode: state.mode,
@@ -69,7 +82,36 @@ const progress = (state: ApplicationState) => ({
 
 /** Every API route over the tracker, the stored applications and the profile. */
 export function apiRoutes(context: ApiContext): Route<Handler>[] {
-  const { tracker, store, profilePath, runner } = context;
+  const { tracker, store, source, runner } = context;
+  const layered = source.kind === 'role';
+  const home = source.kind === 'role' ? source.home : undefined;
+  /** The role a request names (`?role=`), else the portal's; refused when it does not exist. */
+  const requestedRole = async (value: unknown): Promise<string> => {
+    if (source.kind !== 'role') throw new HttpError(409, 'Role profiles are not in use: the portal runs with one profile file');
+    const role = value === undefined || value === null || value === '' ? source.role : value;
+    if (typeof role !== 'string' || !isRoleSlug(role) || !await roleExists(source.home, role)) {
+      throw new HttpError(400, 'No such role');
+    }
+    return role;
+  };
+  /** The profile an application is filled with: its own role when it has one, else the portal's. */
+  const sourceFor = (role: string | undefined): ProfileSource =>
+    source.kind === 'role' && role ? roleSource(source.home, role) : source;
+  /** The options that give a child the same profile. */
+  const profileArgs = (role: string | undefined): string[] => {
+    const chosen = sourceFor(role);
+    return chosen.kind === 'file' ? ['--profile', chosen.path] : ['--role', chosen.role];
+  };
+  /** Fingerprints per role, once per request. */
+  const fingerprints = () => {
+    const cache = new Map<string, Promise<string | undefined>>();
+    return (role: string | undefined) => {
+      const chosen = sourceFor(role);
+      const key = chosen.kind === 'file' ? '' : chosen.role;
+      if (!cache.has(key)) cache.set(key, currentFingerprint(chosen));
+      return cache.get(key)!;
+    };
+  };
   const tempDir = () => mkdtemp(path.join(context.tempRoot, 'portal-answers-'));
   /** Answers checked by `POST …/answers`, kept for that application's next resume. */
   const answered = new Map<string, Answer[]>();
@@ -94,7 +136,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
   };
 
   async function readProfile(): Promise<{ file: string; raw: Record<string, unknown> }> {
-    const file = await realpath(profilePath);
+    const file = await realpath((source as { path: string }).path);
     try {
       return { file, raw: asObject(JSON.parse(await readFile(file, 'utf8'))) };
     } catch {
@@ -102,24 +144,60 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     }
   }
 
-  /** An invalid profile as a 400 with its issues (paths and reasons only: an issue never carries the value that failed). */
-  const invalidProfile = (error: unknown): never => {
-    if (error instanceof ProfileError) throw new HttpError(400, 'Invalid profile', { issues: error.issues });
-    throw error;
-  };
+  /** Paths and reasons only: an issue never carries the value that failed. */
+  async function validated<T>(write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (error) {
+      if (error instanceof ProfileError) throw new HttpError(400, error.issues.length ? 'Invalid profile' : error.message, { issues: error.issues });
+      throw error;
+    }
+  }
 
   /** Validated with the CLI's schema, the previous version kept as `.bak`, written atomically with 0600. */
-  const saveProfile = (file: string, raw: Record<string, unknown>): Promise<void> => writeProfile(file, raw).then(() => undefined, invalidProfile);
+  const saveProfile = (file: string, raw: Record<string, unknown>) => validated(() => writeProfile(file, raw));
 
-  /** Changes the stored answers bank (a change edits its copy, or returns a whole new bank), so a save never drops an answer another write added meanwhile. */
-  const editAnswers = (change: (answers: Record<string, unknown>) => Record<string, unknown> | void) => serial(async () => {
-    const { file, raw } = await readProfile();
-    const current = { ...(raw['answers'] ?? {}) as Record<string, unknown> };
+  /** A role's layers; a damaged file is a conflict to fix, not a server error. */
+  const roleFiles = (role: string) => validated(() => readRoleFiles(home!, role));
+
+  /** The answers the role uses, role first then base, and which layer holds each. */
+  async function roleBank(role: string): Promise<{ answers: AnswerBank; scopes: Record<string, 'role' | 'base'> }> {
+    const { baseAnswers, roleAnswers } = await roleFiles(role);
+    const answers = { ...baseAnswers, ...roleAnswers };
+    return { answers, scopes: Object.fromEntries(Object.keys(answers).map((key) => [key, Object.hasOwn(roleAnswers, key) ? 'role' : 'base'])) };
+  }
+
+  /**
+   * Changes the stored answers bank (a change edits its copy, or returns a whole new bank), so a save never drops an
+   * answer another write added meanwhile. With role profiles the bank is the role's answers over the base's: an
+   * answer stays in the layer that holds it, a new one goes where `answerLayer` says, and a removed one leaves both.
+   */
+  const editAnswers = (change: (answers: Record<string, unknown>) => Record<string, unknown> | void, role?: string) => serial(async () => {
+    if (role === undefined) {
+      const { file, raw } = await readProfile();
+      const current = { ...(raw['answers'] ?? {}) as Record<string, unknown> };
+      const answers = change(current) ?? current;
+      await saveProfile(file, { ...raw, answers });
+      answered.clear();
+      return { json: { answers } };
+    }
+    const { baseAnswers, roleAnswers } = await roleFiles(role);
+    const current = { ...baseAnswers, ...roleAnswers };
     const answers = change(current) ?? current;
-    await saveProfile(file, { ...raw, answers });
+    const next = { baseAnswers: {} as AnswerBank, roleAnswers: {} as AnswerBank };
+    for (const [key, value] of Object.entries(answers)) {
+      next[answerLayer(key, roleAnswers, baseAnswers) === 'base' ? 'baseAnswers' : 'roleAnswers'][key] = value;
+    }
+    // An answer the role overrides keeps the base's own value for the other roles, unless it was removed.
+    for (const [key, value] of Object.entries(baseAnswers)) {
+      if (Object.hasOwn(answers, key) && !Object.hasOwn(next.baseAnswers, key)) next.baseAnswers[key] = value;
+    }
+    await validated(() => writeRoleFiles(home!, role, next));
     answered.clear();
-    return { json: { answers } };
+    return { json: { answers, role, scopes: (await roleBank(role)).scopes } };
   });
+  /** The role an answers request is about, or undefined for a single profile file. */
+  const answersRole = async (value: unknown) => layered ? requestedRole(value) : undefined;
 
   const answerKey = (value: unknown): string => {
     const key = typeof value === 'string' ? normalizeQuestionKey(value) : '';
@@ -156,8 +234,8 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
   }
 
   /** The change ids a request names. */
-  const changeIds = async (body: () => Promise<unknown>): Promise<Set<string>> => {
-    const ids = asObject(await body())['ids'];
+  const changeIds = (request: Record<string, unknown>): Set<string> => {
+    const ids = request['ids'];
     if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) throw new HttpError(400, 'ids must be a list of change ids');
     return new Set(ids as string[]);
   };
@@ -166,23 +244,27 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['GET', '/api/applications', async ({ query }) => {
       const status = query.get('status') ?? undefined;
       if (status !== undefined && !isStatus(status)) throw new HttpError(400, 'Unknown status');
-      const [applications, fingerprint] = await Promise.all([tracker.list(status), currentFingerprint(profilePath)]);
+      const applications = await tracker.list(status);
+      const fingerprint = fingerprints();
       return {
         json: {
-          applications: await Promise.all(applications.map(async (application) => ({
-            ...summary(application),
+          applications: await Promise.all(applications.map(async (application) => {
             // Only an open application can be flagged: a finished one needs no state read.
-            profileChanged: isOpen(application.status)
-              && profileChanged(application.status, await stateOf(application.appId), fingerprint),
-          }))),
+            const state = isOpen(application.status) ? await stateOf(application.appId) : undefined;
+            return {
+              ...summary(application),
+              profileChanged: state !== undefined && profileChanged(application.status, state, await fingerprint(state.role)),
+            };
+          })),
         },
       };
     }],
     ['GET', '/api/applications/:id', async ({ params }) => {
       const application = await entry(params['id']!);
-      const [state, screenshots, fingerprint] = await Promise.all([
-        stateOf(application.appId), listScreenshots(store.paths(application.appId).directory), currentFingerprint(profilePath),
+      const [state, screenshots] = await Promise.all([
+        stateOf(application.appId), listScreenshots(store.paths(application.appId).directory),
       ]);
+      const fingerprint = await fingerprints()(state?.role);
       return {
         json: {
           application, progress: state ? progress(state) : null, screenshots,
@@ -216,16 +298,17 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         throw error;
       }
       // One write for all of them: a failure leaves the bank as it was, never half updated.
+      // Saved to the role the application is filled with (or the base, for a question about the person).
       await editAnswers((bank) => {
         for (const { key, value } of answers) bank[answerKey(key)] = value;
-      });
+      }, layered ? state.role ?? (source as { role: string }).role : undefined);
       answered.set(state.appId, answers);
       return { json: { saved: answers.map(({ key }) => key) } };
     }],
     ['POST', '/api/applications/:id/resume', async ({ params }) => {
       const state = await openState(params['id']!);
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
-      const args = ['resume', state.appId, '--json', ...context.runArgs];
+      const args = ['resume', state.appId, '--json', ...profileArgs(state.role), ...context.runArgs];
       if (!state.pendingQuestions.length) return { status: 202, json: { job: runner.start(state.appId, args) } };
       // With nothing answered yet, questions that are all optional need no answers; a required one does.
       const stored = answered.get(state.appId) ?? [];
@@ -255,21 +338,51 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['POST', '/api/applications/:id/refill', async ({ params }) => {
       const application = await entry(params['id']!);
       const state = await stateOf(application.appId);
-      if (!profileChanged(application.status, state, await currentFingerprint(profilePath))) {
+      if (!profileChanged(application.status, state, await fingerprints()(state?.role))) {
         throw new HttpError(409, 'Only an open application filled from an older profile can be filled again');
       }
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
       // `apply <stored URL>` resolves to the same appId and restarts it from the current profile; it stops at review
       // and never submits. The CLI takes only a URL there, not an appId.
-      const args = [state!.target.applyUrl, '--json', ...context.runArgs];
+      const args = [state!.target.applyUrl, '--json', ...profileArgs(state!.role), ...context.runArgs];
       return { status: 202, json: { job: runner.start(application.appId, args, undefined, 'refill') } };
     }],
     ['GET', '/api/jobs/current', async () => ({ json: { job: runner.current ?? null } })],
-    ['GET', '/api/profile', async () => ({ json: { profile: (await readProfile()).raw } })],
+    ['GET', '/api/roles', async () => {
+      if (source.kind === 'file') return { json: { layered: false, roles: [], defaultRole: null } };
+      // The page pre-selects the role the portal was started with: `--role`, else the default role.
+      return { json: { layered: true, roles: await listRoles(source.home), defaultRole: source.role } };
+    }],
+    // A new application for a job URL with the chosen role (R55). Like every `apply <url>`, the run stops at review:
+    // nothing is ever submitted from here, and a submit still needs the candidate's own confirmation.
+    ['POST', '/api/apply', async ({ body }) => {
+      const request = asObject(await body());
+      const url = jobUrl(request['url']);
+      const role = layered ? await requestedRole(request['role']) : undefined;
+      if (runner.busy) throw new HttpError(409, 'Another application is already running');
+      const args = [url, '--json', ...profileArgs(role), ...context.runArgs];
+      return { status: 202, json: { job: runner.start(null, args, undefined, 'apply') } };
+    }],
+    ['GET', '/api/profile', async ({ query }) => {
+      if (!layered) return { json: { profile: (await readProfile()).raw } };
+      const role = await requestedRole(query.get('role'));
+      const { base, role: own } = await roleFiles(role);
+      // The editor works on the whole profile; a save splits it back into the base and the role.
+      return { json: { profile: deepMerge(base, own), role } };
+    }],
     // A starting point for trying the portal: the editor shows it, and nothing is written until it is saved.
     ['GET', '/api/profile/dummy', async () => ({ json: { profile: DUMMY_PROFILE } })],
-    ['PUT', '/api/profile', async ({ body }) => {
+    ['PUT', '/api/profile', async ({ body, query }) => {
       const given = asObject(asObject(await body())['profile']);
+      if (layered) {
+        const role = await requestedRole(query.get('role'));
+        return serial(async () => {
+          const { base, role: next } = splitForRole(await roleFiles(role), given);
+          await validated(() => writeRoleFiles(home!, role, { base, role: next }));
+          answered.clear();
+          return { json: { profile: deepMerge(base, next), role } };
+        });
+      }
       return serial(async () => {
         // The answers bank is the stored one: the page's copy may predate answers saved since (a resume, the bank).
         // A stored file that is not JSON has no bank to keep: the given profile replaces it (the damaged one is the .bak).
@@ -278,14 +391,15 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
           throw error;
         });
         const profile = stored ? { ...given, answers: stored.raw['answers'] } : given;
-        await saveProfile(stored?.file ?? await realpath(profilePath), profile);
+        await saveProfile(stored?.file ?? await realpath(source.path), profile);
         answered.clear();
         return { json: { profile } };
       });
     }],
-    ['GET', '/api/answers', async () => {
-      const answers = ((await readProfile()).raw['answers'] ?? {}) as Record<string, unknown>;
-      return { json: { answers, usedBy: await answerUsage(Object.keys(answers)) } };
+    ['GET', '/api/answers', async ({ query }) => {
+      const role = await answersRole(query.get('role'));
+      const bank = role === undefined ? { answers: ((await readProfile()).raw['answers'] ?? {}) as Record<string, unknown> } : await roleBank(role);
+      return { json: { ...bank, ...(role !== undefined && { role }), usedBy: await answerUsage(Object.keys(bank.answers)) } };
     }],
     ['POST', '/api/answers/edit', async ({ body }) => {
       const request = asObject(await body());
@@ -309,33 +423,56 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
           delete answers[previous];
         }
         answers[key] = parsed.data;
-      });
+      }, await answersRole(request['role']));
     }],
     ['POST', '/api/answers/remove', async ({ body }) => {
-      const requested = asObject(await body())['key'];
+      const request = asObject(await body());
       return editAnswers((answers) => {
-        const key = savedKey(answers, requested);
+        const key = savedKey(answers, request['key']);
         if (!Object.hasOwn(answers, key)) throw new HttpError(404, 'No answer is saved for that question');
         delete answers[key];
+      }, await answersRole(request['role']));
+    }],
+    // Copies one answer from a role to another (R55): into the target role's own answers, never over one it has.
+    ['POST', '/api/answers/copy', async ({ body }) => {
+      const request = asObject(await body());
+      const from = await requestedRole(request['from']);
+      const to = await requestedRole(request['to']);
+      if (from === to) throw new HttpError(400, 'Choose another role to copy to');
+      const { answers } = await roleBank(from);
+      const key = savedKey(answers, request['key']);
+      if (!Object.hasOwn(answers, key)) throw new HttpError(404, 'No answer is saved for that question');
+      return serial(async () => {
+        const { roleAnswers } = await roleFiles(to);
+        if (Object.keys(roleAnswers).some((stored) => answersQuestion(stored, normalizeQuestionKey(key)))) {
+          throw new HttpError(409, 'That role already has an answer for this question');
+        }
+        await validated(() => writeRoleFiles(home!, to, { roleAnswers: { ...roleAnswers, [key]: answers[key] } }));
+        answered.clear();
+        return { json: { copied: key, to } };
       });
     }],
     // The profile changes an import of the candidate's LinkedIn export proposed: applied only when accepted here.
     ['GET', '/api/import/linkedin', async () => ({ json: { proposal: await readProposal(context.home) ?? null } })],
     ['POST', '/api/import/linkedin/accept', async ({ body }) => {
-      const ids = await changeIds(body);
+      const request = asObject(await body());
+      const ids = changeIds(request);
+      // With role profiles the changes go to the role the editor shows, over the shared base.
+      const target = source.kind === 'role' ? roleSource(source.home, await requestedRole(request['role'])) : source;
       return serial(async () => {
-        const { file } = await readProfile();
-        const result = await acceptChanges(context.home, file, ids).catch(invalidProfile);
+        if (target.kind === 'file') await readProfile();
+        const result = await validated(() => acceptChanges(context.home, profileStore(target), ids));
         answered.clear();
         return { json: { applied: result.applied.map(({ id }) => id), stale: result.stale.map(({ id }) => id), proposal: await readProposal(context.home) ?? null } };
       });
     }],
     ['POST', '/api/import/linkedin/dismiss', async ({ body }) => {
-      const ids = await changeIds(body);
+      const ids = changeIds(asObject(await body()));
       return serial(async () => ({ json: { proposal: await settleChanges(context.home, ids) ?? null } }));
     }],
     ['PUT', '/api/answers', async ({ body }) => {
-      const given = asObject(asObject(await body())['answers']);
+      const request = asObject(await body());
+      const given = asObject(request['answers']);
       const bank = new Map<string, unknown>();
       for (const [name, value] of Object.entries(given)) {
         const key = normalizeQuestionKey(name);
@@ -346,7 +483,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         bank.set(key, parsed.data);
       }
       const answers = Object.fromEntries(bank);
-      return editAnswers(() => answers);
+      return editAnswers(() => answers, await answersRole(request['role']));
     }],
   ];
   return routes.map(([method, pattern, handler]) => ({ method, pattern, handler }));

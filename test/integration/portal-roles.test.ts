@@ -1,0 +1,151 @@
+/**
+ * The portal with role profiles in a real Chromium (R55): the Apply page (job URL + role dropdown pre-selected to the
+ * default), the profile editor per role and copying answers between roles. Runs go to a fake job runner: nothing
+ * reaches an ATS, and every value is synthetic.
+ */
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { Page } from 'playwright';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createLogger, memorySink } from '../../src/log/index.ts';
+import { JobRunner, startPortal, type Portal } from '../../src/portal/index.ts';
+import type { Spawner } from '../../src/portal/jobs.ts';
+import { profilesRoot, roleSource, setDefaultRole, splitProfile } from '../../src/profile/index.ts';
+import { writeNewLayer } from '../../src/profile/roles.ts';
+import { useFixtureBrowser } from '../support/browser.ts';
+import { fakeChild, seedHome, type Seeded } from '../unit/portal/helpers.ts';
+import { syntheticProfile } from '../unit/profile/fixture.ts';
+
+const { newPage } = useFixtureBrowser();
+
+let portal: Portal | undefined;
+let seeded: Seeded;
+afterEach(async () => {
+  await portal?.close();
+  portal = undefined;
+  await rm(seeded.home.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+const layer = (name: string, file = 'profile.json') => path.join(profilesRoot(seeded.home.root), name, file);
+const json = async (file: string) => JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+
+/** A base, the roles `lead` (the default) and `ic`, a portal over them with faked runs, and a signed-in page. */
+async function openPortal(): Promise<{ page: Page; spawner: ReturnType<typeof vi.fn<Spawner>>; children: ReturnType<typeof fakeChild>[]; errors: string[] }> {
+  seeded = await seedHome();
+  const root = seeded.home.root;
+  await writeNewLayer(path.join(profilesRoot(root), 'base'), splitProfile(syntheticProfile()).base, { 'veteran status': 'No' });
+  await writeNewLayer(path.join(profilesRoot(root), 'ic'), { title: 'Individual Contributor', location: 'Springfield' }, {});
+  await writeNewLayer(path.join(profilesRoot(root), 'lead'), { title: 'Engineering Lead', location: 'Shelbyville' }, { 'why this role': 'To lead' });
+  await setDefaultRole(root, 'lead');
+  const children: ReturnType<typeof fakeChild>[] = [];
+  const spawner = vi.fn<Spawner>(() => {
+    const child = fakeChild();
+    children.push(child);
+    return child.child;
+  });
+  portal = await startPortal({
+    home: seeded.home, profileSource: roleSource(root, 'lead'), mode: 'dry-run', headless: true,
+    runner: new JobRunner({ spawn: spawner }), logger: createLogger({ sink: memorySink() }),
+  });
+  const page = await newPage({ baseURL: portal.origin });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.goto(portal.url);
+  await page.getByText(/tracked application/).waitFor();
+  return { page, spawner, children, errors };
+}
+
+describe('the Apply page with role profiles [R55]', () => {
+  it('pre-selects the default role, and starts a dry run of the URL with the role chosen', async () => {
+    const { page, spawner, children, errors } = await openPortal();
+    await page.getByRole('link', { name: 'Apply' }).click();
+    const role = page.locator('#apply-role');
+    await expect.poll(() => role.locator('option').allTextContents()).toEqual(['Individual Contributor (ic)', 'Engineering Lead (lead)']);
+    expect(await role.inputValue()).toBe('lead');
+    expect(await page.locator('#dry-run').isVisible()).toBe(true);
+
+    await page.getByLabel('Job URL').fill('https://boards.jobhost.test/acme/jobs/7');
+    await page.getByRole('button', { name: 'Start dry run' }).click();
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started with the lead role profile. Follow it above; it stops at review.');
+    expect(spawner.mock.calls[0]![1].slice(-5)).toEqual(['https://boards.jobhost.test/acme/jobs/7', '--json', '--role', 'lead', '--headless']);
+    expect(spawner.mock.calls[0]![1]).not.toContain('submit');
+
+    // One run at a time.
+    await page.getByRole('button', { name: 'Start dry run' }).click();
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Another application is already running');
+    children[0]!.finish(0, '{"status":"review"}\n');
+    await expect.poll(() => page.locator('#job-status').textContent()).toBe('Application run finished for the new application: review');
+
+    await role.selectOption('ic');
+    await page.getByLabel('Job URL').fill('https://boards.jobhost.test/acme/jobs/8');
+    await page.getByRole('button', { name: 'Start dry run' }).click();
+    await expect.poll(() => spawner.mock.calls.length).toBe(2);
+    expect(spawner.mock.calls[1]![1].slice(-5)).toEqual(['https://boards.jobhost.test/acme/jobs/8', '--json', '--role', 'ic', '--headless']);
+    // Coming back keeps the choice.
+    await page.getByRole('link', { name: 'Applications' }).click();
+    await page.getByRole('link', { name: 'Apply' }).click();
+    await expect.poll(() => role.inputValue()).toBe('ic');
+    children[1]!.finish(0, '{"status":"review"}\n');
+    // The refused second start is the only failed request.
+    expect(errors).toEqual(['Failed to load resource: the server responded with a status of 409 (Conflict)']);
+  });
+});
+
+describe('the profile editor and answers per role [R55]', () => {
+  it('edits the chosen role over the shared base, and names the file of an invalid field', async () => {
+    const { page, errors } = await openPortal();
+    await page.getByRole('link', { name: 'Profile' }).click();
+    await page.locator('#field-person-firstName').waitFor();
+    expect(await page.locator('#profile-role').inputValue()).toBe('lead');
+    expect(await page.locator('#profile-shared').isVisible()).toBe(true);
+    await expect.poll(() => page.locator('#field-location').inputValue()).toBe('Shelbyville');
+    await page.locator('#profile-role').selectOption('ic');
+    await expect.poll(() => page.locator('#field-location').inputValue()).toBe('Springfield');
+
+    await page.locator('#field-location').fill('Capital City');
+    await page.locator('#field-pronouns').fill('they/them');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect.poll(() => page.locator('#profile-status').textContent()).toContain('Profile saved');
+    expect(await json(layer('ic'))).toMatchObject({ title: 'Individual Contributor', location: 'Capital City' });
+    expect((await json(layer('base')))['pronouns']).toBe('they/them');
+    expect((await json(layer('lead')))['location']).toBe('Shelbyville');
+
+    await page.locator('#field-contact-email').fill('not-an-email');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect.poll(() => page.locator('#profile-errors li').allTextContents()).toEqual(['base/profile.json contact.email: expected an email address']);
+    // The refused save is the only failed request.
+    expect(errors).toEqual(['Failed to load resource: the server responded with a status of 400 (Bad Request)']);
+  });
+
+  it('shows where each answer is kept and copies one to another role', async () => {
+    const { page, errors } = await openPortal();
+    await page.getByRole('link', { name: 'Answers' }).click();
+    const lead = page.locator('li.answer[data-key="why this role"]');
+    await lead.waitFor();
+    expect(await page.locator('#answers-role').inputValue()).toBe('lead');
+    expect(await lead.locator('.scope').textContent()).toBe('This role only');
+    expect(await page.locator('li.answer[data-key="veteran status"] .scope').textContent()).toBe('Shared by every role');
+    await lead.locator('.copy-to').selectOption('ic');
+    await lead.getByRole('button', { name: 'Copy to role' }).click();
+    await expect.poll(() => page.locator('#answers-status').textContent()).toBe('Answer copied to ic.');
+    expect(await json(layer('ic', 'answers.json'))).toEqual({ 'why this role': 'To lead' });
+
+    await page.locator('#answers-role').selectOption('ic');
+    await expect.poll(() => page.locator('li.answer').count()).toBe(2);
+    await page.locator('#new-answer-key').fill('Years of Go');
+    await page.locator('#new-answer-value').fill('5');
+    await page.getByRole('button', { name: 'Add answer' }).click();
+    await expect.poll(() => page.locator('#answers-status').textContent()).toBe('Answer saved.');
+    expect((await json(layer('ic', 'answers.json')))['years of go']).toBe('5');
+    await page.locator('li.answer[data-key="years of go"]').getByRole('button', { name: 'Delete' }).click();
+    await expect.poll(() => page.locator('#answers-status').textContent()).toBe('Answer deleted.');
+    expect(await json(layer('ic', 'answers.json'))).not.toHaveProperty('years of go');
+    expect(await json(layer('lead', 'answers.json'))).toEqual({ 'why this role': 'To lead' });
+    await writeFile(layer('ic'), '{ broken');
+    await page.locator('#answers-role').selectOption('lead');
+    await page.locator('#answers-role').selectOption('ic');
+    await expect.poll(() => page.locator('#answers-status').textContent()).toBe('Invalid profile');
+    expect(errors.filter((error) => !error.includes('400'))).toEqual([]);
+  });
+});

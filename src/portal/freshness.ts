@@ -1,4 +1,4 @@
-import { applicationProfileFingerprint, loadProfile } from '../profile/index.ts';
+import { applicationProfileFingerprint, loadFromSource, type ProfileSource } from '../profile/index.ts';
 import type { ApplicationState } from '../state/index.ts';
 import { BEFORE_SUBMIT, type Status } from '../tracker/index.ts';
 
@@ -9,9 +9,9 @@ export const isOpen = (status: Status): boolean => (BEFORE_SUBMIT as readonly St
  * The fingerprint an application filled now would carry (profile and résumé), or `undefined` when the profile or
  * the résumé cannot be read: then nothing is flagged, rather than everything.
  */
-export async function currentFingerprint(profilePath: string): Promise<string | undefined> {
+export async function currentFingerprint(source: ProfileSource): Promise<string | undefined> {
   try {
-    return await applicationProfileFingerprint(await loadProfile(profilePath));
+    return await applicationProfileFingerprint(await loadFromSource(source));
   } catch {
     return undefined;
   }

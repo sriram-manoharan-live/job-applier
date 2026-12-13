@@ -48,3 +48,35 @@ export function say(node, message, error = false) {
   node.textContent = message;
   node.classList.toggle('error', error);
 }
+
+/**
+ * A role profile picker (R55), hidden while the portal runs with one profile file. `load` fills it from
+ * GET /api/roles, keeping the current choice, else the portal's default role.
+ * @param {string} id @param {string} label @param {(role: string) => void} [onChange]
+ */
+export function rolePicker(id, label, onChange) {
+  const select = el('select', { id });
+  const node = el('div', { class: 'field role-picker', hidden: true }, el('label', { for: id, text: label }), select);
+  if (onChange) select.addEventListener('change', () => onChange(select.value));
+  let roles = [];
+  return {
+    node,
+    select,
+    /** The chosen role, or undefined without role profiles. */
+    get value() { return node.hidden ? undefined : select.value; },
+    /** The other roles, for copying to. */
+    others: () => roles.filter(({ slug }) => slug !== select.value),
+    async load() {
+      const data = await request('GET', '/api/roles');
+      roles = data.roles;
+      node.hidden = !data.layered;
+      const chosen = select.value || data.defaultRole;
+      select.replaceChildren(...roles.map(({ slug, title }) => el('option', { value: slug, text: title === slug ? slug : `${title} (${slug})` })));
+      select.value = roles.some(({ slug }) => slug === chosen) ? chosen : data.defaultRole ?? '';
+      return data;
+    },
+  };
+}
+
+/** `path` with `?role=` when a role is chosen. */
+export const withRole = (path, role) => role ? `${path}?role=${encodeURIComponent(role)}` : path;

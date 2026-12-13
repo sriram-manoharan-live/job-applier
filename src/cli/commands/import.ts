@@ -1,5 +1,6 @@
 import { acceptChanges, importLinkedIn, pruneImports, type Change } from '../../importer/index.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../../home/layout.ts';
+import { profileStore } from '../../profile/index.ts';
 import { createLineAsker, plain } from '../prompt.ts';
 import type { CommandHandler, CommandIo, CommandOutcome } from './types.ts';
 
@@ -44,14 +45,14 @@ async function askEach(changes: readonly Change[], io: CommandIo): Promise<Set<s
 }
 
 export function createImportCommand({ home = () => ensureHome(resolveHomeRoot()), now }: ImportCommandDeps = {}): CommandHandler {
-  return async ({ args, options, profilePath, io }): Promise<CommandOutcome> => {
+  return async ({ args, options, profileSource, io }): Promise<CommandOutcome> => {
     const paths = await home();
     if (args[0] === 'prune') {
       const removed = await pruneImports(paths);
       return { kind: 'review', step: 'import-prune', message: `Removed ${removed} item(s) from ${paths.root}/imports. The export itself was never changed.` };
     }
     const { proposal, imported, copy } = await importLinkedIn({
-      home: paths, profilePath, source: args[1]!, copy: options['copy'] === true, applications: options['no-applications'] !== true,
+      home: paths, profile: profileStore(profileSource), source: args[1]!, copy: options['copy'] === true, applications: options['no-applications'] !== true,
       ...(now && { now }),
     });
     const { changes } = proposal;
@@ -62,7 +63,7 @@ export function createImportCommand({ home = () => ensureHome(resolveHomeRoot())
       io.output.write(`Proposed profile changes:\n${changes.map((change, index) => `${index + 1}. [${change.id}] ${plain(change.label)}\n`).join('')}`);
     }
     const ids = requested ?? (io.isTTY && changes.length ? await askEach(changes, io) : new Set<string>());
-    const { applied, stale } = ids.size ? await acceptChanges(paths, profilePath, ids) : { applied: [], stale: [] };
+    const { applied, stale } = ids.size ? await acceptChanges(paths, profileStore(profileSource), ids) : { applied: [], stale: [] };
     const waiting = changes.filter(({ id }) => !ids.has(id));
     const { found, missing } = proposal.files;
     return {

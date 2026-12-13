@@ -9,6 +9,7 @@ export function createRunCommand(until: Stage, deps: Partial<EngineDeps> = {}): 
     return run(context.args[0]!, {
       until,
       mode: context.mode,
+      role: context.role,
       headless: context.options['headless'] === true,
       profile: context.profile,
       io: context.io,

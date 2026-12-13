@@ -2,7 +2,8 @@
  * The portal board in a real Chromium, against a real portal on a seeded temp home (R38). Nothing reaches an ATS:
  * resume goes to a fake job runner, and every application is synthetic.
  */
-import { rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { fileSource } from '../../src/profile/index.ts';
 import path from 'node:path';
 import type { Page } from 'playwright';
 import { afterAll, afterEach, describe, expect, it, vi, type RunnerTask } from 'vitest';
@@ -79,14 +80,14 @@ async function openBoard(options: { runner?: JobRunner; before?: (page: Page) =>
   const ids = { questions: seeded.appId, ready: ready.appId, submitted: 'b'.repeat(64), rejected: 'c'.repeat(64), hostile: 'd'.repeat(64) };
   const applications: TrackerEntry[] = [
     entry(ids.questions, {
-      company: 'Acme Robotics', title: 'Platform Engineer', status: 'needs-input', jobUrl: 'https://boards.jobhost.test/acme/jobs/42',
+      company: 'Acme Robotics', title: 'Platform Engineer', status: 'needs-input', jobUrl: 'https://boards.jobhost.test/acme/jobs/42', role: 'lead',
       updatedAt: '2026-12-05T10:00:00.000Z',
       events: [
         event('created', '2026-12-01T09:00:00.000Z', 'cli', 'draft'),
         event('needs-input', '2026-12-05T10:00:00.000Z', 'cli', 'needs-input'),
       ],
     }),
-    entry(ids.ready, { ats: 'ashby', company: 'Globex', title: 'Data Engineer', status: 'at-review', updatedAt: '2026-12-04T10:00:00.000Z' }),
+    entry(ids.ready, { ats: 'ashby', company: 'Globex', title: 'Data Engineer', status: 'at-review', updatedAt: '2026-12-04T10:00:00.000Z', role: 'ic' }),
     entry(ids.submitted, {
       ats: 'workday', company: 'Initech', title: null, status: 'submitted', jobUrl: 'https://initech.wd1.test/job/9',
       updatedAt: '2026-12-06T10:00:00.000Z',
@@ -102,7 +103,7 @@ async function openBoard(options: { runner?: JobRunner; before?: (page: Page) =>
   ];
   await writeFileAtomic(path.join(seeded.home.root, 'tracker.json'), JSON.stringify({ schemaVersion: 1, applications }));
   const portal = await startPortal({
-    home: seeded.home, profilePath: seeded.profilePath, mode: 'dry-run', ...(options.runner && { runner: options.runner }),
+    home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: 'dry-run', ...(options.runner && { runner: options.runner }),
     logger: { info: () => undefined } as never,
   });
   const page = await newPage();
@@ -170,7 +171,7 @@ describe('portal board', () => {
     const rows = page.locator('#table tbody tr');
     expect(await rows.count()).toBe(2);
     expect(await rows.first().locator('th').textContent()).toBe('Acme Robotics');
-    expect(await rows.first().locator('td').allTextContents()).toEqual(['Platform Engineer', 'greenhouse', 'Needs inputNeeds input', '2026-12-05 10:00']);
+    expect(await rows.first().locator('td').allTextContents()).toEqual(['Platform Engineer', 'greenhouse', 'lead', 'Needs inputNeeds input', '2026-12-05 10:00']);
     await page.getByRole('button', { name: 'Clear filters' }).click();
     expect(await rows.count()).toBe(5);
     expect(await page.locator('#table tbody tr th').allTextContents()).toContain(HOSTILE);
@@ -300,6 +301,56 @@ describe('portal board', () => {
     await page.getByRole('button', { name: 'Confirm withdraw' }).click();
     await expect.poll(() => page.getByText('No actions: this application is closed.').count()).toBe(1);
     expect(await page.locator('#resume').count()).toBe(0);
+  });
+
+  it('shows each application\'s role and filters by it [R55]', async () => {
+    const { page, ...board } = await openBoard();
+    await page.locator('.card').first().waitFor();
+    expect(await page.locator('#role-filter option').allTextContents()).toEqual(['All', 'ic', 'lead']);
+    await page.locator('#role-filter').selectOption('ic');
+    expect(await page.locator('.card .company').allTextContents()).toEqual(['Globex']);
+    expect(await page.locator('.card .role').allTextContents()).toEqual(['Role: ic']);
+    expect(await page.locator('#summary').textContent()).toBe('1 of 5 tracked applications shown');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    expect(await page.locator('.card').count()).toBe(5);
+    await page.goto(`${board.portal.origin}/#/applications/${board.questions}`);
+    await expect.poll(() => page.locator('.facts').textContent()).toContain('Role: lead');
+  });
+
+  it('starts a dry run of a job URL from the Apply page with the one profile file [R55]', async () => {
+    const child = fakeChild();
+    const spawn = vi.fn<Spawner>(() => child.child as never);
+    const board = await openBoard({ runner: new JobRunner({ spawn }) });
+    const { page } = board;
+    await page.locator('.card').first().waitFor();
+    await page.getByRole('link', { name: 'Apply' }).click();
+    await page.waitForURL(/#apply$/);
+    await expect.poll(() => page.locator('#view-apply').isVisible()).toBe(true);
+    expect(await page.locator('#board').isHidden()).toBe(true);
+    // One profile file: there is no role to choose.
+    expect(await page.locator('#apply-role').isHidden()).toBe(true);
+    await page.getByLabel('Job URL').fill('javascript:alert(1)');
+    await page.getByRole('button', { name: 'Start dry run' }).click();
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe("Enter the job's http(s) address");
+    expect(spawn).not.toHaveBeenCalled();
+
+    await page.getByLabel('Job URL').fill('https://boards.jobhost.test/acme/jobs/77');
+    await page.getByRole('button', { name: 'Start dry run' }).click();
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started. Follow it above; it stops at review.');
+    expect(spawn.mock.calls[0]![1].slice(-4)).toEqual(['https://boards.jobhost.test/acme/jobs/77', '--json', '--profile', board.seeded.profilePath]);
+    await expect.poll(() => page.locator('#job-status').textContent()).toBe('Application run running for the new application…');
+    // The run adds an application; once it ends the board shows it.
+    const tracker = new Tracker(board.seeded.home);
+    const added = 'e'.repeat(64);
+    const file = path.join(board.seeded.home.root, 'tracker.json');
+    const current = JSON.parse(await readFile(file, 'utf8')) as { schemaVersion: 1; applications: TrackerEntry[] };
+    current.applications.push(entry(added, { company: 'Hooli', status: 'at-review', role: undefined, updatedAt: '2026-12-07T10:00:00.000Z' }));
+    await writeFileAtomic(file, JSON.stringify(current));
+    child.finish(0, `{"status":"review","appId":"${added}"}\n`);
+    await expect.poll(() => page.locator('#job-status').textContent()).toBe('Application run finished for eeeeeeee: review');
+    await page.getByRole('link', { name: 'Applications' }).click();
+    await expect.poll(() => page.locator('#summary').textContent()).toBe('6 tracked applications');
+    expect((await tracker.get(added)).company).toBe('Hooli');
   });
 
   it('resumes through the job runner, and says why when it cannot', async () => {

@@ -20,6 +20,7 @@ export interface CliResult {
   mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
   tracked?: Omit<TrackerEntry, 'events'>[];
   trackedApplication?: TrackerEntry;
+  roles?: { slug: string; title: string; default: boolean }[];
   mailSync?: SyncReport;
   inbox?: InboxItem[];
 }

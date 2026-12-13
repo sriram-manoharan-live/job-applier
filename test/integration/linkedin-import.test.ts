@@ -7,6 +7,7 @@ import { commandRegistry } from '../../src/cli/commands/index.ts';
 import { createImportCommand } from '../../src/cli/commands/import.ts';
 import { main } from '../../src/cli/main.ts';
 import { createLogger, memorySink } from '../../src/log/index.ts';
+import { fileSource } from '../../src/profile/index.ts';
 import { JobRunner, startPortal, type Portal } from '../../src/portal/index.ts';
 import { useFixtureBrowser } from '../support/browser.ts';
 import { zipOfDirectory } from '../support/zip.ts';
@@ -44,7 +45,7 @@ async function importExport(...extra: string[]) {
 async function openPortal() {
   const child = fakeChild();
   portal = await startPortal({
-    home: seeded.home, profilePath: seeded.profilePath, mode: 'dry-run', headless: true,
+    home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: 'dry-run', headless: true,
     runner: new JobRunner({ spawn: () => child.child }), logger: createLogger({ sink: memorySink() }),
   });
   const page = await newPage({ baseURL: portal.origin });

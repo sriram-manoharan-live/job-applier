@@ -9,6 +9,8 @@ export interface Summary {
   title: string | null;
   jobUrl: string | null;
   status: string;
+  /** The role profile the application was filled with (R55), or null. */
+  role?: string | null;
   /** Open and filled from an older profile (the portal marks it for a re-fill). */
   profileChanged?: boolean;
   createdAt: string;
@@ -47,10 +49,12 @@ export interface Filters {
   statuses: readonly string[];
   /** An ATS to show; empty means all. */
   ats: string;
+  /** A role to show; empty means all. */
+  role: string;
   text: string;
 }
 
-export const NO_FILTERS: Filters = { statuses: [], ats: '', text: '' };
+export const NO_FILTERS: Filters = { statuses: [], ats: '', role: '', text: '' };
 
 export interface Column {
   status: string;
@@ -94,13 +98,14 @@ export const sourceLabel = (source: string): string => own(SOURCES, source) ?? s
 /** Newest first; equal times keep their order. */
 const byUpdated = (a: Summary, b: Summary): number => b.updatedAt.localeCompare(a.updatedAt);
 
-/** Whether an application passes every filter. Text matches company, title or ATS, ignoring case. */
+/** Whether an application passes every filter. Text matches company, title, ATS or role, ignoring case. */
 export function matches(application: Summary, filters: Filters): boolean {
   if (filters.statuses.length && !filters.statuses.includes(application.status)) return false;
   if (filters.ats && application.ats !== filters.ats) return false;
+  if (filters.role && application.role !== filters.role) return false;
   const text = filters.text.trim().toLowerCase();
   if (!text) return true;
-  return [application.company, application.title ?? '', application.ats].some((field) => field.toLowerCase().includes(text));
+  return [application.company, application.title ?? '', application.ats, application.role ?? ''].some((field) => field.toLowerCase().includes(text));
 }
 
 export const filterApplications = (applications: readonly Summary[], filters: Filters): Summary[] =>
@@ -123,6 +128,10 @@ export function statusCounts(applications: readonly Summary[], statuses: readonl
 /** The ATS names present, sorted, for the ATS filter. */
 export const atsOptions = (applications: readonly Summary[]): string[] =>
   [...new Set(applications.map(({ ats }) => ats))].sort();
+
+/** The roles present, sorted, for the role filter. */
+export const roleOptions = (applications: readonly Summary[]): string[] =>
+  [...new Set(applications.flatMap(({ role }) => role ? [role] : []))].sort();
 
 /** What a card flags: the candidate has to answer something, or the run is stuck. */
 export function badgesFor(application: Pick<Summary, 'status'>): Badge[] {
