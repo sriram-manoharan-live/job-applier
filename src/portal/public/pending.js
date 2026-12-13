@@ -1,0 +1,87 @@
+// An application's pending questions (answered here, saved to the answers bank), the Re-fill control shown after a
+// profile change, and the live status of the one job that may run at a time (R19).
+import { el, request, say } from './api.js';
+
+const POLL_MS = 1000;
+
+/** One input per pending question, by its type; `read()` gives the answer, or undefined when left empty. */
+function questionInput(question, index) {
+  const id = `question-${index}`;
+  const label = el('label', { for: id, text: `${question.label}${question.required ? ' *' : ''}` });
+  const options = question.options ?? [];
+  if (options.length && (question.type === 'multiselect' || question.type === 'checkbox')) {
+    const control = el('fieldset', { id, class: 'choices' }, el('legend', { text: question.label }));
+    const boxes = options.map((option, n) => {
+      const box = el('input', { type: 'checkbox', id: `${id}-${n}`, value: option });
+      control.append(el('div', { class: 'field check' }, el('label', { for: `${id}-${n}`, text: option }), box));
+      return box;
+    });
+    const read = () => {
+      const chosen = boxes.filter((box) => box.checked).map((box) => box.value);
+      return chosen.length ? chosen : undefined;
+    };
+    return { node: control, read };
+  }
+  let control;
+  if (options.length) {
+    control = el('select', { id }, el('option', { value: '', text: 'Choose…' }), ...options.map((option) => el('option', { value: option, text: option })));
+  } else if (question.type === 'checkbox') {
+    control = el('select', { id }, el('option', { value: '', text: 'Choose…' }), el('option', { value: 'yes', text: 'Yes' }), el('option', { value: 'no', text: 'No' }));
+  } else if (question.type === 'textarea') {
+    control = el('textarea', { id, rows: '3' });
+  } else {
+    control = el('input', { id, type: question.type === 'date' ? 'date' : 'text', autocomplete: 'off' });
+    if (question.type === 'file') control.setAttribute('placeholder', 'Absolute path to the file');
+  }
+  const read = () => (control.value.trim() ? control.value : undefined);
+  return { node: el('div', { class: 'field' }, label, control), read };
+}
+
+/**
+ * The form that answers an application's pending questions. "Save answers" stores them in the answers bank;
+ * "Save answers and resume" does that and then calls `resume()`.
+ */
+export function questionsForm(appId, questions, resume) {
+  const inputs = questions.map(questionInput);
+  const status = el('p', { id: 'answers-result', role: 'status' });
+  const save = el('button', { type: 'button', id: 'save-answers', text: 'Save answers' });
+  const saveAndResume = el('button', { type: 'submit', id: 'answers-resume', text: 'Save answers and resume' });
+  const form = el('form', { id: 'pending-questions' }, ...inputs.map(({ node }) => node), save, saveAndResume, status);
+  const saveAnswers = async () => {
+    const given = Object.fromEntries(questions
+      .map((question, index) => [question.key, inputs[index].read()])
+      .filter(([, value]) => value !== undefined));
+    if (!Object.keys(given).length) return;
+    await request('POST', `/api/applications/${appId}/answers`, { answers: given });
+    say(status, 'Answers saved to the answers bank.');
+  };
+  save.addEventListener('click', () => { saveAnswers().catch((error) => say(status, error.message, true)); });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    saveAnswers().then(resume).catch((error) => say(status, error.message, true));
+  });
+  return form;
+}
+
+function describeJob(current) {
+  const what = current.kind === 'refill' ? 'Re-fill' : 'Resume';
+  if (current.state === 'running') return `${what} running for ${current.appId.slice(0, 8)}…`;
+  return `${what} finished for ${current.appId.slice(0, 8)}: ${current.status ?? `exit code ${current.exitCode}`}`;
+}
+
+/** Shows the running job's status in `node`, polling until it ends. Shows a job started before the page was opened. */
+export async function followJob(node) {
+  try {
+    for (;;) {
+      const { job } = await request('GET', '/api/jobs/current');
+      say(node, job ? describeJob(job) : '');
+      if (!job || job.state !== 'running') return;
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
+  } catch (error) {
+    say(node, error.message, true);
+  }
+}
+
+/** Starts the re-fill of an application from the current profile. */
+export const refill = (appId) => request('POST', `/api/applications/${appId}/refill`);

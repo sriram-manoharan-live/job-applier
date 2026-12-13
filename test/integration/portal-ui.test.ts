@@ -34,7 +34,7 @@ afterEach(async () => {
   await portal?.close();
   portal = undefined;
   vi.unstubAllEnvs();
-  await rm(seeded.home.root, { recursive: true, force: true });
+  await rm(seeded.home.root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 const onDisk = async () => JSON.parse(await readFile(seeded.profilePath, 'utf8')) as Record<string, any>;
@@ -61,6 +61,12 @@ async function openPortal(options: {
   await page.getByText(/tracked application/).waitFor();
   return { page, child, spawner, log, errors };
 }
+
+/** Opens an application's detail the way a link does: by the page's address. */
+const openApplication = async (page: Page, appId: string) => {
+  await page.evaluate(`location.hash = '#/applications/${appId}'`);
+  await page.locator('#detail-heading').waitFor();
+};
 
 const openProfile = async (page: Page) => {
   await page.getByRole('link', { name: 'Profile' }).click();
@@ -201,16 +207,16 @@ describe('the answers bank', () => {
 
     // "Asked by" opens the application.
     await page.locator('.answer[data-key="willing to relocate"] .used-by button').click();
-    await page.locator('#pending-questions').waitFor();
-    expect(page.url()).toMatch(/#applications$/);
+    await page.locator('#detail-heading').waitFor();
+    expect(page.url()).toMatch(/#\/applications\/\w+$/);
   });
 });
 
 describe('profile changed since fill', () => {
   it('flags an open application filled from an older profile and re-fills it with one click', async () => {
     const { page, child, spawner } = await openPortal({ resume: true, questions: QUESTIONS });
-    await page.locator('#applications .badge').getByText('profile changed since fill').waitFor();
-    await page.locator(`#applications button[data-app="${seeded.appId}"]`).click();
+    await page.locator('#board .badge-profile-changed').getByText('Profile changed since fill').waitFor();
+    await openApplication(page, seeded.appId);
     await page.locator('#refill').waitFor();
     // A resume would be refused for a stale fill, so only the re-fill is offered.
     expect(await page.locator('#resume, #pending-questions').count()).toBe(0);
@@ -225,9 +231,9 @@ describe('profile changed since fill', () => {
     const { page } = await openPortal({ resume: true });
     await new Tracker(seeded.home).mark(seeded.appId, 'submitted', { source: 'cli' });
     await page.reload();
-    await page.locator(`#applications button[data-app="${seeded.appId}"]`).click();
-    await page.getByText('Status: submitted').waitFor();
-    expect(await page.locator('#applications .badge').count()).toBe(0);
+    await openApplication(page, seeded.appId);
+    await page.getByText(/Status: Submitted/).waitFor();
+    expect(await page.locator('.badge-profile-changed').count()).toBe(0);
     expect(await page.locator('#refill').count()).toBe(0);
   });
 });
@@ -276,19 +282,20 @@ describe('pending questions and Resume against the fixture ATS', () => {
     portal = await startPortal({ home: seeded.home, profilePath: seeded.profilePath, mode: 'dry-run', headless: true, runner, logger: createLogger({ sink: log }) });
     const page = await newPage({ baseURL: portal.origin });
     await page.goto(portal.url);
-    await page.locator(`#applications button[data-app="${appId}"]`).click();
+    await page.getByText(/tracked application/).waitFor();
+    await openApplication(page, appId);
     const form = page.locator('#pending-questions');
     await form.waitFor();
     await form.getByLabel('How did you hear about us? *').selectOption('Referral');
     // Resume refuses while a required question is unanswered.
-    await page.getByRole('button', { name: 'Save answers and resume' }).click();
+    await page.locator('#answers-resume').click();
     await expect.poll(() => page.locator('#answers-result').textContent()).toMatch(/preferred work arrangement/i);
     await form.getByLabel('Preferred work arrangement *').selectOption('Hybrid');
-    await page.getByRole('button', { name: 'Save answers and resume' }).click();
+    await page.locator('#answers-resume').click();
     await expect.poll(() => page.locator('#job-status').textContent(), { timeout: 30_000 }).toMatch(/^Resume (running|finished) for/);
     await expect.poll(() => page.locator('#job-status').textContent(), { timeout: 150_000 })
       .toBe(`Resume finished for ${appId.slice(0, 8)}: review`);
-    await page.getByText('Status: at-review').waitFor();
+    await page.getByText(/Status: At review/).waitFor();
     expect(await page.locator('#pending-questions').count()).toBe(0);
 
     expect((await new Tracker(seeded.home).get(appId)).status).toBe('at-review');

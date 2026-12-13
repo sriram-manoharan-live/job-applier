@@ -26,7 +26,7 @@ function valueInput(value, id) {
 export function answersBank(root, hooks) {
   let answers = {};
   let usedBy = {};
-  const search = el('input', { id: 'answers-search', type: 'search', placeholder: 'Search questions and answers', 'aria-label': 'Search answers' });
+  const search = el('input', { id: 'answers-search', type: 'search', placeholder: 'Find a question or answer', 'aria-label': 'Find in answers' });
   const status = el('p', { id: 'answers-status', role: 'status' });
   const list = el('ul', { id: 'answers-list' });
   const newKey = el('input', { id: 'new-answer-key', type: 'text', placeholder: 'Question', 'aria-label': 'New question', autocomplete: 'off' });
