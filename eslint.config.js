@@ -21,6 +21,11 @@ export default tseslint.config(
     languageOptions: { globals: { window: 'readonly', document: 'readonly' } },
   },
   {
+    // The portal page's script runs in the browser as a module.
+    files: ['src/portal/public/*.js'],
+    languageOptions: { globals: { document: 'readonly', fetch: 'readonly' } },
+  },
+  {
     // Fixture shims are classic browser scripts.
     files: ['test/fixtures/**/*.js'],
     languageOptions: {
