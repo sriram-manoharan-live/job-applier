@@ -30,7 +30,7 @@ backup, the "profile changed since fill" flag + re-fill, and the tests.
   flagged nor changed. `GET /api/applications` and `/:id` gain `profileChanged: boolean` (an unreadable profile or
   résumé → `false` plus a `profileError` flag, never a 500 with a path).
 - **Re-fill** — `POST /api/applications/:id/refill` → 409 unless flagged open (not finished, status before submit),
-  409 while a job runs; starts `apply <appId> --json …runArgs` through the `JobRunner` (the non-resume path already
+  409 while a job runs; starts `apply <stored applyUrl> --json …runArgs` through the `JobRunner` (the non-resume path already
   restarts a stored appId with the current profile and stops at review — never submits). `202 { job }`.
 - **Live job status** — the UI polls `GET /api/jobs/current` every second while a job is `running` (no SSE: keeps
   the server simple; CSP `connect-src 'self'` covers it), then reloads the application. The job object gains

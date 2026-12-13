@@ -89,11 +89,11 @@ export function profileEditor(root, hooks) {
     for (const node of form.querySelectorAll('[aria-invalid]')) node.removeAttribute('aria-invalid');
   }
 
-  function showIssues(issues) {
+  function showIssues(issues, submitted) {
     const list = el('ul');
     for (const issue of issues) {
       list.append(el('li', { text: `${issue.path}: ${issue.message}` }));
-      const name = issueField(issue.path);
+      const name = issueField(issue.path, submitted);
       const control = name && form.querySelector(`#${inputId(name)}`);
       if (!control) continue;
       control.setAttribute('aria-invalid', 'true');
@@ -114,13 +114,14 @@ export function profileEditor(root, hooks) {
     event.preventDefault();
     clearIssues();
     say(status, 'Saving…');
-    const profile = toProfile(collect(), base);
+    const submitted = collect();
+    const profile = toProfile(submitted, base);
     request('PUT', '/api/profile', { profile }).then((saved) => {
       show(saved.profile);
       say(status, 'Profile saved. The previous version was kept as a backup.');
       hooks.onSaved();
     }, (error) => {
-      if (error.issues?.length) showIssues(error.issues);
+      if (error.issues?.length) showIssues(error.issues, submitted);
       say(status, error.message, true);
     });
   });
@@ -128,8 +129,11 @@ export function profileEditor(root, hooks) {
   dummy.addEventListener('click', () => {
     clearIssues();
     request('GET', '/api/profile/dummy').then(({ profile }) => {
-      // The stored profile's answers stay: the dummy only replaces what the form shows.
-      show({ ...profile, answers: base.answers ?? {} }, false);
+      // Only what the dummy sets is replaced: the stored answers, résumé path and other keys the form does not show stay.
+      show({
+        ...base, ...profile, answers: base.answers ?? {},
+        workAuthorization: { ...base.workAuthorization, ...profile.workAuthorization },
+      }, false);
       say(status, 'Dummy profile loaded into the form. Nothing is saved until you press Save profile.');
     }, (error) => say(status, error.message, true));
   });

@@ -98,7 +98,7 @@ export function answersBank(root, hooks) {
   search.addEventListener('input', render);
   add.addEventListener('submit', (event) => {
     event.preventDefault();
-    void edit({ key: newKey.value, value: newValue.value }, () => {
+    void edit({ key: newKey.value, value: newValue.value, create: true }, () => {
       newKey.value = '';
       newValue.value = '';
     });

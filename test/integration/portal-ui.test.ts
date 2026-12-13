@@ -40,8 +40,11 @@ afterEach(async () => {
 const onDisk = async () => JSON.parse(await readFile(seeded.profilePath, 'utf8')) as Record<string, any>;
 
 /** The portal over a seeded home, its runs faked; the page signed in through the one-time link. */
-async function openPortal(options: { questions?: typeof QUESTIONS; resume?: boolean; runner?: JobRunner } = {}) {
+async function openPortal(options: {
+  questions?: typeof QUESTIONS; resume?: boolean; runner?: JobRunner; profile?: Record<string, unknown>;
+} = {}) {
   seeded = await seedHome(options.questions);
+  if (options.profile) await writeFile(seeded.profilePath, JSON.stringify(options.profile), { mode: 0o600 });
   if (options.resume) await writeFile(path.join(seeded.home.root, 'resume.pdf'), '%PDF-1.4 fake', { mode: 0o600 });
   const child = fakeChild();
   const spawner = vi.fn<Spawner>(() => child.child);
@@ -120,8 +123,25 @@ describe('the profile editor', () => {
     expect((await onDisk())['contact']['email']).toBe('taylor@example.org');
   });
 
-  it('loads the dummy profile into the form behind a DRY-RUN banner, saving it only on Save', async () => {
+  it('marks the form row a server error belongs to when an earlier row was removed', async () => {
     const { page } = await openPortal();
+    await openProfile(page);
+    await page.getByRole('button', { name: 'Add experience' }).click();
+    await page.getByRole('button', { name: 'Add experience' }).click();
+    await page.locator('#field-experience-1-title').fill('Lead');
+    await page.locator('#field-experience-1-start').fill('2021');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    // Row 0 is blank and left out, so the server's experience[0] is the form's row 1.
+    await page.locator('#profile-errors').getByText('experience[0].company: required').waitFor();
+    expect(await page.locator('#field-experience-1-company').getAttribute('aria-invalid')).toBe('true');
+    expect(await page.locator('#field-experience-0-company').getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('loads the dummy profile into the form behind a DRY-RUN banner, saving it only on Save', async () => {
+    const stored = syntheticProfile({
+      resume: 'cv/taylor.pdf', workAuthorization: { authorizedUS: false, requiresSponsorship: true, authorizedUK: 'no' },
+    });
+    const { page } = await openPortal({ profile: stored });
     const banner = page.locator('#dry-run');
     await expect.poll(() => banner.textContent()).toBe('DRY-RUN: nothing will be submitted.');
     await openProfile(page);
@@ -129,11 +149,15 @@ describe('the profile editor', () => {
     await expect.poll(() => page.locator('#field-person-firstName').inputValue()).toBe('Dummy');
     // The banner follows the stored profile: a dummy only in the form changes nothing yet.
     expect(await banner.textContent()).toBe('DRY-RUN: nothing will be submitted.');
-    expect(await onDisk()).toEqual(syntheticProfile());
+    expect(await onDisk()).toEqual(stored);
     await page.getByRole('button', { name: 'Save profile' }).click();
     await page.getByText('Profile saved.').waitFor();
     await expect.poll(() => banner.textContent()).toBe('DRY-RUN: the dummy profile is loaded; nothing will be submitted.');
-    expect(await onDisk()).toMatchObject({ dummy: true, person: { firstName: 'Dummy' } });
+    // What the form does not show (the résumé path, other countries' work authorization) is kept.
+    expect(await onDisk()).toMatchObject({
+      dummy: true, person: { firstName: 'Dummy' }, resume: 'cv/taylor.pdf',
+      workAuthorization: { authorizedUS: true, requiresSponsorship: false, authorizedUK: 'no' },
+    });
   });
 });
 
@@ -192,7 +216,7 @@ describe('profile changed since fill', () => {
     expect(await page.locator('#resume, #pending-questions').count()).toBe(0);
     await page.getByRole('button', { name: 'Re-fill from the current profile' }).click();
     await expect.poll(() => page.locator('#job-status').textContent()).toMatch(/^Re-fill running for/);
-    expect(spawner.mock.calls[0]![1]).toEqual(expect.arrayContaining([seeded.appId, '--json', '--headless']));
+    expect(spawner.mock.calls[0]![1]).toEqual(expect.arrayContaining([(await seeded.store.load(seeded.appId))!.target.applyUrl, '--json', '--headless']));
     child.finish(0, '{"status":"review"}\n');
     await expect.poll(() => page.locator('#job-status').textContent(), { timeout: 10_000 }).toMatch(/^Re-fill finished for \w+: review$/);
   });

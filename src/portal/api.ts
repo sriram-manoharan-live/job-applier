@@ -247,8 +247,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         throw new HttpError(409, 'Only an open application filled from an older profile can be filled again');
       }
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
-      // `apply <appId>` restarts the stored application from the current profile and stops at review: it never submits.
-      const args = [application.appId, '--json', ...context.runArgs];
+      // `apply <stored URL>` resolves to the same appId and restarts it from the current profile; it stops at review
+      // and never submits. The CLI takes only a URL there, not an appId.
+      const args = [state!.target.applyUrl, '--json', ...context.runArgs];
       return { status: 202, json: { job: runner.start(application.appId, args, undefined, 'refill') } };
     }],
     ['GET', '/api/jobs/current', async () => ({ json: { job: runner.current ?? null } })],
@@ -259,9 +260,13 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       const given = asObject(asObject(await body())['profile']);
       return serial(async () => {
         // The answers bank is the stored one: the page's copy may predate answers saved since (a resume, the bank).
-        const { file, raw } = await readProfile();
-        const profile = { ...given, answers: raw['answers'] };
-        await saveProfile(file, profile);
+        // A stored file that is not JSON has no bank to keep: the given profile replaces it (the damaged one is the .bak).
+        const stored = await readProfile().catch((error: unknown) => {
+          if (error instanceof HttpError) return undefined;
+          throw error;
+        });
+        const profile = stored ? { ...given, answers: stored.raw['answers'] } : given;
+        await saveProfile(stored?.file ?? await realpath(profilePath), profile);
         answered.clear();
         return { json: { profile } };
       });
@@ -276,6 +281,10 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       if (!parsed.success) throw new HttpError(400, 'An answer is invalid');
       return editAnswers((answers) => {
         const key = savedKey(answers, request['key']);
+        // Adding never replaces an answer the bank already holds for that question, under any spelling.
+        if (request['create'] === true && Object.keys(answers).some((stored) => answersQuestion(stored, key))) {
+          throw new HttpError(409, 'An answer is already saved for that question: edit it instead');
+        }
         const previous = request['previousKey'] === undefined ? key : savedKey(answers, request['previousKey']);
         if (previous !== key) {
           if (Object.hasOwn(answers, key)) throw new HttpError(409, 'Another answer is already saved for that question');

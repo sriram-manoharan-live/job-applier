@@ -7,6 +7,7 @@ import { JobRunner, startPortal, type Portal } from '../../../src/portal/index.t
 import type { Spawner } from '../../../src/portal/jobs.ts';
 import { applicationProfileFingerprint, DUMMY_PROFILE, loadProfile } from '../../../src/profile/index.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
+import { main } from '../../../src/cli/main.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
 import { call, fakeChild, QUESTIONS, seedHome, signIn, type Seeded } from './helpers.ts';
 
@@ -74,6 +75,18 @@ describe('PUT /api/profile', () => {
     expect(await onDisk()).toEqual(syntheticProfile({ pronouns: 'they/them' }));
   });
 
+  it('replaces a stored profile that is not JSON, keeping the damaged file as the backup', async () => {
+    const { session } = await open();
+    await writeFile(seeded.profilePath, '{"person": ', { mode: 0o600 });
+    const reply = await call(session, 'PUT', '/api/profile', { profile: syntheticProfile({ pronouns: 'they/them' }) });
+    expect(reply.status).toBe(200);
+    expect(await onDisk()).toEqual(syntheticProfile({ pronouns: 'they/them' }));
+    expect(await readFile(`${seeded.profilePath}.bak`, 'utf8')).toBe('{"person": ');
+    // A profile that is gone altogether is an error, not something to create.
+    await rm(seeded.profilePath);
+    expect((await call(session, 'PUT', '/api/profile', { profile: syntheticProfile() })).status).toBe(500);
+  });
+
   it('answers 500 without detail when the write itself fails', async () => {
     const { session } = await open();
     await mkdir(`${seeded.profilePath}.bak`);
@@ -139,6 +152,17 @@ describe('the answers bank', () => {
     const { session } = await open();
     await call(session, 'POST', '/api/answers/edit', { key: 'Start date', value: true });
     expect((await onDisk())['answers']).toEqual({ 'start date': true });
+  });
+
+  it('refuses to add an answer the bank already holds, under any spelling', async () => {
+    const { session } = await open({ profile: syntheticProfile({ answers: { 'years of experience': '7', noticePeriod: '1 month' } }) });
+    for (const key of ['Years of experience?', 'Notice period']) {
+      const reply = await call(session, 'POST', '/api/answers/edit', { key, value: '5', create: true });
+      expect(reply.status).toBe(409);
+      expect(reply.json()).toEqual({ error: 'An answer is already saved for that question: edit it instead' });
+    }
+    expect((await call(session, 'POST', '/api/answers/edit', { key: 'Start date', value: 'soon', create: true })).status).toBe(200);
+    expect((await onDisk())['answers']).toEqual({ 'years of experience': '7', noticePeriod: '1 month', 'start date': 'soon' });
   });
 
   it('renames an answer, refusing a name already taken or an answer that is not there', async () => {
@@ -214,13 +238,23 @@ describe('profile changed since fill', () => {
     expect(((await call(second.session, 'GET', `/api/applications/${seeded.appId}`)).json() as any).profileChanged).toBe(false);
   });
 
-  it('re-fills a flagged application with `apply <appId>` in the background, one job at a time', async () => {
+  it('re-fills a flagged application with `apply <its URL>` in the background, one job at a time', async () => {
     const { session, spawn, child } = await open();
     const target = `/api/applications/${seeded.appId.slice(0, 10)}/refill`;
     const reply = await call(session, 'POST', target, {});
     expect(reply.status).toBe(202);
     expect(reply.json()).toEqual({ job: { appId: seeded.appId, kind: 'refill', state: 'running' } });
-    expect(spawn.mock.calls[0]![1]).toEqual(expect.arrayContaining([seeded.appId, '--json', '--profile', path.resolve(seeded.profilePath)]));
+    const argv = spawn.mock.calls[0]![1].slice(spawn.mock.calls[0]![1].indexOf('--json') - 1);
+    const { applyUrl } = (await seeded.store.load(seeded.appId))!.target;
+    expect(argv.slice(0, 2)).toEqual([applyUrl, '--json']);
+    expect(argv).toEqual(expect.arrayContaining(['--profile', path.resolve(seeded.profilePath)]));
+    // The real CLI accepts that argv as `apply <url>` (an appId there would be refused as not a URL).
+    const apply = vi.fn(async () => ({ kind: 'review' as const, appId: seeded.appId, step: 'review' }));
+    const out = { write: vi.fn() };
+    expect(await main(argv, out, { write: vi.fn() }, {
+      start: async () => undefined, load: loadProfile, registry: { apply },
+    })).toBe(0);
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ args: [applyUrl] }));
     expect(spawn.mock.calls[0]![1]).not.toContain('resume');
     expect(spawn.mock.calls[0]![1]).not.toContain('submit');
     const busy = await call(session, 'POST', target, {});

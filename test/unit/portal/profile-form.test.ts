@@ -93,6 +93,13 @@ describe('profile form mapping', () => {
     const missing = profileOf({ ...entries, 'experience.5.company': '' }, full);
     expect(issuesOf(missing)).toEqual([{ path: 'experience[1].company', message: 'required' }]);
     expect(issueField('experience[1].company')).toBe('experience.1.company');
+    // With the entries, the saved row is traced back to the form row it came from (row 0 removed, row 7 blank).
+    const fill = { ...entries, 'experience.5.company': '' };
+    expect(issueField('experience[1].company', fill)).toBe('experience.5.company');
+    expect(issueField('experience[0].title', fill)).toBe('experience.1.title');
+    expect(issueField('experience[2].title', fill)).toBeUndefined();
+    expect(issueField('experience', fill)).toBeUndefined();
+    expect(issueField('person.firstName', fill)).toBe('person.firstName');
   });
 
   it('splits skills one per line and trims them', () => {

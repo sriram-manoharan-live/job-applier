@@ -145,6 +145,23 @@ export function rowIndexes(entries, repeat) {
   return [...indexes].sort((a, b) => a - b);
 }
 
+/** A repeated section's rows as saved, each with the form row it came from: removed and blank rows are left out. */
+function keptRows(entries, repeat, fields) {
+  return rowIndexes(entries, repeat).map((index) => {
+    const row = {};
+    for (const field of fields) {
+      const name = `${repeat}.${index}.${field.name}`;
+      if (field.type === 'checkbox') {
+        if (entries[name] === true) row[field.name] = true;
+      } else {
+        const value = text(entries, name);
+        if (value) row[field.name] = value;
+      }
+    }
+    return { index, row };
+  }).filter(({ row }) => Object.keys(row).length > 0);
+}
+
 /**
  * The form's entries as a profile, on top of `base` (the stored profile) so keys the form does not show are kept.
  * Empty text is left out, so a required field left empty is reported by the schema as `required` on that field.
@@ -162,31 +179,26 @@ export function toProfile(entries, base = {}) {
       if (value) write(profile, field.name, value);
     }
   }
-  for (const { repeat, fields } of repeaters) {
-    profile[repeat] = rowIndexes(entries, repeat).map((index) => {
-      const row = {};
-      for (const field of fields) {
-        const name = `${repeat}.${index}.${field.name}`;
-        if (field.type === 'checkbox') {
-          if (entries[name] === true) row[field.name] = true;
-        } else {
-          const value = text(entries, name);
-          if (value) row[field.name] = value;
-        }
-      }
-      return row;
-    }).filter((row) => Object.keys(row).length > 0);
-  }
+  for (const { repeat, fields } of repeaters) profile[repeat] = keptRows(entries, repeat, fields).map(({ row }) => row);
   profile.skills = text(entries, 'skills').split('\n').map((skill) => skill.trim()).filter(Boolean);
   return profile;
 }
 
 /**
  * The input an issue from the server belongs to: `experience[0].title` → `experience.0.title`. An issue on a whole
- * object (a missing `voluntary`) points at that object's first field, so it still shows next to an input.
+ * object (a missing `voluntary`) points at that object's first field, so it still shows next to an input. Given the
+ * form's entries, a row number in the path is translated to the form row it was saved from.
  */
-export function issueField(path) {
-  const name = path.replace(/\[(\d+)\]/g, '.$1');
+export function issueField(path, entries) {
+  let name = path.replace(/\[(\d+)\]/g, '.$1');
+  // `experience[0]` is the first row saved, not the form's row 0: blank and removed rows were left out of the array.
+  const [head, position, ...rest] = name.split('.');
+  const section = entries && repeaters.find(({ repeat }) => repeat === head);
+  if (section && /^\d+$/.test(position ?? '')) {
+    const kept = keptRows(entries, head, section.fields)[Number(position)];
+    if (!kept) return undefined;
+    name = [head, kept.index, ...rest].join('.');
+  }
   const exact = SECTIONS.some((section) => section.fields.some((field) =>
     field.name === name || (section.repeat && name === `${section.repeat}.${name.split('.')[1]}.${field.name}`)));
   if (exact) return name;
