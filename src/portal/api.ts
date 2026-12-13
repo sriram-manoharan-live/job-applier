@@ -289,11 +289,14 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
           throw new HttpError(409, 'An answer is already saved for that question: edit it instead');
         }
         const previous = request['previousKey'] === undefined ? key : savedKey(answers, request['previousKey']);
+        // An edit or rename of an answer another tab deleted must not bring it back.
+        if (request['previousKey'] !== undefined && !Object.hasOwn(answers, previous)) {
+          throw new HttpError(404, 'No answer is saved for that question');
+        }
         if (previous !== key) {
           if (Object.keys(answers).some((stored) => stored !== previous && answersQuestion(stored, key))) {
             throw new HttpError(409, 'Another answer is already saved for that question');
           }
-          if (!Object.hasOwn(answers, previous)) throw new HttpError(404, 'No answer is saved for that question');
           delete answers[previous];
         }
         answers[key] = parsed.data;

@@ -176,6 +176,13 @@ describe('the answers bank', () => {
     expect((reply.json() as any).answers['years experience']).toBe('line one\nline two');
   });
 
+  it('does not bring back an answer deleted elsewhere when a stale editor saves it', async () => {
+    const { session } = await open({ profile: syntheticProfile({ answers: { other: 'w' } }) });
+    const reply = await call(session, 'POST', '/api/answers/edit', { previousKey: 'gone', key: 'gone', value: 'x' });
+    expect(reply.status).toBe(404);
+    expect((await onDisk())['answers']).toEqual({ other: 'w' });
+  });
+
   it('refuses a rename onto a question the bank holds under another spelling', async () => {
     const { session } = await open({ profile: syntheticProfile({ answers: { noticePeriod: '1 month', 'old question': 'v' } }) });
     const reply = await call(session, 'POST', '/api/answers/edit', { previousKey: 'old question', key: 'notice period', value: 'v' });
