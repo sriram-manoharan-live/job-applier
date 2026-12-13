@@ -21,8 +21,8 @@
 
   function missing() {
     const empty = [];
-    for (const field of steps[at].querySelectorAll('.jv-field')) {
-      if (field.hidden || !field.querySelector('.jv-required')) continue;
+    for (const field of steps[at].querySelectorAll('.jv-form-field')) {
+      if (field.hidden || !field.querySelector('.jv-required-label')) continue;
       field.querySelector('.jv-error')?.remove();
       const radios = [...field.querySelectorAll('input[type="radio"]')];
       const control = field.querySelector('input:not([type="radio"]), select, textarea');

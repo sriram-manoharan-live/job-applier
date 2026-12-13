@@ -72,6 +72,23 @@ describe('detect', () => {
     expect(await confirmAts(page, 'jobvite')).toBe(false);
   });
 
+  // SRI-94: `form.jv-form` alone is Jobvite's empty "paste your resume" box, not the application.
+  it('does not take Jobvite\'s paste-your-resume form for the application', async () => {
+    const { page } = await browser.openFixture('/detect/plain.html');
+    await page.setContent('<form class="jv-form"><textarea aria-label="Type or paste your Resume here"></textarea></form>');
+
+    expect(await confirmAts(page, 'jobvite')).toBe(false);
+  });
+
+  it('reads an embed slot that is only the careersite iframe as Jobvite', async () => {
+    const { page } = await browser.openFixture('/detect/plain.html');
+    await page.setContent('<iframe class="jv-careersite-iframe" title="Apply" src="about:blank"></iframe>');
+
+    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+      kind: 'unsupported', detail: expect.stringContaining('embedded Jobvite slot'),
+    });
+  });
+
   it('stops when a cross-origin Greenhouse frame serves Ashby markers', async () => {
     const { page } = await browser.openFixture('/detect/plain.html');
     const frameUrl = urls.greenhouse;
