@@ -162,7 +162,7 @@ describe('the shared submitter', () => {
     expect(await submitter(context(page).ctx)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('showed an error') });
   });
 
-  it('types no code once the application frame is gone', async () => {
+  it('types no code once the application frame is gone or its document was replaced', async () => {
     const page = await open('', '<iframe id="app" srcdoc="<form><button type=submit id=go>Submit application</button></form>"></iframe>');
     await page.evaluate(`(() => {
       const frame = document.getElementById('app');
@@ -178,7 +178,59 @@ describe('the shared submitter', () => {
     const result = await submitter({ ...ctx, frame });
     if (result.kind !== 'verification') throw new Error(`expected a verification step, got ${result.kind}`);
     await page.evaluate(`document.getElementById('app').remove()`);
-    expect(await result.enter('AB12CD', authorize)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('frame closed') });
+    expect(await result.enter('AB12CD', authorize)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('no longer on the page') });
     expect(await page.inputValue('#other')).toBe('');
+  });
+
+  it('types no code into a document that replaced the code step', async () => {
+    const page = await open(`document.getElementById('go').addEventListener('click', () => show('<label for="c">Security code</label><input id="c">'));`);
+    const { ctx, authorize } = context(page);
+    const result = await submitter(ctx);
+    if (result.kind !== 'verification') throw new Error(`expected a verification step, got ${result.kind}`);
+    await page.context().route(server().url('/other.html'), (route) => route.fulfill({
+      contentType: 'text/html', body: '<label for="c">Verification code</label><input id="c"><button>Verify</button>',
+    }));
+    await page.goto(server().url('/other.html'));
+    expect(await result.enter('AB12CD', authorize)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('no longer on the page') });
+    expect(await page.inputValue('#c')).toBe('');
+  });
+
+  it('measures the page against its own earlier confirmation when the frame goes', async () => {
+    const page = await open('', '<p>Thank you for applying (newsletter)</p><iframe id="app" srcdoc="<form><button type=submit id=go>Submit application</button></form>"></iframe>');
+    await page.evaluate(`(() => {
+      const frame = document.getElementById('app');
+      frame.contentDocument.addEventListener('submit', (event) => event.preventDefault());
+      frame.contentDocument.getElementById('go').addEventListener('click', () => setTimeout(() => frame.remove(), 0));
+    })()`);
+    const frame = page.frames().find((f) => f !== page.mainFrame());
+    if (!frame) throw new Error('no application frame');
+    expect(await submitter({ ...context(page).ctx, frame })).toMatchObject({ kind: 'failed', detail: expect.stringContaining('nothing recognisable') });
+  });
+
+  it('looks again when the frame goes between choosing it and reading it', async () => {
+    const page = await open('', '<iframe id="app" srcdoc="<form><button type=submit id=go>Submit application</button></form>"></iframe>');
+    const frame = page.frames().find((f) => f !== page.mainFrame());
+    if (!frame) throw new Error('no application frame');
+    await page.evaluate(`(() => {
+      const f = document.getElementById('app');
+      f.contentDocument.addEventListener('submit', (event) => event.preventDefault());
+      f.contentDocument.getElementById('go').addEventListener('click', () => setTimeout(() => {
+        f.remove();
+        document.body.insertAdjacentHTML('beforeend', '<h1>Thank you for applying</h1>');
+      }, 0));
+    })()`);
+    // The frame reports itself attached for one look after it is gone: reading it throws.
+    let clicked = false;
+    let stale = 1;
+    const flaky = new Proxy(frame, {
+      get(target, key) {
+        if (key === 'isDetached') return () => (clicked && stale-- <= 0 ? target.isDetached() : false);
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const { ctx } = context(page);
+    const guard: SubmitContext['guard'] = async (...args) => { await ctx.guard(...args); clicked = true; await frame.waitForFunction('true').catch(() => undefined); await page.waitForSelector('h1'); };
+    expect(await submitter({ ...ctx, guard, frame: flaky })).toEqual({ kind: 'submitted' });
   });
 });

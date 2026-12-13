@@ -29,6 +29,12 @@ const confirmations = async (root: Root) => confirmation(root).count();
 
 const shown = (locator: Locator) => locator.first().isVisible();
 
+/** What a document already showed before the click; each document is measured against its own. */
+type Baselines = Map<Root, { alerts: number; confirmations: number }>;
+const baselines = async (roots: Root[]): Promise<Baselines> => new Map(await Promise.all(
+  roots.map(async (root) => [root, { alerts: await alerts(root).count(), confirmations: await confirmations(root) }] as const),
+));
+
 /**
  * `codeStep`: a code input counts as an answer (after Submit), not while the code step itself is open.
  * `at` is where to look: an embedded application frame may detach when the host page moves on to its own
@@ -36,16 +42,18 @@ const shown = (locator: Locator) => locator.first().isVisible();
  */
 async function answer(
   at: () => Root, { timeoutMs = 30_000, pollMs = 100, alertGraceMs = 2_000 }: SubmitterOptions,
-  before: { alerts: number; confirmations: number }, codeStep: boolean,
+  before: Baselines, codeStep: boolean,
 ): Promise<Answer> {
   const deadline = Date.now() + timeoutMs;
   let alertSeen: number | undefined;
   for (;;) {
     const root = at();
-    if (await confirmations(root) > before.confirmations) return 'submitted';
-    if (codeStep && await shown(codeInput(root))) return 'verification';
+    const seen = before.get(root)!;
+    // A frame can go between choosing it and reading it; the next look is at the page.
+    const found = await look(root, seen, codeStep).catch(() => undefined);
+    if (found === 'submitted' || found === 'verification') return found;
     const now = Date.now();
-    if (await alerts(root).count() > before.alerts) {
+    if (found === 'alert') {
       alertSeen ??= now;
       if (now - alertSeen >= alertGraceMs) return 'error';
     } else {
@@ -54,6 +62,13 @@ async function answer(
     if (now >= deadline) return alertSeen === undefined ? 'none' : 'error';
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
+}
+
+/** One look at a document: what it shows now beyond what it showed before the click. */
+async function look(root: Root, seen: { alerts: number; confirmations: number }, codeStep: boolean) {
+  if (await confirmations(root) > seen.confirmations) return 'submitted';
+  if (codeStep && await shown(codeInput(root))) return 'verification';
+  return await alerts(root).count() > seen.alerts ? 'alert' : 'nothing';
 }
 
 const noAnswer = 'The application system showed nothing recognisable after Submit. Check the open window to see whether it was sent.';
@@ -72,22 +87,26 @@ export function createSubmitter(
     const root = at();
     const button = submitControl(root).visible().first();
     if (!await shown(button)) return { kind: 'failed', detail: 'The submit button is not on the page.' };
-    const before = { alerts: await alerts(root).count(), confirmations: await confirmations(root) };
+    const before = await baselines([root, page]);
     await guard(button, { kind: 'click' }, await authorize(button));
     const first = await answer(at, options, before, true);
     if (first === 'submitted') return { kind: 'submitted' };
     if (first !== 'verification') return { kind: 'failed', detail: first === 'error' ? rejected : noAnswer };
+    // The code goes only into the input that asked for it, in the document that showed it. A page that moved
+    // on (a frame gone, a new document) disposes the handle, and filling it fails instead of typing elsewhere.
+    const input = await codeInput(at()).first().elementHandle();
+    const step = at();
     return {
       kind: 'verification',
       async enter(code, authorizeVerify) {
-        // The code goes only to the document the click was made in: a frame that has gone is not looked up
-        // again in whatever the page shows now.
-        if (frame?.isDetached()) return { kind: 'failed', detail: 'The application frame closed before the code could be entered.' };
-        const step = root;
+        try {
+          await input.fill(code, { timeout: 5_000 });
+        } catch {
+          return { kind: 'failed', detail: 'The verification step is no longer on the page, so the code was not entered.' };
+        }
         const verify = await shown(verifyButton(step)) ? verifyButton(step).first() : submitControl(step).visible().first();
         if (!await shown(verify)) return { kind: 'failed', detail: 'The verification step has no Verify button.' };
-        await codeInput(step).first().fill(code);
-        const count = { alerts: await alerts(step).count(), confirmations: await confirmations(step) };
+        const count = await baselines([step, page]);
         await guard(verify, { kind: 'click' }, await authorizeVerify(verify));
         const next = await answer(at, options, count, false);
         return next === 'submitted'
