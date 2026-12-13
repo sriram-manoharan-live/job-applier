@@ -127,10 +127,12 @@ describe('the profile editor', () => {
     await openProfile(page);
     await page.getByRole('button', { name: 'Load dummy profile' }).click();
     await expect.poll(() => page.locator('#field-person-firstName').inputValue()).toBe('Dummy');
-    await expect.poll(() => banner.textContent()).toBe('DRY-RUN: the dummy profile is loaded; nothing will be submitted.');
+    // The banner follows the stored profile: a dummy only in the form changes nothing yet.
+    expect(await banner.textContent()).toBe('DRY-RUN: nothing will be submitted.');
     expect(await onDisk()).toEqual(syntheticProfile());
     await page.getByRole('button', { name: 'Save profile' }).click();
     await page.getByText('Profile saved.').waitFor();
+    await expect.poll(() => banner.textContent()).toBe('DRY-RUN: the dummy profile is loaded; nothing will be submitted.');
     expect(await onDisk()).toMatchObject({ dummy: true, person: { firstName: 'Dummy' } });
   });
 });
@@ -182,9 +184,12 @@ describe('the answers bank', () => {
 
 describe('profile changed since fill', () => {
   it('flags an open application filled from an older profile and re-fills it with one click', async () => {
-    const { page, child, spawner } = await openPortal({ resume: true });
+    const { page, child, spawner } = await openPortal({ resume: true, questions: QUESTIONS });
     await page.locator('#applications .badge').getByText('profile changed since fill').waitFor();
     await page.locator(`#applications button[data-app="${seeded.appId}"]`).click();
+    await page.locator('#refill').waitFor();
+    // A resume would be refused for a stale fill, so only the re-fill is offered.
+    expect(await page.locator('#resume, #pending-questions').count()).toBe(0);
     await page.getByRole('button', { name: 'Re-fill from the current profile' }).click();
     await expect.poll(() => page.locator('#job-status').textContent()).toMatch(/^Re-fill running for/);
     expect(spawner.mock.calls[0]![1]).toEqual(expect.arrayContaining([seeded.appId, '--json', '--headless']));

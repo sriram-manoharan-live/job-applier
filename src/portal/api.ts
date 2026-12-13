@@ -3,7 +3,7 @@ import path from 'node:path';
 import { AnswerError, checkAnswers, type Answer } from '../engine/answers.ts';
 import { writeFileAtomic } from '../home/atomic.ts';
 import {
-  AnswerValueSchema, DUMMY_PROFILE, normalizeQuestionKey, ProfileError, saveAnswer, writeProfile,
+  AnswerValueSchema, answersQuestion, DUMMY_PROFILE, normalizeQuestionKey, ProfileError, saveAnswer, writeProfile,
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
 import { InvalidTransition, isStatus, type Tracker, type TrackerEntry } from '../tracker/index.ts';
@@ -123,12 +123,15 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     if (!key) throw new HttpError(400, 'An answer has an empty key');
     return key;
   };
+  /** An answer already in the bank, by the key it is stored under (an older spelling stays reachable), else normalized. */
+  const savedKey = (answers: Record<string, unknown>, value: unknown): string =>
+    typeof value === 'string' && Object.hasOwn(answers, value) ? value : answerKey(value);
 
   /**
    * The applications that asked each saved question: a filled field or a pending question whose normalized label
    * (or key) is the answer's key. Derived from stored progress; nothing extra is recorded.
    */
-  async function answerUsage(keys: Set<string>): Promise<Record<string, Usage[]>> {
+  async function answerUsage(keys: string[]): Promise<Record<string, Usage[]>> {
     const entries = new Map((await tracker.list()).map((application) => [application.appId, application]));
     const usage: Record<string, Usage[]> = {};
     for (const { appId, state } of await store.list()) {
@@ -139,8 +142,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         ...state.pendingQuestions.flatMap(({ key, label }) => [normalizeQuestionKey(label), normalizeQuestionKey(key)]),
       ]);
       const { company, title, status } = application;
-      for (const key of asked) {
-        if (keys.has(key)) (usage[key] ??= []).push({ appId, company, title, status });
+      // The engine's own test, so an answer stored under an older spelling shows the applications that used it.
+      for (const key of keys) {
+        if ([...asked].some((question) => answersQuestion(key, question))) (usage[key] ??= []).push({ appId, company, title, status });
       }
     }
     return usage;
@@ -249,24 +253,28 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     // A starting point for trying the portal: the editor shows it, and nothing is written until it is saved.
     ['GET', '/api/profile/dummy', async () => ({ json: { profile: DUMMY_PROFILE } })],
     ['PUT', '/api/profile', async ({ body }) => {
-      const profile = asObject(asObject(await body())['profile']);
+      const given = asObject(asObject(await body())['profile']);
       return serial(async () => {
-        await saveProfile(await realpath(profilePath), profile);
+        // The answers bank is the stored one: the page's copy may predate answers saved since (a resume, the bank).
+        const { file, raw } = await readProfile();
+        const profile: Record<string, unknown> = { ...given, answers: raw['answers'] };
+        if (profile['answers'] === undefined) delete profile['answers'];
+        await saveProfile(file, profile);
         answered.clear();
         return { json: { profile } };
       });
     }],
     ['GET', '/api/answers', async () => {
       const answers = ((await readProfile()).raw['answers'] ?? {}) as Record<string, unknown>;
-      return { json: { answers, usedBy: await answerUsage(new Set(Object.keys(answers))) } };
+      return { json: { answers, usedBy: await answerUsage(Object.keys(answers)) } };
     }],
     ['POST', '/api/answers/edit', async ({ body }) => {
       const request = asObject(await body());
-      const key = answerKey(request['key']);
-      const previous = request['previousKey'] === undefined ? key : answerKey(request['previousKey']);
       const parsed = AnswerValueSchema.safeParse(request['value']);
       if (!parsed.success) throw new HttpError(400, 'An answer is invalid');
       return editAnswers((answers) => {
+        const key = savedKey(answers, request['key']);
+        const previous = request['previousKey'] === undefined ? key : savedKey(answers, request['previousKey']);
         if (previous !== key) {
           if (Object.hasOwn(answers, key)) throw new HttpError(409, 'Another answer is already saved for that question');
           if (!Object.hasOwn(answers, previous)) throw new HttpError(404, 'No answer is saved for that question');
@@ -276,8 +284,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       });
     }],
     ['POST', '/api/answers/remove', async ({ body }) => {
-      const key = answerKey(asObject(await body())['key']);
+      const requested = asObject(await body())['key'];
       return editAnswers((answers) => {
+        const key = savedKey(answers, requested);
         if (!Object.hasOwn(answers, key)) throw new HttpError(404, 'No answer is saved for that question');
         delete answers[key];
       });

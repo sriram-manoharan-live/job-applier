@@ -58,10 +58,26 @@ describe('PUT /api/profile', () => {
     expect(await mode(seeded.profilePath)).toBe(0o600);
   });
 
+  it('keeps the stored answers bank, so a page loaded before an answer was saved cannot drop it', async () => {
+    const { session } = await open({ profile: syntheticProfile({ answers: { kept: 'yes' } }) });
+    const stale = (await call(session, 'GET', '/api/profile')).json() as { profile: Record<string, unknown> };
+    await call(session, 'POST', '/api/answers/edit', { key: 'Start date', value: 'soon' });
+    const reply = await call(session, 'PUT', '/api/profile', { profile: { ...stale.profile, pronouns: 'they/them', answers: { injected: 'x' } } });
+    expect(reply.status).toBe(200);
+    expect(await onDisk()).toMatchObject({ pronouns: 'they/them', answers: { kept: 'yes', 'start date': 'soon' } });
+    expect((await onDisk())['answers']).not.toHaveProperty('injected');
+  });
+
+  it('leaves the answers out when the stored profile has none', async () => {
+    const { session } = await open();
+    await call(session, 'PUT', '/api/profile', { profile: syntheticProfile({ pronouns: 'they/them', answers: { injected: 'x' } }) });
+    expect(await onDisk()).toEqual(syntheticProfile({ pronouns: 'they/them' }));
+  });
+
   it('answers 500 without detail when the write itself fails', async () => {
     const { session } = await open();
     await mkdir(`${seeded.profilePath}.bak`);
-    const reply = await call(session, 'PUT', '/api/profile', { profile: syntheticProfile() });
+    const reply = await call(session, 'PUT', '/api/profile', { profile: syntheticProfile({ pronouns: 'they/them' }) });
     expect(reply.status).toBe(500);
     expect(reply.json()).toEqual({ error: 'Internal error' });
   });
@@ -112,7 +128,8 @@ describe('the answers bank', () => {
     await call(session, 'POST', '/api/answers/edit', { key: 'notice period', value: ['a', 'b'] });
     expect((await onDisk())['answers']).toEqual({ kept: 'yes', 'notice period': ['a', 'b'] });
     expect(await mode(seeded.profilePath)).toBe(0o600);
-    expect(await mode(`${seeded.profilePath}.bak`)).toBe(0o600);
+    // Answer edits keep the backup of the last real edit; there was none here.
+    await expect(stat(`${seeded.profilePath}.bak`)).rejects.toThrow();
     expect(log.lines.map((line) => (JSON.parse(line) as { msg: string }).msg)).toContain('POST /api/answers/edit 200');
     expect(log.lines.join('\n')).not.toContain(SECRET_ANSWER);
     expect(log.lines.join('\n')).not.toContain('notice');
@@ -148,6 +165,21 @@ describe('the answers bank', () => {
     expect(reply.status).toBe(status);
     expect(reply.json()).toEqual({ error });
     expect(await onDisk()).toEqual(syntheticProfile());
+  });
+
+  it('edits, renames and deletes an answer stored under an older spelling by that exact key, and shows where it was used', async () => {
+    const { session } = await open({
+      profile: syntheticProfile({ answers: { noticePeriod: '2 weeks', 'Start Date?': 'soon', other: 'w' } }),
+      questions: [{ key: 'notice period', label: 'Notice period', required: true, type: 'text' }],
+    });
+    const listed = (await call(session, 'GET', '/api/answers')).json() as any;
+    expect(Object.keys(listed.usedBy)).toEqual(['noticePeriod']);
+    expect((await call(session, 'POST', '/api/answers/edit', { key: 'noticePeriod', value: '1 month' })).json())
+      .toEqual({ answers: { noticePeriod: '1 month', 'Start Date?': 'soon', other: 'w' } });
+    expect((await call(session, 'POST', '/api/answers/edit', { previousKey: 'noticePeriod', key: 'Notice period', value: '1 month' })).json())
+      .toEqual({ answers: { 'Start Date?': 'soon', other: 'w', 'notice period': '1 month' } });
+    expect((await call(session, 'POST', '/api/answers/remove', { key: 'Start Date?' })).json())
+      .toEqual({ answers: { other: 'w', 'notice period': '1 month' } });
   });
 
   it('deletes an answer by its normalized key', async () => {

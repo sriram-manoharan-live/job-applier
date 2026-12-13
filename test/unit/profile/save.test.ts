@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  backupPath, DUMMY_PROFILE, isDryRun, normalizeQuestionKey, parseProfile, ProfileError, saveAnswer, writeProfile,
+  answersQuestion, backupPath, DUMMY_PROFILE, isDryRun, normalizeQuestionKey, parseProfile, ProfileError, saveAnswer, writeProfile,
 } from '../../../src/profile/index.ts';
 import { scanText } from '../../../src/hygiene/pii.ts';
 import { syntheticProfile } from './fixture.ts';
@@ -53,11 +53,28 @@ describe('writeProfile', () => {
     expect(await stat(backupPath(file))).toBeTruthy();
   });
 
-  it('is what saveAnswer writes through, so an answer save keeps a backup too', async () => {
-    const before = await readFile(file, 'utf8');
+  it('is what saveAnswer writes through; answer saves keep the backup from before the last real edit', async () => {
+    const original = await readFile(file, 'utf8');
+    await writeProfile(file, syntheticProfile({ pronouns: 'they/them' }));
     await saveAnswer(file, 'Notice period?', '2 weeks');
-    expect(await readFile(backupPath(file), 'utf8')).toBe(before);
-    expect(JSON.parse(await readFile(file, 'utf8')).answers).toEqual({ 'notice period': '2 weeks' });
+    await saveAnswer(file, 'Start date', 'soon');
+    expect(await readFile(backupPath(file), 'utf8')).toBe(original);
+    expect(JSON.parse(await readFile(file, 'utf8')).answers).toEqual({ 'notice period': '2 weeks', 'start date': 'soon' });
+    expect(await mode(file)).toBe(0o600);
+  });
+
+  it('writes nothing when the content is already stored', async () => {
+    const same = syntheticProfile();
+    await writeFile(file, `${JSON.stringify(same, null, 2)}\n`, { mode: 0o644 });
+    await writeProfile(file, same);
+    await expect(stat(backupPath(file))).rejects.toThrow();
+    expect(await mode(file)).toBe(0o644);
+  });
+
+  it.each([['[]'], ['{']])('keeps a backup of a stored file that is not a JSON object (%s)', async (text) => {
+    await writeFile(file, text);
+    await writeProfile(file, syntheticProfile());
+    expect(await readFile(backupPath(file), 'utf8')).toBe(text);
   });
 });
 
@@ -73,6 +90,18 @@ describe('answer-key normalization', () => {
     ['', ''],
   ])('%j → %j', (label, key) => {
     expect(normalizeQuestionKey(label)).toBe(key);
+  });
+});
+
+describe('answersQuestion', () => {
+  it.each([
+    ['notice period', 'notice period', true],
+    ['Notice Period?', 'notice period', true],
+    ['workAuthorizedUS', 'work authorized us', true],
+    ['noticePeriod', 'notice period', true],
+    ['notice', 'notice period', false],
+  ])('%j answers %j: %s', (stored, key, expected) => {
+    expect(answersQuestion(stored, key)).toBe(expected);
   });
 });
 

@@ -1,4 +1,4 @@
-import { normalizeQuestionKey } from '../../profile/normalize.ts';
+import { answersQuestion, normalizeQuestionKey } from '../../profile/normalize.ts';
 import type { Profile } from '../../profile/schema.ts';
 import { defaultTables, type MatchTables } from './tables.ts';
 
@@ -24,16 +24,11 @@ function isPresent(value: unknown): boolean {
   return !Array.isArray(value) || value.length > 0;
 }
 
-const splitCamelCase = (key: string): string =>
-  key.replace(/(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=\p{L})(?=\p{N})/gu, ' ');
-
 function matchAnswer(key: string, answers: Profile['answers']): QuestionMatch {
   const present = Object.keys(answers).filter((stored) => isPresent(answers[stored]));
   // The exact key is what `saveAnswer` writes, so it wins over older spellings.
   if (present.includes(key)) return { kind: 'answer', answerKey: key };
-  const hits = present.filter(
-    (stored) => normalizeQuestionKey(stored) === key || normalizeQuestionKey(splitCamelCase(stored)) === key,
-  );
+  const hits = present.filter((stored) => answersQuestion(stored, key));
   const [first] = hits;
   if (first === undefined) return { kind: 'unknown' };
   if (hits.length > 1) return { kind: 'ambiguous', candidates: hits };

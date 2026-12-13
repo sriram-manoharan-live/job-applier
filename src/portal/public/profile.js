@@ -102,10 +102,11 @@ export function profileEditor(root, hooks) {
     errors.replaceChildren(el('p', { text: 'The profile was not saved. Fix these fields:' }), list);
   }
 
-  function show(profile) {
+  /** Shows a profile in the form; the banner follows the stored profile only, never one that is just in the form. */
+  function show(profile, stored = true) {
     base = profile;
     entries = fromProfile(profile);
-    hooks.onDummy(profile.dummy === true);
+    if (stored) hooks.onDummy(profile.dummy === true);
     render();
   }
 
@@ -128,7 +129,7 @@ export function profileEditor(root, hooks) {
     clearIssues();
     request('GET', '/api/profile/dummy').then(({ profile }) => {
       // The stored profile's answers stay: the dummy only replaces what the form shows.
-      show({ ...profile, answers: base.answers ?? {} });
+      show({ ...profile, answers: base.answers ?? {} }, false);
       say(status, 'Dummy profile loaded into the form. Nothing is saved until you press Save profile.');
     }, (error) => say(status, error.message, true));
   });

@@ -122,7 +122,8 @@ export function applicationsView(root) {
       refill.addEventListener('click', () => { start(`/api/applications/${application.appId}/refill`).catch((error) => say(job, error.message, true)); });
       children.push(el('p', { class: 'flag', text: 'Profile changed since fill. ' }, refill));
     }
-    if (progress && !progress.finished && OPEN.includes(application.status)) {
+    // Filled from an older profile, a resume would be refused: the re-fill above is the way on.
+    if (!profileChanged && progress && !progress.finished && OPEN.includes(application.status)) {
       if (progress.pendingQuestions.length) {
         children.push(questionsForm(application.appId, progress.pendingQuestions));
       } else if (application.status === 'needs-input') {
