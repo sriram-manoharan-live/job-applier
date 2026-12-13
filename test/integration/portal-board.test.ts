@@ -324,9 +324,14 @@ describe('portal board', () => {
 
   it('reports a missing application and a failed load', async () => {
     const board = await openBoard();
+    await board.page.goto(`${board.portal.origin}/#/applications/${board.ready}`);
+    await expect.poll(() => board.page.locator('#detail-heading').count()).toBe(1);
     await board.page.goto(`${board.portal.origin}/#/applications/${'e'.repeat(64)}`);
     await expect.poll(() => board.page.locator('#error').textContent()).toMatch(/^No tracked application/);
     expect(await board.page.locator('#error').isVisible()).toBe(true);
+    // The previously opened application must not stay on screen under the missing one's URL.
+    expect(await board.page.locator('#detail-heading').count()).toBe(0);
+    expect(await board.page.locator('#detail button').count()).toBe(0);
 
     const broken = await openBoard({
       before: async (page) => {

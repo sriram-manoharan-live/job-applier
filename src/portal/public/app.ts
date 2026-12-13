@@ -273,6 +273,8 @@ function render(): void {
   ui.showBoard.setAttribute('aria-pressed', String(route.view === 'board'));
   ui.showTable.setAttribute('aria-pressed', String(route.view === 'table'));
   if (route.view === 'detail') {
+    // Never leave a previous application (and its action buttons) on screen under another URL.
+    ui.detail.replaceChildren();
     renderDetail(route.appId).catch((error: Error) => showError(error.message));
     return;
   }
