@@ -49,8 +49,8 @@ describe('JobRunner', () => {
 
   it('stops a running job and waits for its cleanup; stopping when idle does nothing', async () => {
     const { child } = fakeChild();
+    await new JobRunner({ spawn: () => child }).stop();
     const runner = new JobRunner({ spawn: () => child });
-    await runner.stop();
     const done = vi.fn(async () => undefined);
     runner.start('a', [], done);
     await runner.stop();
@@ -59,6 +59,9 @@ describe('JobRunner', () => {
     expect(runner.current).toEqual({ appId: 'a', state: 'finished', exitCode: 1 });
     await runner.stop();
     expect(child.kill).toHaveBeenCalledOnce();
+    // A stopped runner starts nothing more.
+    expect(() => runner.start('b', [])).toThrow('The portal is closing');
+    expect(runner.current?.appId).toBe('a');
   });
 
   it('finishes once when the process cannot start, and survives a failing cleanup', async () => {

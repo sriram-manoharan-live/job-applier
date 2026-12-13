@@ -54,7 +54,7 @@ describe('the portal server', () => {
     const first = await send(portal.port, { path: `/?token=${TOKEN}` });
     expect(first.status).toBe(303);
     expect(first.headers.location).toBe('/');
-    expect(first.headers['set-cookie']![0]).toMatch(/^ja_portal=[\w-]{43}; HttpOnly; SameSite=Strict; Path=\/$/);
+    expect(first.headers['set-cookie']![0]).toMatch(/^ja_portal_[\da-f]{12}=[\w-]{43}; HttpOnly; SameSite=Strict; Path=\/$/);
     expect((await send(portal.port, { path: `/?token=${TOKEN}` })).status).toBe(401);
     expect(stderr.mock.calls.map(([line]) => String(line)).join('')).toContain('"msg":"GET /?token 303"');
     stderr.mockRestore();
@@ -67,7 +67,7 @@ describe('the portal server', () => {
       expect(reply.status, target).toBe(401);
       expect(reply.json()).toEqual({ error: 'Not signed in; open the address `apply portal` printed' });
     }
-    const forged = await call({ ...session, cookie: 'ja_portal=forged' }, 'GET', '/api/applications');
+    const forged = await call({ ...session, cookie: `${session.cookie.split('=')[0]!}=forged` }, 'GET', '/api/applications');
     expect(forged.status).toBe(401);
     const post = await call({ ...session, cookie: '' }, 'POST', `/api/applications/${seeded.appId}/status`, { status: 'withdrawn' });
     expect(post.status).toBe(401);
@@ -217,7 +217,7 @@ describe('POST /api/applications/:id/status', () => {
 
   it.each([
     [{ status: 'offer' }, 409, /Cannot move/],
-    [{ status: 'bogus' }, 400, /Unknown status/],
+    [{ status: 'bogus' }, 400, /^Unknown status$/],
     [{ status: 3 }, 400, /status must be a string/],
     [{ status: 'withdrawn', note: 4 }, 400, /note must be a string/],
     [{ status: 'withdrawn', note: 'x'.repeat(501) }, 400, /A note must be/],
@@ -364,6 +364,29 @@ describe('resume clean-up', () => {
     await portal!.close();
     portal = undefined;
     expect(child.child.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(await answersDirs()).toEqual([]);
+  });
+
+  it('starts no run for a resume still in flight when the portal closes', async () => {
+    const { session, runner, spawn } = await open({ questions: QUESTIONS });
+    await call(session, 'POST', `/api/applications/${seeded.appId}/answers`, { answers: { years_experience: '7' } });
+    // The portal closes while the request writes its answers file: the start that follows is refused.
+    const start = runner.start.bind(runner);
+    vi.spyOn(runner, 'start').mockImplementationOnce((...args) => { void runner.stop(); return start(...args); });
+    expect((await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {})).json()).toEqual({ error: 'The portal is closing' });
+    expect(spawn).not.toHaveBeenCalled();
+    expect(await answersDirs()).toEqual([]);
+  });
+
+  it('asks again when the pending questions changed after they were answered', async () => {
+    const { session, spawn } = await open({ questions: QUESTIONS });
+    await call(session, 'POST', `/api/applications/${seeded.appId}/answers`, { answers: { years_experience: '7' } });
+    // A resume from the terminal stopped at a different question.
+    await seeded.store.update(seeded.appId, { pendingQuestions: [{ ...QUESTIONS[0]!, key: 'start_date', label: 'Start date' }] });
+    const target = `/api/applications/${seeded.appId}/resume`;
+    expect((await call(session, 'POST', target, {})).json()).toEqual({ error: 'The pending questions have changed; answer them again' });
+    expect((await call(session, 'POST', target, {})).json()).toEqual({ error: 'Answer the pending questions first' });
+    expect(spawn).not.toHaveBeenCalled();
     expect(await answersDirs()).toEqual([]);
   });
 });

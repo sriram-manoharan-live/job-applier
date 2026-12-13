@@ -85,7 +85,7 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
     if (method === 'GET' && pathname === '/' && query.has('token')) {
       const session = sessions.exchange(query.get('token'));
       if (!session) throw new HttpError(401, 'This portal link has expired; restart `apply portal`');
-      response.setHeader('Set-Cookie', sessionCookie(session));
+      response.setHeader('Set-Cookie', sessionCookie(sessions.cookieName, session));
       response.setHeader('Location', '/');
       response.statusCode = 303;
       response.end();

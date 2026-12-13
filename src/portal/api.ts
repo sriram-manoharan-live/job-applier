@@ -40,7 +40,9 @@ async function tracked<T>(operation: () => Promise<T>): Promise<T> {
     const message = (error as Error).message;
     if (error instanceof InvalidTransition) throw new HttpError(409, message);
     if (message.startsWith('No tracked application')) throw new HttpError(404, message);
-    if (/^(That ID matches|Unknown status|A note must)/.test(message)) throw new HttpError(400, message);
+    // The tracker's message quotes the status it was given; the portal never echoes a request value.
+    if (message.startsWith('Unknown status')) throw new HttpError(400, 'Unknown status');
+    if (/^(That ID matches|A note must)/.test(message)) throw new HttpError(400, message);
     throw error;
   }
 }
@@ -151,8 +153,16 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
       const args = ['resume', state.appId, '--json', ...context.runArgs];
       if (!state.pendingQuestions.length) return { status: 202, json: { job: runner.start(state.appId, args) } };
-      const answers = answered.get(state.appId);
-      if (!answers) throw new HttpError(409, 'Answer the pending questions first');
+      const stored = answered.get(state.appId);
+      if (!stored) throw new HttpError(409, 'Answer the pending questions first');
+      // The questions may have changed since (a resume from the terminal): stale answers are asked for again.
+      let answers: Answer[];
+      try {
+        answers = await checkAnswers(Object.fromEntries(stored.map(({ key, value }) => [key, value])), state.pendingQuestions);
+      } catch {
+        answered.delete(state.appId);
+        throw new HttpError(409, 'The pending questions have changed; answer them again');
+      }
       // The resume asks every pending question again; a non-interactive child takes them from a file.
       const directory = await tempDir();
       const cleanup = () => rm(directory, { recursive: true, force: true });

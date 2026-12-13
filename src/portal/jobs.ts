@@ -50,6 +50,8 @@ export class JobRunner {
   private child: ChildLike | undefined;
   /** Settles once the latest job has ended and its cleanup has run. */
   private ended: Promise<void> = Promise.resolve();
+  /** Set by `stop()`: a portal that is closing starts nothing new. */
+  private stopped = false;
 
   constructor(options: { command?: string; prefix?: string[]; spawn?: Spawner } = {}) {
     this.command = options.command ?? process.execPath;
@@ -63,6 +65,7 @@ export class JobRunner {
 
   /** Starts the job; `done` runs once it has ended, however it ended. */
   start(appId: string, args: string[], done: () => Promise<void> = async () => undefined): Job {
+    if (this.stopped) throw new HttpError(503, 'The portal is closing');
     if (this.busy) throw new HttpError(409, 'Another application is already running');
     const job: Job = { appId, state: 'running' };
     this.current = job;
@@ -91,8 +94,12 @@ export class JobRunner {
     return job;
   }
 
-  /** Stops a running job and waits until it has ended and cleaned up; a portal never leaves a run behind. */
+  /**
+   * Stops a running job, refuses any later start, and waits until the job has ended and cleaned up; a portal never
+   * leaves a run behind, even one a request already in flight would start after this.
+   */
   async stop(): Promise<void> {
+    this.stopped = true;
     this.child?.kill('SIGTERM');
     await this.ended;
   }

@@ -25,7 +25,7 @@ describe('tokens', () => {
 
 describe('cookies', () => {
   it('are HttpOnly, SameSite=Strict and site-wide', () => {
-    expect(sessionCookie('v')).toBe(`${COOKIE}=v; HttpOnly; SameSite=Strict; Path=/`);
+    expect(sessionCookie('n', 'v')).toBe('n=v; HttpOnly; SameSite=Strict; Path=/');
   });
 
   it('are read by name; a missing or repeated one reads as none', () => {
@@ -38,23 +38,28 @@ describe('cookies', () => {
 describe('Sessions', () => {
   it('exchanges the launch token once for a session with its own CSRF token', () => {
     const sessions = new Sessions('launch');
+    const name = sessions.cookieName;
+    expect(name).toMatch(/^ja_portal_[\da-f]{12}$/);
+    expect(new Sessions('launch').cookieName).not.toBe(name);
     expect(sessions.launchToken).toBe('launch');
     expect(sessions.exchange('wrong')).toBeUndefined();
     const id = sessions.exchange('launch')!;
     expect(id).toMatch(/^[\w-]{43}$/);
     expect(sessions.launchToken).toBeUndefined();
     expect(sessions.exchange('launch')).toBeUndefined();
-    const csrf = sessions.csrfFor(`${COOKIE}=${id}`)!;
+    const csrf = sessions.csrfFor(`${name}=${id}`)!;
     expect(csrf).toMatch(/^[\w-]{43}$/);
     expect(csrf).not.toBe(id);
-    expect(sessions.csrfFor(`${COOKIE}=forged`)).toBeUndefined();
+    expect(sessions.csrfFor(`${name}=forged`)).toBeUndefined();
+    // The shared base name, as another portal or another server on 127.0.0.1 would set it, is not ours.
+    expect(sessions.csrfFor(`ja_portal=${id}`)).toBeUndefined();
     expect(sessions.csrfFor(undefined)).toBeUndefined();
   });
 
   it('has no session before the exchange, and a random launch token by default', () => {
     const sessions = new Sessions();
     expect(sessions.launchToken).toMatch(/^[\w-]{43}$/);
-    expect(sessions.csrfFor(`${COOKIE}=anything`)).toBeUndefined();
+    expect(sessions.csrfFor(`${sessions.cookieName}=anything`)).toBeUndefined();
   });
 });
 

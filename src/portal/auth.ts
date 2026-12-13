@@ -24,8 +24,13 @@ export function readCookie(header: string | undefined, name: string): string | u
   return values.length === 1 ? values[0] : undefined;
 }
 
-/** HttpOnly so page script never sees it; Strict so no other site's request carries it. Plain http: loopback. */
-export const sessionCookie = (value: string): string => `${COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/`;
+/**
+ * HttpOnly so page script never sees it; Strict so no other site's request carries it. Plain http: loopback.
+ * Browsers do not scope cookies by port, so each portal's cookie has its own name: another server on 127.0.0.1, or a
+ * second portal, cannot overwrite or shadow it without first learning that name.
+ */
+export const sessionCookie = (name: string, value: string): string =>
+  `${name}=${value}; HttpOnly; SameSite=Strict; Path=/`;
 
 /**
  * The portal's one session. The launch token in the printed URL is exchanged once for a cookie holding a
@@ -34,6 +39,8 @@ export const sessionCookie = (value: string): string => `${COOKIE}=${value}; Htt
 export class Sessions {
   private launch: string | undefined;
   private session: { id: string; csrf: string } | undefined;
+  /** This portal's cookie name: `ja_portal_` and 48 random bits. */
+  readonly cookieName = `${COOKIE}_${randomBytes(6).toString('hex')}`;
 
   constructor(launchToken: string = newToken()) {
     this.launch = launchToken;
@@ -53,7 +60,7 @@ export class Sessions {
 
   /** The CSRF token of the session the request's cookie names, or undefined when it names none. */
   csrfFor(cookieHeader: string | undefined): string | undefined {
-    const id = readCookie(cookieHeader, COOKIE);
+    const id = readCookie(cookieHeader, this.cookieName);
     return this.session && safeEqual(id, this.session.id) ? this.session.csrf : undefined;
   }
 }
