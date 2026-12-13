@@ -1,0 +1,45 @@
+{
+ "projectId": "local-job-applier",
+ "summary": "Replan 7 (2026-12-13): candidate wants several role profiles (e.g. Software Engineer Lead) chosen per application with a default, and heavy LLM use: an AI setup wizard per role and live AI answers during apply, saved per role and reused. Real submit still requires reviewing AI answers.",
+ "tickets": [
+  {
+   "key": "role-profiles",
+   "title": "Role profiles: several named profiles (e.g. Software Engineer Lead), default role, choose job URL + role when applying",
+   "description": "Adds R55. The candidate applies for different kinds of roles and wants a separate profile for each, chosen per application.\n\n- **Layout:** `~/.job-applier/profiles/base/` holds shared facts (person, contact, address, links, work authorization, education, voluntary). Each role lives in `~/.job-applier/profiles/<slug>/` with `profile.json` (role title, headline, summary, experience/skills emphasis, preferred salary/location if saved, optional own resume PDF and cover-letter template) and `answers.json` (that role's answer bank). The effective profile is base deep-merged with the role; validation (R3) runs on the merged result and names the file and path on error.\n- **Migration:** an existing single `profile.json` becomes `base` plus a role `default`; the dummy profile becomes the dummy `base` + dummy role, and any dummy part keeps the whole run in dry-run.\n- **Default role:** `config.defaultRole`; `apply profile list|create <name>|copy <from> <to>|rename|delete|default <slug>`.\n- **Choosing a role when applying:** `apply run <url> --role <slug>` (defaults to the default role). The portal gets an **Apply** page: a job URL input and a role dropdown pre-selected to the default, with a \"Start dry run\" button and, for the real profile, the normal per-application confirmation before any submit. The tracker (R36) stores the role used, and the board (R38) shows and filters by role.\n- **Answers per role:** answers given during a run are saved to the selected role's `answers.json` (role-specific) or to `base` when the question is role-independent (contact, authorization, demographics the candidate chose to save). Lookup order: role \u2192 base. The profile editor (R39) shows, edits and copies answers between roles.\n- Job-board assisted mode (R52) and AI answers (R46, R56) use the selected role.\n- Files stay under `~/.job-applier` (chmod 700); nothing personal enters git.\n- Tests: unit tests for merge, migration, validation errors, role selection and answer save/lookup order; integration tests running the mock ATS twice with two roles and checking that each uses its own profile and answers, plus a Chromium test of the portal Apply page (URL + role dropdown defaulting). 100% coverage, tagged [R55].\n\nRefs: scope R3, R12, R36, R38, R39, R52, R55 (addendum).",
+   "acceptance": [
+    "Two or more named role profiles can be created, copied and set as default, layered on a shared base",
+    "`apply run <url> --role` and the portal Apply page (URL input + role dropdown pre-selected to the default) run with that role's profile and resume",
+    "Answers are saved to and reused from the selected role (or base for role-independent questions); the tracker and board show the role",
+    "Existing single profiles and the dummy profile migrate safely; dummy still forces dry-run",
+    "Unit and integration tests at 100%, tagged [R55]"
+   ],
+   "estimate": 8,
+   "dependsOn": [
+    "SRI-73",
+    "SRI-72",
+    "SRI-68"
+   ],
+   "labels": []
+  },
+  {
+   "key": "llm-profile-autofill",
+   "title": "LLM-first profile setup and live AI answers during apply, saved per role and reused",
+   "description": "Adds R56 and changes R46's approval rule from \"approve before filling\" to \"review before submitting\". The candidate wants the LLM used heavily so setup and filling need little typing.\n\n**Setup wizard (per role):** from the resume PDF (R45), the LinkedIn export (R42) and the role title/description, Claude drafts the role profile (headline, summary, skill emphasis) and pre-answers a bank of common application questions (about 80: years with each listed skill, leadership and team size, why this kind of role, notice period and availability if stated, relocation, remote preference, project highlights, and so on). Drafts are saved to that role's `answers.json` with provenance (`source: \"ai\"`, `reviewed: false`, model, date, cited source spans). The portal shows them for bulk review: accept, edit or reject.\n\n**Live AI answers during apply:** when the walker meets a question with no saved answer, the tool calls Claude live with the job description, the role profile, base facts and resume text, gets a schema-constrained answer for that field type (text, choice from the given options, number, yes/no), fills it and saves it under the role's normalized question key, so the next application reuses it without another call. Company-specific questions (e.g. \"Why do you want to work at X?\") are saved with company scope and reused only as a starting template.\n- Dry run: AI answers are filled immediately and highlighted in screenshots and the run report.\n- Real submit: the per-application confirmation lists every AI answer not yet reviewed; the candidate must accept or edit them before submit is allowed.\n\n**Never drafted by AI (always asked, then saved):** EEO/voluntary self-identification, disability and veteran status, criminal history, legal declarations and attestations, signatures, salary expectations unless the candidate saved figures, and anything the sources don't support.\n\n**Truthfulness and safety:** answers may only use facts in the candidate's sources; each answer carries source citations and a checker rejects claims (skills, employers, years, degrees) not found in them, falling back to asking. Job pages and emails are untrusted data in the prompt, the model has no tools, and output is schema-validated. Never fabricate experience.\n\n**Claude API:** `@anthropic-ai/sdk`, model `claude-opus-5-5`, adaptive thinking with explicit effort (`high` for setup, `medium` for live answers), structured outputs via `client.messages.parse()` with zod, the resume as a PDF document block, prompt caching on the stable profile/resume prefix, server-side refusal fallback (beta `server-side-fallback-2026-07-01`, `fallbacks: \"default\"`), `stop_reason` checks (refusal, max_tokens). Auth: `ant auth login` or `ANTHROPIC_API_KEY` from the Keychain. Per-application and per-setup token budgets, usage logged locally without PII.\n\n- Tests: unit tests with a fake client and recorded responses (no network in CI) for prompt building, schema handling, refusal and fallback, the never-draft list, citation checking and save/reuse; integration tests on the mock ATS where an unknown question is answered live once, saved to the role, and reused on the second run with zero LLM calls, and where real submit is refused until AI answers are reviewed. An opt-in live smoke test runs only with `JOB_APPLIER_LIVE_LLM=1`. 100% coverage, tagged [R56].\n\nRefs: scope R12, R45, R46, R55, R56 (addendum).",
+   "acceptance": [
+    "The setup wizard drafts a role profile and a bank of common answers from resume, LinkedIn and role, saved per role with provenance and reviewable in the portal",
+    "Unknown questions are answered live by Claude, filled, saved to the selected role and reused next time without another call",
+    "Real submit is blocked until every unreviewed AI answer is accepted or edited; never-draft categories are always asked",
+    "Answers cite the candidate's sources; unsupported claims fall back to asking",
+    "Unit and integration tests at 100% with no network in CI, tagged [R56]"
+   ],
+   "estimate": 13,
+   "dependsOn": [
+    "role-profiles",
+    "SRI-78",
+    "SRI-77",
+    "SRI-74"
+   ],
+   "labels": []
+  }
+ ]
+}
