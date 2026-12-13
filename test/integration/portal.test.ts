@@ -89,7 +89,7 @@ describe('apply portal over HTTP', () => {
     expect((await call(session, 'PUT', '/api/profile', { profile })).status).toBe(200);
     expect((await call(session, 'PUT', '/api/answers', { answers: { 'Start date': '2027-01-04' } })).json())
       .toEqual({ answers: { 'start date': '2027-01-04' } });
-    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers: { 'start date': '2027-01-04' }, usedBy: {} });
+    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers: { 'start date': '2027-01-04' }, usedBy: {}, 'ai-draft-approved': [] });
     const stored = JSON.parse(await readFile(seeded.profilePath, 'utf8'));
     expect(stored.links).toEqual({ github: 'https://github.example/taylor' });
   });

@@ -319,3 +319,12 @@ td {
 #resume-import .changes { list-style: none; padding: 0; }
 #resume-import .changes li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; margin: 0.25rem 0; }
 .changes .quote { flex-basis: 100%; margin-left: 1.5rem; font-size: 0.85em; opacity: 0.75; }
+/* AI-drafted answers (R46): a draft sits under its question until the candidate decides. */
+.drafts { margin-bottom: 0.75rem; }
+.draft:empty { display: none; }
+.draft { border-left: 3px solid var(--border, #bbb); padding: 0.25rem 0.75rem; margin: 0 0 0.75rem 0.5rem; font-size: 0.9em; }
+.draft[data-status="drafted"] { border-left-color: #c90; }
+.draft[data-status="accepted"], .draft[data-status="edited"] { border-left-color: #2a7; }
+.draft-sources { margin: 0.25rem 0; padding-left: 1.25rem; opacity: 0.8; }
+.draft-actions { display: flex; gap: 0.5rem; }
+.answer .ai-approved { margin: 0 0.5rem; font-size: 0.85em; font-style: italic; color: #2a7; }

@@ -457,11 +457,11 @@ describe('GET/PUT /api/profile', () => {
 describe('GET/PUT /api/answers', () => {
   it('replaces the answers bank with normalized keys', async () => {
     const { session } = await open();
-    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers: {}, usedBy: {} });
+    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers: {}, usedBy: {}, 'ai-draft-approved': [] });
     const reply = await call(session, 'PUT', '/api/answers', { answers: { 'Years of Experience?': '7', relocate: true, langs: ['Go', 'TS'] } });
     const answers = { 'years of experience': '7', relocate: true, langs: ['Go', 'TS'] };
     expect(reply.json()).toEqual({ answers });
-    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers, usedBy: {} });
+    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers, usedBy: {}, 'ai-draft-approved': [] });
     expect((await profileOnDisk())['person']).toEqual(syntheticProfile()['person']);
   });
 

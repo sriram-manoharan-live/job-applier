@@ -92,6 +92,35 @@ Put your resume PDF at `~/.job-applier/resume.pdf` (or pass a path) and run:
 - The proposal (values and quotes) waits in `~/.job-applier/imports/resume-proposal.json` (0600) until decided;
   `apply import prune` removes it. Resume text is never written to logs.
 
+## AI-drafted answers to application questions
+
+When a run stops because the form asks something your profile and saved answers do not cover, a model can draft the
+answers for you to approve:
+
+    apply draft <appId>                   # or "Draft answers" on the application's page in the portal
+    apply <url> --draft                   # draft at once if the run stops at needs-input, then resume
+    apply resume <appId> --draft          # draft, approve, type the rest, then resume
+
+- **Drafts only from your own material**: your profile (without contact details, demographics or work authorization),
+  your saved answers, `~/.job-applier/resume.pdf` and the newest LinkedIn export copy (`apply import linkedin --copy`).
+  The question, its options and help text come from the employer's page and are sent as data the model is told to
+  ignore instructions in. The model has no tools and answers in JSON only.
+- **Every draft is checked.** Each one must quote your sources word for word; a chosen option must be one of the
+  field's own options; a draft with no verifiable quote, low confidence, or a value the field does not take goes back
+  to you as "needs you", with no proposed answer.
+- **Never drafted**: gender, race, ethnicity and other voluntary self-identification, disability, veteran status, work
+  authorization and sponsorship, criminal history, attestations, agreements and signatures, salary and compensation,
+  and file uploads. These questions are not sent to the model at all; you answer them (or save the answer once).
+- **Nothing is filled or submitted until you approve it.** You accept, edit or reject each draft (`--accept
+  all|<keys>` without a terminal). Accepted and edited answers are saved to your answers bank, for the role the
+  application uses, and labelled "AI draft, approved by you" in the portal; later applications fill them like any
+  saved answer. A rejected draft is dropped.
+- **Cost**: before a batch you see the token count and price estimate and are asked to confirm (`--yes` skips the
+  question). `llm.maxDraftCostUsd` in `config.json` caps one batch (default `2`); `llm.pricing` overrides the price per
+  million tokens. With the `claude-code` provider the use counts against your Claude plan instead.
+- Drafts wait in the application's folder (`applications/<appId>/drafts.json`, 0600). Prompts, quotes and answers are
+  never logged; only counts, tokens and timings are shown.
+
 ## Authoring fixtures
 
 Driver fixtures are built from rendered pages, because Workday and Ashby forms do not exist in the server's HTML.

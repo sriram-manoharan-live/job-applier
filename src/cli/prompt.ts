@@ -8,7 +8,7 @@ const ATTEMPTS = 3;
 /** Page text must not be able to move the cursor or recolour the terminal. */
 export const plain = (text: string) => text.replace(/\p{Cc}/gu, ' ');
 
-function describe(question: PendingQuestion): string {
+export function describe(question: PendingQuestion): string {
   const optional = question.required ? '' : ' (optional, Enter to skip)';
   const { options, type } = question;
   if (options?.length) {
@@ -20,7 +20,7 @@ function describe(question: PendingQuestion): string {
 }
 
 /** Turns option numbers into their text; anything else is judged as typed. */
-function chosen(question: PendingQuestion, line: string): unknown {
+export function chosen(question: PendingQuestion, line: string): unknown {
   const { options } = question;
   // A number is always the position shown in the list, even when an option's text is a number;
   // one out of range matches no option.
@@ -30,7 +30,12 @@ function chosen(question: PendingQuestion, line: string): unknown {
   return line.split(',').map((entry) => entry.trim()).filter(Boolean).map(pick);
 }
 
-/** Asks one line at a time on the terminal; `undefined` once the input has ended or `close` was called. */
+export type LineAsker = ReturnType<typeof createLineAsker>;
+
+/**
+ * Asks one line at a time on the terminal; `undefined` once the input has ended or `close` was called. One asker per
+ * conversation: lines that arrive early (pasted input) wait in it, and a second reader on the same input would lose them.
+ */
 export function createLineAsker(io: CommandIo) {
   const reader = createInterface({ input: io.input, terminal: false });
   const lines = reader[Symbol.asyncIterator]();
@@ -44,20 +49,18 @@ export function createLineAsker(io: CommandIo) {
   };
 }
 
-/** Asks each question on the terminal until its answer is valid. */
-export async function promptAnswers(questions: PendingQuestion[], io: CommandIo): Promise<Answer[]> {
-  const reader = createInterface({ input: io.input, terminal: false });
-  // The iterator keeps lines that arrive before they are asked for, as pasted input does.
-  const lines = reader[Symbol.asyncIterator]();
+/** Asks each question on the terminal until its answer is valid; on the given asker, or one of its own. */
+export async function promptAnswers(questions: PendingQuestion[], io: CommandIo, shared?: LineAsker): Promise<Answer[]> {
+  // The asker keeps lines that arrive before they are asked for, as pasted input does.
+  const asker = shared ?? createLineAsker(io);
   try {
     const answers: Answer[] = [];
     for (const question of questions) {
       for (let attempt = 1; ; attempt++) {
-        io.output.write(describe(question));
-        const next = await lines.next();
-        if (next.done) throw new AnswerError('Input ended before every question was answered');
+        const line = await asker.ask(describe(question));
+        if (line === undefined) throw new AnswerError('Input ended before every question was answered');
         try {
-          const value = await checkAnswer(question, chosen(question, next.value));
+          const value = await checkAnswer(question, chosen(question, line));
           if (value !== undefined) answers.push({ key: question.key, value });
           break;
         } catch (error) {
@@ -68,6 +71,6 @@ export async function promptAnswers(questions: PendingQuestion[], io: CommandIo)
     }
     return answers;
   } finally {
-    reader.close();
+    if (!shared) asker.close();
   }
 }

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- parsed CLI JSON is asserted on loosely */
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { resumeOnly } from '../../support/llm.ts';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -31,7 +32,7 @@ afterEach(async () => { vi.unstubAllEnvs(); await rm(home.root, { recursive: tru
 const c = (value: string, quote = value) => ({ value, source_quote: quote });
 const fake = (answer: unknown = fakeExtraction(), seen: LlmSettings[] = []): (settings: LlmSettings) => LlmProvider => (settings) => {
   seen.push(settings);
-  return { label: `Fake model (${settings.model})`, extractResume: async () => { if (answer instanceof Error) throw answer; return answer; } };
+  return { label: `Fake model (${settings.model})`, ...resumeOnly, extractResume: async () => { if (answer instanceof Error) throw answer; return answer; } };
 };
 
 /** Runs `apply <argv>`; `typed` is what the candidate types when it is a terminal. */
@@ -152,8 +153,8 @@ describe('[R45] apply import resume', () => {
     await writeFile(path.join(home.root, 'config.json'), JSON.stringify({ llm: { model: 'claude-sonnet-5-5', effort: 'medium' } }));
     await apply(['import', 'resume', '--provider', 'claude-code'], { provider: fake(fakeExtraction(), seen) });
     expect(seen).toEqual([
-      { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high' },
-      { provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium' },
+      { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high', maxDraftCostUsd: 2 },
+      { provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium', maxDraftCostUsd: 2 },
     ]);
   });
 

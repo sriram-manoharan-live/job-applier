@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON files are asserted on loosely */
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { resumeOnly } from '../support/llm.ts';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { commandRegistry } from '../../src/cli/commands/index.ts';
@@ -33,7 +34,7 @@ afterEach(async () => {
 });
 
 const onDisk = async () => JSON.parse(await readFile(seeded.profilePath, 'utf8')) as Record<string, any>;
-const model = (answer: () => Promise<unknown> = async () => fakeExtraction()): LlmProvider => ({ label: 'fake model', extractResume: answer });
+const model = (answer: () => Promise<unknown> = async () => fakeExtraction()): LlmProvider => ({ label: 'fake model', ...resumeOnly, extractResume: answer });
 
 async function importResume(...extra: string[]) {
   const out = { write: vi.fn() };

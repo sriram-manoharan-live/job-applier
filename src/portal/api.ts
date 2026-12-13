@@ -1,5 +1,10 @@
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { loadConfig } from '../config/config.ts';
+import {
+  AI_DRAFT_APPROVED, approvedKeys, clearApproved, currentDrafts, decideDraft, DRAFT_ACTIONS, DraftDecisionError, DraftStoreError,
+  planDrafts, priceOf, provenanceScope, readDrafts, runDrafts, undrafted, type DraftAction,
+} from '../draft/index.ts';
 import { AnswerError, checkAnswers, type Answer } from '../engine/answers.ts';
 import { writeFileAtomic } from '../home/atomic.ts';
 import type { HomePaths } from '../home/layout.ts';
@@ -8,7 +13,7 @@ import { LlmError, type LlmProvider } from '../llm/index.ts';
 import { defaultResumePath, importResume, ResumeError } from '../resume/index.ts';
 import {
   answerLayer, AnswerValueSchema, answersQuestion, deepMerge, DUMMY_PROFILE, isRoleSlug, listRoles, normalizeQuestionKey,
-  ProfileError, profileStore, readRoleFiles, roleExists, roleSource, splitForRole, writeProfile, writeRoleFiles, type AnswerBank,
+  loadFromSource, ProfileError, profileStore, readRoleFiles, roleExists, roleSource, splitForRole, writeProfile, writeRoleFiles, type AnswerBank,
   type ProfileSource,
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
@@ -129,6 +134,28 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
 
   /** One resume import at a time: each is a model call that takes a while and costs money. */
   let reading = false;
+  /** One drafting batch at a time (R46), for the same reason. */
+  let drafting = false;
+  /** The provenance scope of the bank an answers request edits. */
+  const scopeOf = (role: string | undefined): string => provenanceScope(sourceFor(role));
+  /** The drafts of an application, with the failures a request can cause as HTTP ones. */
+  const draftsOf = async (state: ApplicationState) => {
+    try {
+      return currentDrafts(await readDrafts(store, state.appId), state.pendingQuestions);
+    } catch (error) {
+      if (error instanceof DraftStoreError) throw new HttpError(409, error.message);
+      throw error;
+    }
+  };
+  /** What drafting this application's open questions would send and cost; nothing is sent. */
+  const draftPlan = async (state: ApplicationState) => {
+    const settings = (await loadConfig(context.home.root)).llm;
+    const provider = await context.provider();
+    const price = priceOf(settings.model, settings.pricing);
+    const questions = await undrafted(store, state.appId, state.pendingQuestions).catch(() => state.pendingQuestions);
+    const plan = await planDrafts({ home: context.home, profile: await loadFromSource(sourceFor(state.role)), questions, price });
+    return { settings, provider, price, plan };
+  };
   const resumeAvailable = async (): Promise<boolean> => (await stat(defaultResumePath(context.home)).catch(() => undefined))?.isFile() === true;
 
   const entry = (id: string) => tracked(() => tracker.get(id));
@@ -355,6 +382,72 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       const args = [state!.target.applyUrl, '--json', ...profileArgs(state!.role), ...context.runArgs];
       return { status: 202, json: { job: runner.start(application.appId, args, undefined, 'refill') } };
     }],
+    // AI-drafted answers to an application's pending questions (R46): drafts with their sources, the cost before a
+    // batch, and the candidate's decision on each. Only an accepted or edited answer reaches the answers bank.
+    ['GET', '/api/applications/:id/drafts', async ({ params }) => {
+      const state = await openState(params['id']!);
+      return { json: { drafts: await draftsOf(state) } };
+    }],
+    ['GET', '/api/applications/:id/drafts/estimate', async ({ params }) => {
+      const state = await openState(params['id']!);
+      if (!state.pendingQuestions.length) throw new HttpError(409, 'No questions are pending');
+      const { settings, provider, plan } = await draftPlan(state);
+      const billed = provider.kind === 'anthropic';
+      return {
+        json: {
+          provider: provider.label, billed, questions: plan.estimate.questions,
+          neverDraft: plan.items.filter(({ category }) => category).length,
+          inputTokens: plan.estimate.inputTokens, outputTokens: plan.estimate.outputTokens,
+          ...(billed && { usd: plan.estimate.usd, capUsd: settings.maxDraftCostUsd }),
+          sources: Object.keys(plan.sources),
+        },
+      };
+    }],
+    ['POST', '/api/applications/:id/drafts', async ({ params, body }) => {
+      const state = await openState(params['id']!);
+      // The browser shows the estimate first; the batch runs only on an explicit confirmation.
+      if (asObject(await body())['confirm'] !== true) throw new HttpError(400, 'Confirm the estimate first');
+      if (!state.pendingQuestions.length) throw new HttpError(409, 'No questions are pending');
+      if (drafting) throw new HttpError(409, 'Answers are already being drafted');
+      drafting = true;
+      try {
+        const { settings, provider, price, plan } = await draftPlan(state);
+        if (provider.kind === 'anthropic' && plan.estimate.usd > settings.maxDraftCostUsd) {
+          throw new HttpError(409, 'The estimate is over the cost cap: raise llm.maxDraftCostUsd in config.json');
+        }
+        const { drafts, stats } = await runDrafts({ plan, provider, store, appId: state.appId, pending: state.pendingQuestions, price, capUsd: settings.maxDraftCostUsd });
+        return { json: { drafts, stats } };
+      } catch (error) {
+        if (error instanceof LlmError) throw new HttpError(502, error.message);
+        throw error;
+      } finally {
+        drafting = false;
+      }
+    }],
+    ['POST', '/api/applications/:id/drafts/decide', async ({ params, body }) => {
+      const state = await openState(params['id']!);
+      const request = asObject(await body());
+      const { key, action } = request;
+      if (typeof key !== 'string') throw new HttpError(400, 'key must be a pending question key');
+      if (typeof action !== 'string' || !DRAFT_ACTIONS.includes(action as DraftAction)) throw new HttpError(400, 'action must be accept, edit or reject');
+      return serial(async () => {
+        let draft;
+        try {
+          draft = await validated(() => decideDraft({
+            home: context.home, store, appId: state.appId, questions: state.pendingQuestions, source: sourceFor(state.role),
+            key, action: action as DraftAction, value: request['value'],
+          }));
+        } catch (error) {
+          if (error instanceof DraftDecisionError || error instanceof DraftStoreError) throw new HttpError(409, error.message);
+          throw error;
+        }
+        // The approved answer counts as answered for this application's next resume, like one saved from the form.
+        if (draft.value !== undefined) {
+          answered.set(state.appId, [...(answered.get(state.appId) ?? []).filter((answer) => answer.key !== key), { key, value: draft.value }]);
+        }
+        return { json: { draft } };
+      });
+    }],
     ['GET', '/api/jobs/current', async () => ({ json: { job: runner.current ?? null } })],
     ['GET', '/api/roles', async () => {
       if (source.kind === 'file') return { json: { layered: false, roles: [], defaultRole: null } };
@@ -407,12 +500,20 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['GET', '/api/answers', async ({ query }) => {
       const role = await answersRole(query.get('role'));
       const bank = role === undefined ? { answers: ((await readProfile()).raw['answers'] ?? {}) as Record<string, unknown> } : await roleBank(role);
-      return { json: { ...bank, ...(role !== undefined && { role }), usedBy: await answerUsage(Object.keys(bank.answers)) } };
+      return {
+        json: {
+          ...bank, ...(role !== undefined && { role }), usedBy: await answerUsage(Object.keys(bank.answers)),
+          // Answers approved from AI drafts (R46), labelled as such in the editor.
+          [AI_DRAFT_APPROVED]: await approvedKeys(context.home, scopeOf(role)),
+        },
+      };
     }],
     ['POST', '/api/answers/edit', async ({ body }) => {
       const request = asObject(await body());
       const parsed = AnswerValueSchema.safeParse(request['value']);
       if (!parsed.success) throw new HttpError(400, 'An answer is invalid');
+      const role = await answersRole(request['role']);
+      let edited: string[] = [];
       return editAnswers((answers) => {
         const key = savedKey(answers, request['key']);
         // Adding never replaces an answer the bank already holds for that question, under any spelling.
@@ -431,15 +532,26 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
           delete answers[previous];
         }
         answers[key] = parsed.data;
-      }, await answersRole(request['role']));
+        edited = [previous, key];
+      }, role).then(async (result) => {
+        // Edited by hand: no longer the approved AI draft it may have been.
+        for (const changed of edited) await clearApproved(context.home, scopeOf(role), changed);
+        return result;
+      });
     }],
     ['POST', '/api/answers/remove', async ({ body }) => {
       const request = asObject(await body());
+      const role = await answersRole(request['role']);
+      let removed = '';
       return editAnswers((answers) => {
         const key = savedKey(answers, request['key']);
         if (!Object.hasOwn(answers, key)) throw new HttpError(404, 'No answer is saved for that question');
         delete answers[key];
-      }, await answersRole(request['role']));
+        removed = key;
+      }, role).then(async (result) => {
+        await clearApproved(context.home, scopeOf(role), removed);
+        return result;
+      });
     }],
     // Copies one answer from a role to another (R55): into the target role's own answers, never over one it has.
     ['POST', '/api/answers/copy', async ({ body }) => {

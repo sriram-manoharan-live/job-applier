@@ -75,3 +75,34 @@ describe('[R45] createProvider', () => {
     expect(createProvider({ provider: 'anthropic', model: 'm2', effort: 'high' }).label).toBe('Anthropic API (m2)');
   });
 });
+
+describe('[R46] the Claude Code provider drafting an answer', () => {
+  const draft = { instructions: 'Fixed rules.', context: '<candidate_sources>\nskills: Go\n</candidate_sources>', question: '<untrusted_question>\n{"label":"Avery?"}\n</untrusted_question>', jsonSchema: { type: 'object' } };
+
+  it('puts only the fixed rules on the command line, and the sources and question on stdin', async () => {
+    const run = vi.fn<ClaudeRunner>(async () => ({ stdout: ok({ answer: 'Go' }), code: 0 }));
+    const provider = createClaudeCodeProvider({ model: 'claude-opus-5-5', run });
+    expect(provider.kind).toBe('claude-code');
+    expect(await provider.draftAnswer(draft)).toEqual({ output: { answer: 'Go' } });
+    const [args, stdin] = run.mock.calls[0]!;
+    expect(args.slice(-2)).toEqual(['--system-prompt', 'Fixed rules.']);
+    expect(args).toContain('--no-session-persistence');
+    expect(args.join(' ')).not.toMatch(/Avery|skills: Go/);
+    expect(stdin).toBe(`${draft.context}\n\n${draft.question}\n`);
+  });
+
+  it('reads the usage Claude Code reports, from a real child process', async () => {
+    const reply = await createClaudeCodeProvider({ model: 'm', run: spawnClaude(FAKE) }).draftAnswer(draft);
+    expect(reply).toEqual({
+      output: { answer: 'Go', option: null, confidence: 'high', sources: [{ kind: 'profile', quote: 'skills: Go' }], needsCandidate: false, reason: 'Listed in your skills' },
+      usage: { input: 120, output: 40, cacheRead: 0, cacheWrite: 0 },
+    });
+  });
+
+  it('fills in usage parts Claude Code leaves out, and fails like resume reading does', async () => {
+    const partial = JSON.stringify({ is_error: false, structured_output: { answer: 'x' }, usage: {} });
+    expect((await createClaudeCodeProvider({ model: 'm', run: async () => ({ stdout: partial, code: 0 }) }).draftAnswer(draft)).usage)
+      .toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    await expect(createClaudeCodeProvider({ model: 'm', run: async () => ({ stdout: 'nope', code: 0 }) }).draftAnswer(draft)).rejects.toMatchObject({ kind: 'bad-output' });
+  });
+});

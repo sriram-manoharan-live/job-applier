@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { LlmError, type ExtractInput, type LlmProvider } from './provider.ts';
+import { LlmError, type DraftInput, type DraftOutput, type ExtractInput, type LlmProvider } from './provider.ts';
 
 export interface RunResult { stdout: string; code: number | null; missing?: boolean; timedOut?: boolean }
 
@@ -31,23 +31,49 @@ export interface ClaudeCodeOptions {
  * Headless Claude Code (`claude -p`) for a candidate signed in to Claude without an API key. It has no tools, so it
  * cannot read files: it gets the resume's extracted text on stdin, and answers in the extraction's JSON schema.
  */
+interface Reply {
+  is_error?: boolean;
+  structured_output?: unknown;
+  usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+}
+
 export function createClaudeCodeProvider({ model, run = spawnClaude('claude') }: ClaudeCodeOptions): LlmProvider {
+  /** Runs `claude -p` with the given extra flags (fixed text only: argv is visible to other processes). */
+  async function call(extra: string[], stdin: string, jsonSchema: Record<string, unknown>): Promise<Reply> {
+    const args = ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(jsonSchema), '--tools', '', '--no-session-persistence', '--model', model, ...extra];
+    const result = await run(args, stdin);
+    if (result.missing) throw new LlmError('failed', 'the `claude` command is not installed; install Claude Code or set llm.provider to "anthropic"');
+    if (result.timedOut) throw new LlmError('unavailable', 'Claude Code took too long');
+    let reply: Reply;
+    try {
+      reply = JSON.parse(result.stdout) as Reply;
+    } catch {
+      throw new LlmError(result.code === 0 ? 'bad-output' : 'failed', result.code === 0 ? undefined : 'Claude Code exited with an error');
+    }
+    if (result.code !== 0 || reply.is_error) throw new LlmError('failed', 'Claude Code reported an error: is it signed in? Run `claude` once to check');
+    if (reply.structured_output === undefined || reply.structured_output === null) throw new LlmError('bad-output');
+    return reply;
+  }
+
   return {
     label: `Claude Code (${model})`,
+    kind: 'claude-code',
     async extractResume({ text, jsonSchema, instructions }: ExtractInput): Promise<unknown> {
-      const args = ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(jsonSchema), '--tools', '', '--no-session-persistence', '--model', model];
-      const result = await run(args, `${instructions}\n\n<resume>\n${text}\n</resume>\n`);
-      if (result.missing) throw new LlmError('failed', 'the `claude` command is not installed; install Claude Code or set llm.provider to "anthropic"');
-      if (result.timedOut) throw new LlmError('unavailable', 'Claude Code took too long');
-      let reply: { is_error?: boolean; structured_output?: unknown };
-      try {
-        reply = JSON.parse(result.stdout) as typeof reply;
-      } catch {
-        throw new LlmError(result.code === 0 ? 'bad-output' : 'failed', result.code === 0 ? undefined : 'Claude Code exited with an error');
-      }
-      if (result.code !== 0 || reply.is_error) throw new LlmError('failed', 'Claude Code reported an error: is it signed in? Run `claude` once to check');
-      if (reply.structured_output === undefined || reply.structured_output === null) throw new LlmError('bad-output');
-      return reply.structured_output;
+      return (await call([], `${instructions}\n\n<resume>\n${text}\n</resume>\n`, jsonSchema)).structured_output;
+    },
+    async draftAnswer({ instructions, context, question, jsonSchema }: DraftInput): Promise<DraftOutput> {
+      // The fixed instructions replace Claude Code's own system prompt; the candidate's sources and the question go on stdin.
+      const reply = await call(['--system-prompt', instructions], `${context}\n\n${question}\n`, jsonSchema);
+      const usage = reply.usage;
+      return {
+        output: reply.structured_output,
+        ...(usage && {
+          usage: {
+            input: usage.input_tokens ?? 0, output: usage.output_tokens ?? 0,
+            cacheRead: usage.cache_read_input_tokens ?? 0, cacheWrite: usage.cache_creation_input_tokens ?? 0,
+          },
+        }),
+      };
     },
   };
 }
