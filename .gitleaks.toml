@@ -35,4 +35,10 @@ paths = [
   '''^\.sf/replan-\d+\.json$''',
   # Mirrors .pii-allowlist: the SRI-31 review quotes an SSH git remote and a retina asset name.
   '''^\.sf/review/SRI-31\.md$''',
+  # Mirrors .pii-allowlist: the mail monitor matches real ATS sender domains (greenhouse-mail.io,
+  # myworkday.com, ashbyhq.com), so its tests and plan need those addresses, not reserved domains.
+  '''^\.sf/tickets/SRI-70\.md$''',
+  '''^test/integration/mail-monitor\.test\.ts$''',
+  '''^test/unit/monitor/[^/]+\.test\.ts$''',
+  '''^test/unit/cli/mail\.test\.ts$''',
 ]
