@@ -148,7 +148,7 @@ function section(title: string, ...children: Node[]): HTMLElement {
 
 /**
  * Runs an action once: its controls are disabled until it settles, so a double click cannot send it twice. Then
- * reloads the list and the detail, puts focus back on the heading and says what happened in the page-wide live
+ * reloads the list and the detail (which puts focus on the heading) and says what happened in the page-wide live
  * region (one that already exists, so screen readers announce it). A failed refresh is not a failed action.
  */
 async function act(appId: string, done: string, action: () => Promise<unknown>): Promise<void> {
@@ -159,20 +159,15 @@ async function act(appId: string, done: string, action: () => Promise<unknown>):
   };
   busy(true);
   ui.actionStatus.textContent = '';
+  let acted = false;
   try {
     await action();
-  } catch (error) {
-    busy(false);
-    ui.actionStatus.textContent = (error as Error).message;
-    return;
-  }
-  try {
-    await loadApplications();
-    await renderDetail(appId);
-    byId('detail-heading').focus();
+    acted = true;
+    await Promise.all([loadApplications(), renderDetail(appId)]);
     ui.actionStatus.textContent = done;
   } catch (error) {
-    ui.actionStatus.textContent = `${done}, but the page could not refresh: ${(error as Error).message}`;
+    const { message } = error as Error;
+    ui.actionStatus.textContent = acted ? `${done}, but the page could not refresh: ${message}` : message;
   } finally {
     busy(false);
   }
@@ -261,6 +256,7 @@ async function renderDetail(appId: string): Promise<void> {
     section('Timeline', el('ol', { class: 'timeline', id: 'timeline' }, ...timelineItems(application.events).map((item) =>
       el('li', {}, el('time', { datetime: item.at }, item.when), ` · ${item.source} · ${item.status} · ${item.text}`)))),
   );
+  byId('detail-heading').focus();
 }
 
 function render(): void {
@@ -277,7 +273,7 @@ function render(): void {
   ui.showBoard.setAttribute('aria-pressed', String(route.view === 'board'));
   ui.showTable.setAttribute('aria-pressed', String(route.view === 'table'));
   if (route.view === 'detail') {
-    renderDetail(route.appId).then(() => byId('detail-heading').focus(), (error: Error) => showError(error.message));
+    renderDetail(route.appId).catch((error: Error) => showError(error.message));
     return;
   }
   const shown = filterApplications(applications, filters);
@@ -292,9 +288,11 @@ async function loadApplications(): Promise<void> {
 }
 
 async function start(): Promise<void> {
-  session = await api<Session>('/api/session');
+  let loaded: { applications: Summary[] };
+  [session, loaded] = await Promise.all([api<Session>('/api/session'), api<{ applications: Summary[] }>('/api/applications')]);
+  applications = loaded.applications;
+  renderFilters();
   ui.mode.textContent = session.dryRun ? 'DRY RUN: nothing will be submitted' : `Mode: ${session.mode}`;
-  await loadApplications();
   ui.statusFilters.addEventListener('change', readFilters);
   ui.ats.addEventListener('change', readFilters);
   ui.text.addEventListener('input', readFilters);

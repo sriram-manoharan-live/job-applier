@@ -106,11 +106,9 @@ export const filterApplications = (applications: readonly Summary[], filters: Fi
 
 /** One column per lifecycle status, in lifecycle order, empty ones kept; each column newest first. */
 export function groupByStatus(applications: readonly Summary[], statuses: readonly string[]): Column[] {
-  return statuses.map((status) => ({
-    status,
-    label: statusLabel(status),
-    applications: applications.filter((application) => application.status === status).sort(byUpdated),
-  }));
+  const buckets = new Map<string, Summary[]>(statuses.map((status) => [status, []]));
+  for (const application of applications) buckets.get(application.status)?.push(application);
+  return statuses.map((status) => ({ status, label: statusLabel(status), applications: buckets.get(status)!.sort(byUpdated) }));
 }
 
 /** How many applications each status has. */
@@ -132,14 +130,16 @@ export function badgesFor(application: Pick<Summary, 'status'>): Badge[] {
 }
 
 /** The statuses the "mark" action offers. Withdrawing has its own action, so it is not among them. */
-export const allowedMoves = (status: string, lifecycle: Lifecycle): string[] =>
-  (Object.hasOwn(lifecycle.transitions, status) ? lifecycle.transitions[status]! : []).filter((next) => next !== 'withdrawn');
+const movesFrom = (status: string, lifecycle: Lifecycle): readonly string[] =>
+  Object.hasOwn(lifecycle.transitions, status) ? lifecycle.transitions[status]! : [];
 
-export const canWithdraw = (status: string, lifecycle: Lifecycle): boolean =>
-  Object.hasOwn(lifecycle.transitions, status) && lifecycle.transitions[status]!.includes('withdrawn');
+export const allowedMoves = (status: string, lifecycle: Lifecycle): string[] =>
+  movesFrom(status, lifecycle).filter((next) => next !== 'withdrawn');
+
+export const canWithdraw = (status: string, lifecycle: Lifecycle): boolean => movesFrom(status, lifecycle).includes('withdrawn');
 
 /** The statuses of an application that is still being filled in, so stored progress may resume. */
-export const RESUMABLE: readonly string[] = ['draft', 'needs-input', 'blocked', 'at-review'];
+const RESUMABLE: readonly string[] = ['draft', 'needs-input', 'blocked', 'at-review'];
 
 /** Resume is offered only for unfinished progress on an application nobody has closed or sent. */
 export const canResume = (status: string, progress: { finished: boolean } | null): boolean =>
@@ -210,6 +210,7 @@ export function formatWhen(at: string): string {
   return new Date(time).toISOString().slice(0, 16).replace('T', ' ');
 }
 
+/** Mirrors `appIdSchema` in src/state/schema.ts, which this browser code cannot import (it pulls in zod). */
 const APP_ID = /^[0-9a-f]{64}$/;
 
 /** `#/` is the board, `#/table` the table, `#/applications/<id>` one application; anything else is the board. */
@@ -226,7 +227,7 @@ export function routeHref(route: Route): string {
   return route.view === 'table' ? '#/table' : '#/';
 }
 
-export interface Position {
+interface Position {
   column: number;
   row: number;
 }

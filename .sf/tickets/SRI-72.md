@@ -11,7 +11,7 @@ questions are shown read-only and resume reports the server's reply (202 started
 
 - **"Plain TypeScript, no build step"**: the page's code is written as `.ts` with erasable syntax only
   (tsconfig already has `erasableSyntaxOnly`). The portal serves it as JavaScript by stripping types at read
-  time with `node:module`'s `stripTypeScriptTypes` (Node ≥ 23.2; engines is ≥ 23.6), cached per file. No
+  time with `node:module`'s `stripTypeScriptTypes` (Node ≥ 23.2; engines is ≥ 23.6). No
   bundler, no output directory, no framework. The browser imports `/view.ts` and `/app.ts` served as
   `text/javascript`. Stripping is mode `'strip'` (no transform), so any non-erasable syntax fails loudly in the
   unit test that reads every asset.
@@ -36,8 +36,8 @@ questions are shown read-only and resume reports the server's reply (202 started
   are `role="list"`/cards `role="listitem"`. Arrow keys move between cards (left/right across columns,
   up/down within); Enter opens. Filters: status (multi-select checkboxes), ATS `<select>` built from the data,
   text `<input type="search">`; counts per status reflect the filters; a summary line in an `aria-live` region.
-  View toggle Board/Table (`aria-pressed` buttons; table is a real `<table>` with `<th scope>` and sortable by
-  updated date only — kept minimal).
+  View toggle Board/Table (`aria-pressed` buttons; the table is a real `<table>` with `<th scope>`, newest first,
+  with company, title, ATS, status and updated date only — kept minimal).
 - **Detail** (`#/applications/<id>`): heading, status, job link (`target=_blank rel="noopener noreferrer"`,
   only if `safeJobUrl`), timeline `<ol>`, screenshot gallery (`<figure>` + `<img src="/api/applications/<id>/
   screenshots/<n>" alt="Step n: step">` + `<figcaption>`, click/Enter enlarges in a `<dialog>`), pending
@@ -48,7 +48,7 @@ questions are shown read-only and resume reports the server's reply (202 started
     server message.
   - Open job page: the link above.
   - Withdraw: two-step in-page confirm (no `window.confirm`), → `status: 'withdrawn'`; hidden when not allowed.
-  Back link returns to the board keeping filters (filters live in `sessionStorage`-free module state + hash).
+  Back link returns to the board keeping filters (filters live in module state; the hash holds only the route).
 - **Static allowlist**: `ASSETS` gains `/app.ts`, `/view.ts` (type `text/javascript`, `strip: true`); `/app.js`
   is removed (index.html loads `/app.ts`). Still a fixed map; no URL reaches the filesystem.
 - **Typecheck**: `src/portal/public/tsconfig.json` (extends root, `lib: ["ES2024", "DOM"]`, `types: []`) for the
@@ -60,7 +60,7 @@ questions are shown read-only and resume reports the server's reply (202 started
 
 - `src/portal/public/view.ts` (new), `src/portal/public/app.ts` (new, replaces `app.js`),
   `src/portal/public/index.html`, `src/portal/public/app.css`, `src/portal/public/tsconfig.json` (new).
-- `src/portal/static.ts` — `.ts` assets via `stripTypeScriptTypes`, cached.
+- `src/portal/static.ts` — `.ts` assets via `stripTypeScriptTypes` (no cache: two small local files).
 - `src/portal/server.ts` — `/api/session` adds `statuses` and `transitions`.
 - `tsconfig.json`, `package.json` (typecheck script), `eslint.config.js`, `vitest.config.ts` (exclude only
   `src/portal/public/app.ts`, comment updated).
@@ -71,7 +71,7 @@ questions are shown read-only and resume reports the server's reply (202 started
   kept, order), filtering by each criterion and combinations, counts, badges, allowed moves per status (final
   statuses → none; withdraw separate), timeline order and source labels, screenshot URLs/alt text, `safeJobUrl`
   (`javascript:`, `data:`, relative, null), route parse/format incl. bad ids, `nextFocus` edges (empty
-  columns skipped, wrap/clamp).
+  columns skipped, clamp).
 - `test/unit/portal/static.test.ts` — `.ts` assets served stripped (no type annotations, parses as a module
   via `new vm.SourceTextModule`/`node --check`-style check), `/app.js` no longer served, no external origins,
   no inline handlers, no `innerHTML`.
