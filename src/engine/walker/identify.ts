@@ -1,4 +1,4 @@
-import { classifyButton, type Button } from './buttons.ts';
+import { classifyButton, goesForward, type Button } from './buttons.ts';
 
 /** A validation message the page shows, keyed by the field it belongs to (or `validation`). */
 export interface ValidationError {
@@ -66,6 +66,8 @@ export function isFinalPage(snapshot: PageSnapshot): boolean {
   if (snapshot.review) return true;
   const { current, total } = snapshot.indicator;
   if (current !== undefined && total !== undefined && total > 1 && current >= total) return true;
+  // A Next that is there but disabled means the page is not done, whatever else it offers.
+  if (snapshot.buttons.some((button) => button.disabled && goesForward(button))) return false;
   const classes = snapshot.buttons.filter((button) => !button.disabled).map((button) => classifyButton(button.name));
   return classes.includes('final') && !classes.some((kind) => kind === 'advance' || kind === 'ambiguous');
 }

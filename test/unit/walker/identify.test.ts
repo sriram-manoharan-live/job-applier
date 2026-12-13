@@ -39,6 +39,7 @@ describe('[R47] page identification', () => {
     expect(isFinalPage(snapshot({ buttons: [{ name: 'Submit', index: 0 }, { name: 'Next', index: 1 }] }))).toBe(false);
     expect(isFinalPage(snapshot({ buttons: [{ name: 'Apply', index: 0 }, { name: 'Continue to partner site', index: 1 }] }))).toBe(false);
     expect(isFinalPage(snapshot({ buttons: [{ name: 'Submit', index: 0, disabled: true }] }))).toBe(false);
+    expect(isFinalPage(snapshot({ buttons: [{ name: 'Next', index: 0, disabled: true }, { name: 'Send verification code', index: 1 }] }))).toBe(false);
     expect(isFinalPage(snapshot({ indicator: { text: 'Step 1 of 1', current: 1, total: 1 } }))).toBe(false);
     expect(isFinalPage(snapshot({ indicator: { text: 'Step 2 of 4', current: 2, total: 4 } }))).toBe(false);
   });

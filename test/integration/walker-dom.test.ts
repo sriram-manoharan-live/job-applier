@@ -126,4 +126,16 @@ describe('[R47] a driver fill as one page', () => {
     const blocked: StepResult = { kind: 'blocked', reason: 'captcha', detail: 'x' };
     expect(await pageFill(results(filled, blocked))).toEqual({ kind: 'stop', steps: [{ step: 'a', fields: [] }], result: blocked });
   });
+
+  it('reads a control marked invalid with no message wired to it, but not one whose message is hidden', async () => {
+    const page = await newPage();
+    await page.setContent(`<h1>Apply</h1><label for="phone">Phone</label><input id="phone" aria-invalid="true">
+      <input id="zip" aria-invalid="true" aria-errormessage="zip-error"><span id="zip-error" hidden>Hidden</span>
+      <input id="city" aria-label="City" aria-invalid="true"><button>Next</button>`);
+    const adapter = domAdapter({ root: page, guard: guard(), fill: noFill });
+    const current = await adapter.identify(undefined);
+    expect(await adapter.errors!(current)).toEqual([
+      { key: 'phone', message: 'Phone is invalid' }, { key: 'city', message: 'City is invalid' },
+    ]);
+  });
 });

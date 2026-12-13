@@ -104,7 +104,11 @@ export function readPage(root: Page | Frame, markStale = false): Promise<PageSna
     }
     for (const node of all('[aria-invalid="true"]').filter(visible)) {
       const message = byIds(node.getAttribute('aria-errormessage'), true) || byIds(node.getAttribute('aria-describedby'), true);
-      if (message) add(fieldKey(node), message, node);
+      // A control marked invalid with no message wired to it is still an error the page shows; one whose
+      // message is hidden is not.
+      const wired = node.getAttribute('aria-errormessage') !== null || node.getAttribute('aria-describedby') !== null;
+      const label = text(node.closest('label') ?? all('label').find((l) => l.getAttribute('for') === node.getAttribute('id')) ?? node) || node.getAttribute('aria-label') || fieldKey(node);
+      if (message || !wired) add(fieldKey(node), message || `${label} is invalid`, node);
     }
 
     const password = all('input[type="password"]').some(visible);
