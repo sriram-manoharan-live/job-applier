@@ -35,6 +35,9 @@ it('greenhouse: questions, dummy answers, review, R17 confirmation, mailed code,
   expect(report.audit).toEqual(['submitted']);
   expect(report.screenshots.at(-1)).toMatch(/-submitted\.png$/);
   expect(mock.codesSent).toBe(1);
+  // R32: neither the report nor anything the CLI printed carries the code or the email's text.
+  expect(report.leaked).toBe(false);
+  expect(mock.leaks(JSON.stringify(report))).toBe(false);
 }, 240_000);
 
 it('stays a dry run when the target is not the mock, even with the grant: review is reached, nothing is submitted', async () => {

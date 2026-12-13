@@ -52,6 +52,8 @@ export interface FlowReport {
   screenshots: string[];
   submissions: number;
   audit: string[];
+  /** Whether any CLI output or the audit log carried a verification code or the code email's text. */
+  leaked: boolean;
 }
 
 interface CliRun { code: number; result: Record<string, unknown>; stderr: string }
@@ -122,11 +124,13 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
     submit: createSubmitCommand({ mockAts: mock.grant }),
   };
   const steps: StepReport[] = [];
+  const printed: Array<{ write: { mock: { calls: Array<[string]> } } }> = [];
 
   /** Runs the CLI; a run that holds the review window resolves once it printed its result. */
   async function cli(argv: string[], terminal?: string): Promise<CliRun & { held: Promise<number> }> {
     const out = { write: vi.fn<(text: string) => void>() };
     const err = { write: vi.fn<(text: string) => void>() };
+    printed.push(out, err);
     const input = new PassThrough();
     if (terminal) input.write(terminal);
     const held = main([...argv, '--json', '--profile', profilePath], out, err, {
@@ -180,7 +184,9 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
     await page!.close();
     if (await resumed.held !== 0) throw new Error(`${ats}: the review window did not close cleanly`);
 
-    const audit = (await readFile(path.join(home, 'audit.log'), 'utf8')).split('\n').filter(Boolean)
+    const auditLog = await readFile(path.join(home, 'audit.log'), 'utf8');
+    const output = printed.flatMap(({ write }) => write.mock.calls.map(([text]) => text)).join('');
+    const audit = auditLog.split('\n').filter(Boolean)
       .map((line) => (JSON.parse(line) as { appId: string; outcome: string }))
       .filter((entry) => entry.appId === appId).map(({ outcome }) => outcome);
     const kept = path.join(options.reportDir, ats);
@@ -193,6 +199,7 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
       screenshots: files.map((file) => path.join(kept, file)),
       submissions: mock.submissions.filter((entry) => entry.ats === ats && entry.jobId === target.jobId).length,
       audit,
+      leaked: mock.leaks(output) || mock.leaks(auditLog),
     };
   } finally {
     await page?.context().close().catch(() => undefined);

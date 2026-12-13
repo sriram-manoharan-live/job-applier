@@ -46,6 +46,8 @@ export function mockAtsAllows(grant: MockAtsGrant | undefined, address: string |
 /**
  * Whether the element sits on the mock origin all the way up: its own document, its frame and every
  * frame above it to the page. An iframe from anywhere else, or a page that redirected off loopback, fails.
+ * The boundary is the frame chain, whose addresses come from the browser; the document's own address is
+ * read in the page's world and only ever narrows the answer.
  */
 type Element = Awaited<ReturnType<Locator['elementHandle']>>;
 
@@ -74,11 +76,13 @@ export const LOOPBACK_ONLY_PROXY = { server: 'http://127.0.0.1:1', bypass: '127.
 
 /**
  * Network confinement for a mock run, on top of the proxy: every request to any other origin, loopback
- * names and ports included, is aborted, so a form post, a fetch or a frame cannot leave the mock.
+ * names and ports included, is aborted, so a form post, a fetch or a frame cannot leave the mock. The mock
+ * opens no WebSockets, so every one is closed before it connects (request routing does not see them).
  */
 export async function confineToMockOrigin(context: BrowserContext, grant: MockAtsGrant): Promise<void> {
   if (!grants.has(grant)) throw new Error('Not a mock ATS grant');
   await context.route((url) => !mockAtsAllows(grant, url), (route) => route.abort('blockedbyclient'));
+  await context.routeWebSocket(() => true, (socket) => socket.close());
 }
 
 export const MOCK_CODE_SUBJECT = '[job-applier mock] Your verification code';

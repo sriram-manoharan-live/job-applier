@@ -22,7 +22,12 @@ async function writeReport(name: string, reports: FlowReport[]): Promise<void> {
   process.stdout.write(`mock ATS report: ${file}\n`);
 }
 
-const expectSubmitted = (report: FlowReport) => {
+const expectSubmitted = (mock: MockAtsServer, report: FlowReport) => {
+  // R32: the report and everything the CLI printed carry step statuses and screenshot paths, never a code or
+  // the code email's text.
+  expect(report.leaked).toBe(false);
+  expect(mock.leaks(JSON.stringify(report))).toBe(false);
+  expect(mock.codesSent).toBeGreaterThan(0);
   const statuses = report.steps.map(({ status }) => status);
   // Questions first (follow-ups may take another round), then review and the submission.
   expect(statuses.slice(-2)).toEqual(['review', 'review']);
@@ -54,7 +59,7 @@ describe.skipIf(gmail)('the mock ATS, offline (fake orca mail)', () => {
   it.each(MOCK_ATSES)('%s: needs-input → resume → review → submit → code → recorded submission', async (ats) => {
     const report = await runFlow(mock, ats, { emailClient: fakeMail(FAKE_ORCA), reportDir: REPORT_DIR });
     reports.push(report);
-    expectSubmitted(report);
+    expectSubmitted(mock, report);
     if (ats === 'workday') expect(mock.accounts.map(({ kind }) => kind)).toEqual(['created']);
   });
 });
@@ -70,7 +75,7 @@ describe.runIf(gmail)('the mock ATS with a real self-sent Gmail code', () => {
         reportDir: path.join(REPORT_DIR, 'gmail'),
       });
       await writeReport('gmail', [report]);
-      expectSubmitted(report);
+      expectSubmitted(mock, report);
       expect(mock.codesSent).toBe(1);
     } finally {
       vi.unstubAllEnvs();

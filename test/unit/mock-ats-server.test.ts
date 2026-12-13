@@ -77,6 +77,16 @@ describe('the mock ATS server', () => {
     expect(JSON.stringify(await (await fetch(mock.url('/__mock/submissions'))).json())).not.toContain(mail.code);
   });
 
+  it('tells a report that carries an issued code, or the code email\'s text, from one that does not', async () => {
+    const flow = await post('/__mock/flow', { ats: 'ashby', kind: 'submit', jobId: 'a1' });
+    expect(flow.status).toBe(200);
+    const mail = await lastCode();
+    expect(mock.leaks(`{"steps":[{"status":"review"}],"note":"${mail.code}"}`)).toBe(true);
+    expect(mock.leaks(`stderr: ${mail.body}`)).toBe(true);
+    expect(mock.leaks(codeBody('').trim())).toBe(false);
+    expect(mock.leaks('{"steps":[{"status":"review"}],"screenshots":["1-review.png"]}')).toBe(false);
+  });
+
   it('gives each flow its own code and drops a flow after three wrong ones', async () => {
     const first = await post('/__mock/flow', { ats: 'workday', kind: 'create-account', jobId: 'R1' });
     const one = (await lastCode()).code;

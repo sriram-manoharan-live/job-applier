@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMockAtsGrant, type MockAtsGrant } from '../../src/browser/mock-ats.ts';
 import { resolveInside } from '../support/fixture-server.ts';
-import { sendCode } from './mail.ts';
+import { codeBody, sendCode } from './mail.ts';
 
 const FIXTURES = fileURLToPath(new URL('../fixtures', import.meta.url));
 const OVERLAY = fileURLToPath(new URL('./public/mock.js', import.meta.url));
@@ -41,6 +41,8 @@ export interface MockAtsServer {
   accounts: AccountEvent[];
   /** How many codes were mailed; the codes themselves are never exposed. */
   codesSent: number;
+  /** Whether `text` carries a code this server issued, or the code email's wording (R32: reports hold neither). */
+  leaks(text: string): boolean;
   close(): Promise<void>;
 }
 
@@ -86,6 +88,7 @@ const json = (res: ServerResponse, status: number, value: unknown): void => {
 
 export async function startMockAts({ orca, mailbox }: MockAtsOptions): Promise<MockAtsServer> {
   const flows = new Map<string, Flow>();
+  const issued = new Set<string>();
   const server = createServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
       const status = error instanceof HttpError ? error.status : 500;
@@ -153,6 +156,7 @@ export async function startMockAts({ orca, mailbox }: MockAtsOptions): Promise<M
       throw new HttpError(502, (error as Error).message);
     }
     mock.codesSent += 1;
+    issued.add(code);
     json(res, 200, { flow: id });
   }
 
@@ -185,6 +189,7 @@ export async function startMockAts({ orca, mailbox }: MockAtsOptions): Promise<M
     submissions: [],
     accounts: [],
     codesSent: 0,
+    leaks: (text) => text.includes(codeBody('')) || [...issued].some((code) => text.includes(code)),
     close: () => new Promise<void>((resolve) => {
       server.close(() => resolve());
       server.closeAllConnections();

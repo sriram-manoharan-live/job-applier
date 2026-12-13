@@ -31,7 +31,7 @@ export async function launchBrowser(options: BrowserOptions = {}) {
     headless: options.headless ?? false,
     channel: options.channel,
     recordHar: harPath ? { path: harPath } : undefined,
-    ...(options.loopbackOnly && { proxy: { ...LOOPBACK_ONLY_PROXY } }),
+    ...(options.loopbackOnly && { proxy: { ...LOOPBACK_ONLY_PROXY }, serviceWorkers: 'block' as const }),
     ...(options.handleSignals === false && { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }),
   });
 

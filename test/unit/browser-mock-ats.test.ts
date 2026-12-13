@@ -1,3 +1,5 @@
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { BrowserContext, Locator } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -99,8 +101,14 @@ describe('the mock grant', () => {
   it('confines a context to the grant\'s origin, and refuses a forged grant', async () => {
     const grant = createMockAtsGrant(port, 'me@mail.example');
     const route = vi.fn();
-    const context = { route } as unknown as BrowserContext;
+    const routeWebSocket = vi.fn();
+    const context = { route, routeWebSocket } as unknown as BrowserContext;
     await confineToMockOrigin(context, grant);
+    const [anySocket, refuse] = routeWebSocket.mock.calls[0] as [(url: URL) => boolean, (socket: { close(): void }) => void];
+    expect(anySocket(new URL(`ws://127.0.0.1:${port}/a`))).toBe(true);
+    const close = vi.fn();
+    refuse({ close });
+    expect(close).toHaveBeenCalledOnce();
     const [match, handler] = route.mock.calls[0] as [(url: URL) => boolean, (route: { abort(code: string): void }) => void];
     expect(match(new URL(`http://127.0.0.1:${port}/a`))).toBe(false);
     expect(match(new URL('https://203.0.113.9/'))).toBe(true);
@@ -117,5 +125,15 @@ describe('the mock grant', () => {
     expect(isVerificationCodePattern(policy.codePattern)).toBe(true);
     expect(policy.codePattern.exec('Your job-applier mock verification code is: AB12CD')?.[1]).toBe('AB12CD');
     expect(policy.codePattern.test('Your verification code is: AB12CD')).toBe(false);
+  });
+
+  it('is granted only by tests: no shipped module outside its own makes a grant', async () => {
+    const sources = (await readdir('src', { recursive: true })).filter((file) => /\.[cm]?[jt]s$/.test(file));
+    expect(sources.length).toBeGreaterThan(20);
+    const granting: string[] = [];
+    for (const file of sources) {
+      if (/\bcreateMockAtsGrant\b/.test(await readFile(path.join('src', file), 'utf8'))) granting.push(file);
+    }
+    expect(granting).toEqual([path.join('browser', 'mock-ats.ts')]);
   });
 });
