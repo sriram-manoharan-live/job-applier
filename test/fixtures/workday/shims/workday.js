@@ -13,6 +13,8 @@
 //   ?verify=1         creating an account asks for an email verification instead of continuing
 //   ?notice=1         signing in asks for an email verification instead of continuing
 //   ?bare=1           the Sign In button has no automation id, only its name
+//   ?conditional=1    Self Identify (CC-305) is shown only to candidates in the United States
+//   ?expire=<name>    Next on that step finds the session over: the sign-in page comes back
 // Like Workday, Next validates after a delay and leaves the last errors up until then.
 (() => {
   const fixture = window.__fixture;
@@ -346,7 +348,15 @@
       await load(step);
       return;
     }
-    await load(flow[flow.indexOf(step) + 1]);
+    if (params.get('expire') === step) {
+      await load('account');
+      return;
+    }
+    let following = flow[flow.indexOf(step) + 1];
+    if (following === 'self-identify' && params.get('conditional') && fixture.model.country !== 'United States of America') {
+      following = 'review';
+    }
+    await load(following);
   });
 
   void load(step);

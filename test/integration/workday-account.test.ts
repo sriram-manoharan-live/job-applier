@@ -181,6 +181,7 @@ describe('guest apply', () => {
     const { results } = await drive(runContext(page, mode, mode === 'live' ? { account: liveAccount().account } : {}));
     expect(results[0]).toEqual({
       kind: 'filled', step: 'account', fields: [{ key: 'account', step: 'account', status: 'skipped', reason: 'guest apply' }],
+      page: { index: 1, pages: ['account'] },
     });
     expect(results[1]).toMatchObject({ step: 'my-information' });
     expect(await clicks(page)).toEqual(['guest', ...nexts(5)]);

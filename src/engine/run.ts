@@ -274,7 +274,10 @@ async function openApplication(current: Run): Promise<Application> {
     const stored = await store.load(appId);
     if (!stored) throw new Error('No stored application to resume');
     const step = resumePoint(stored, profileFingerprint, options.mode);
-    current.resume = { step, completedSteps: stored.completedSteps };
+    current.resume = {
+      step, completedSteps: stored.completedSteps,
+      ...(stored.walker && { pages: stored.walker.pages, pageIndex: stored.walker.pageIndex }),
+    };
     state = await store.update(appId, { pendingQuestions: [], lastResult: null, session });
   } else {
     const input = { target, mode: options.mode, currentStep: 'start', profileFingerprint };
@@ -358,7 +361,8 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
   current.filling = { driver, context };
   for await (const result of driver.steps(context)) {
     if (result.kind === 'blocked') return stopBlocked(current, page, result.reason, result.detail);
-    current.step = result.step;
+    // A walker names pages from their headings, which can hold a profile value: never stored as is.
+    current.step = current.app!.redact(result.step);
     if (result.kind === 'review') return reachReview(current, page);
     if (result.kind === 'needs-input') return needsInput(current, page, result);
     await saveStep(current, page, result);
@@ -395,6 +399,8 @@ async function saveStep(current: Run, page: Page, result: Extract<StepResult, { 
     await record(current, { currentStep: step });
     app.state = await app.store.completeStep(appId, { step, nextStep: `after:${step}`, fields });
   }
+  // The walker's place goes with the page, so a resumed run knows which pages it has walked (R47).
+  if (result.page) await record(current, { walker: { pageIndex: result.page.index, pages: result.page.pages.map(redact) } });
   for (const field of fields) app.logger.info({ step, fieldKey: field.key, status: field.status });
   app.logger.info({ step, status: 'done' });
 }

@@ -72,12 +72,14 @@ describe('apply through the engine with the real Workday driver', () => {
     expect(fields.find(({ key }) => key === 'phoneNumber')?.label).toBe('Phone Number');
   });
 
-  it('reaches review at the step when a validation error cannot be fixed, naming the field', async () => {
+  it('asks the candidate about a validation error it cannot fix, naming the field [R47]', async () => {
     const run = await apply(url('?reject=phone-number'));
-    expect(run.code).toBe(0);
-    expect(run.result).toMatchObject({ status: 'review', exitCode: 0 });
-    expect(run.stderr).toContain('Error: Phone Number is required: mismatch');
-    expect(run.state).toMatchObject({ completedSteps: ['my-information'] });
+    expect(run.code).toBe(10);
+    expect(run.result).toMatchObject({
+      status: 'needs-input', step: 'my-information',
+      pendingQuestions: [{ key: 'phonenumber', label: 'Phone Number: Error: Phone Number is required', type: 'text', required: true }],
+    });
+    expect(run.state).toMatchObject({ completedSteps: ['my-information'], walker: { pageIndex: 1, pages: ['my-information'] } });
   });
 
   it('stops for answers it does not have', async () => {

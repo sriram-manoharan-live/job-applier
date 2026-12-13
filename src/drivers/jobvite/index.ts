@@ -4,6 +4,7 @@ import { skipped, type FillContext } from '../../fill/primitives/core.ts';
 import type { Frame } from 'playwright';
 import type { LoadedProfile } from '../../profile/index.ts';
 import type { AtsDriver, FieldStatus, RunContext, StepResult } from '../../types.ts';
+import { pageFill, walkApplication } from '../../engine/walker/dom.ts';
 import { fillField, pendingQuestion, readFields, type Answer, type Field } from './form.ts';
 import { coverLabel, resumeLabel, selectors, submitName } from './selectors.ts';
 import { jobviteTables } from './synonyms.ts';
@@ -81,13 +82,13 @@ async function readNew(root: Frame, profile: LoadedProfile, seen: Map<string, nu
 }
 
 /**
- * Fills the one-page Jobvite form: the fields the profile maps (details and the resume upload),
+ * Fills one page of the Jobvite form: the fields the profile maps (details and the resume upload),
  * the custom questions, then the voluntary block. A required question the profile has no usable
  * answer for stops the run for the candidate; every other gap, and a fill that failed, is shown at
  * review. There is no draft to continue, so a resumed run fills every section again, which is safe
- * (R23). Nothing here clicks the form's send button: the run ends at review.
+ * (R23). Nothing here clicks the form's send button: the walker ends the run at review.
  */
-async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
+async function* fillPage(ctx: RunContext, first: boolean): AsyncIterable<StepResult> {
   const root = ctx.frame ?? ctx.page.mainFrame();
   if (await root.locator(selectors.form).count() === 0) throw new Error('The Jobvite application form was not found');
   const profile = ctx.profile as LoadedProfile;
@@ -99,7 +100,8 @@ async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
   const seen = new Map<string, number>();
   // Filling can reveal follow-up questions, so the form is read again until nothing new shows.
   let fresh = await readNew(root, profile, seen);
-  if (fresh.length === 0) throw new Error('The Jobvite application form has no fields to fill');
+  // A later page may ask nothing required (a notice, an EEO page left blank); the first must have fields.
+  if (first && fresh.length === 0) throw new Error('The Jobvite application form has no fields to fill');
   for (; fresh.length > 0; fresh = await readNew(root, profile, seen)) {
     const now = [...inSection(fresh, 'details'), ...inSection(fresh, 'questions')];
     filled.push(...now);
@@ -120,8 +122,12 @@ async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
   } else {
     yield { kind: 'filled', step: 'questions', fields: of('questions') };
     yield { kind: 'filled', step: 'voluntary', fields: await fillAll(ctx, voluntary) };
-    yield { kind: 'review', step: 'review' };
   }
+}
+
+/** Walks every step of the application (R47); a one-page form is its own last page. */
+function steps(ctx: RunContext): AsyncIterable<StepResult> {
+  return walkApplication(ctx, (_page, visit) => pageFill(fillPage(ctx, visit === 0)), { label: 'Jobvite' });
 }
 
 const driver: AtsDriver = {

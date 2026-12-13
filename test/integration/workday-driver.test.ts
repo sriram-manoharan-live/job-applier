@@ -196,17 +196,19 @@ describe('validation after Next', () => {
     expect(error).toBeUndefined();
   });
 
-  it('reports an error it cannot fix and stops at review on that step', async () => {
+  it('reports an error it cannot fix and asks the candidate about that field [R47]', async () => {
     const page = await open('?reject=phone-number');
     const { results, error } = await drive(driver, runContext(page));
     expect(error).toBeUndefined();
-    expect(kinds(results)).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(kinds(results)).toEqual(['filled', 'filled', 'filled', 'needs-input']);
     const reported = results[2] as Extract<StepResult, { kind: 'filled' }>;
     expect(reported.fields.filter(({ status }) => status === 'mismatch')).toEqual([{
       key: 'phoneNumber', step: 'my-information', status: 'mismatch', reason: 'validation error',
       label: 'Error: Phone Number is required',
     }]);
-    expect(results[3]).toEqual({ kind: 'review', step: 'my-information' });
+    expect(results[3]).toEqual({ kind: 'needs-input', step: 'my-information', questions: [
+      { key: 'phoneNumber', label: 'Phone Number: Error: Phone Number is required', type: 'text', required: true },
+    ] });
     expect(await clicks(page)).toEqual(['next', 'next']);
     // The page is left where it is, with the error showing, for the candidate.
     expect(await locateAll(page, common.errorMessage).count()).toBe(1);
@@ -318,15 +320,15 @@ describe('the navigator on its own', () => {
     const page = await open('?bounce=my-information');
     const { results, error } = await drive(driver, runContext(page));
     expect(kinds(results)).toEqual(['filled']);
-    expect(String(error)).toContain('Workday returned to step my-information after my-information advanced');
+    expect(String(error)).toContain('Workday returned to page my-information after my-information advanced');
     expect(await clicks(page)).toEqual(['next']);
   });
 
-  it('reports a step Workday sends back with a server-side error, and stops at review', async () => {
+  it('reports a step Workday sends back with a server-side error, and asks about it [R47]', async () => {
     const page = await open('?serverreject=phone-number');
     const { results, error } = await drive(driver, runContext(page));
     expect(error).toBeUndefined();
-    expect(kinds(results)).toEqual(['filled', 'filled', 'review']);
+    expect(kinds(results)).toEqual(['filled', 'filled', 'needs-input']);
     // The fields filled before stay in the result, with only the rejected one marked.
     const [first, again] = results as Extract<StepResult, { kind: 'filled' }>[];
     expect(again!.fields.map(({ key }) => key)).toEqual(first!.fields.map(({ key }) => key));
@@ -334,7 +336,7 @@ describe('the navigator on its own', () => {
       key: 'phoneNumber', step: 'my-information', status: 'mismatch', reason: 'validation error',
       label: 'Error: the server rejected this value',
     }]);
-    expect(results[2]).toEqual({ kind: 'review', step: 'my-information' });
+    expect(results[2]).toMatchObject({ kind: 'needs-input', step: 'my-information', questions: [{ key: 'phoneNumber' }] });
     expect(await clicks(page)).toEqual(['next']);
   });
 
@@ -364,7 +366,32 @@ describe('the navigator on its own', () => {
     expect(results.at(-2)).toEqual({ kind: 'filled', step: 'my-information', fields: [
       { key: 'validation', step: 'my-information', status: 'mismatch', reason: 'validation error', label: 'Back again' },
     ] });
-    expect(results.at(-1)).toEqual({ kind: 'review', step: 'my-information' });
+    expect(results.at(-1)).toMatchObject({ kind: 'needs-input', step: 'my-information' });
+  });
+
+  it('tries Next once more on a step that neither leaves nor complains, then stops [R47]', async () => {
+    const page = await newPage();
+    await page.setContent(`<section data-automation-id="applyFlowMyInfoPage">x</section>
+      <button data-automation-id="bottom-navigation-next-button" onclick="window.nexts = (window.nexts ?? 0) + 1">Save and Continue</button>`);
+    const results: StepResult[] = [];
+    let error: unknown;
+    try {
+      for await (const result of walk(runContext(page), [fakeStep(async () => ({ fields: [] }))], 500)) results.push(result);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(kinds(results)).toEqual(['filled']);
+    expect(String(error)).toBe('WalkStop: Workday stayed on page my-information after Next twice, with no error shown');
+    expect(await page.evaluate('window.nexts')).toBe(2);
+  });
+
+  it('lets a guard stop on Next through, rather than calling the step stuck', async () => {
+    const page = await newPage();
+    await page.setContent(`<section data-automation-id="applyFlowMyInfoPage">x</section>
+      <button data-automation-id="bottom-navigation-next-button">Submit</button>`);
+    const walking = walk(runContext(page), [fakeStep(async () => ({ fields: [] }))], 500);
+    await walking.next();
+    await expect(walking.next()).rejects.toBeInstanceOf(GuardStop);
   });
 
   it('stops blocked when a step says the run cannot go on by itself', async () => {

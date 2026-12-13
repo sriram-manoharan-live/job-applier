@@ -324,7 +324,7 @@ describe('the driver on a page that misbehaves', () => {
     const frame = await (await page.locator('iframe').elementHandle())!.contentFrame();
     const results = await run(createAshbyDriver({ fillTimeoutMs: 2_000 }), page, {}, frame!);
     expect(results.map((result) => result.kind === 'blocked' ? 'blocked' : result.step)).toEqual(['resume', 'application', 'voluntary', 'review']);
-    expect(results[0]).toEqual({ kind: 'filled', step: 'resume', fields: [] });
+    expect(results[0]).toMatchObject({ kind: 'filled', step: 'resume', fields: [] });
     expect(results[1]).toMatchObject({ fields: [{ key: 'phone', status: 'filled' }] });
     expect(await frame!.locator('input').inputValue()).toBe('+1 555-0142');
   });
