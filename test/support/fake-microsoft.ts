@@ -34,6 +34,8 @@ export interface RecordedRequest {
 }
 
 export interface FakeMicrosoftOptions {
+  /** Graph answers at most this many messages per page and links the rest with `@odata.nextLink`. */
+  pageSize?: number;
   /** Scope string the token endpoint grants. */
   grantedScope?: string;
   /** Access-token lifetime in seconds (MSAL treats < 5 minutes as already expired). */
@@ -227,14 +229,19 @@ export class FakeMicrosoft {
     const since = filter.match(/receivedDateTime ge (\S+)/)?.[1];
     const terms = [...filter.matchAll(/contains\(subject,'((?:[^']|'')*)'\)/g)].map((match) => match[1]!.replace(/''/g, "'"));
     const top = Number(params.get('$top') ?? '10');
-    const rows = this.messages
+    const skip = Number(params.get('$skip') ?? '0');
+    const pageSize = this.options.pageSize ?? top;
+    const all = this.messages
       .filter((message) => senders.length === 0 || senders.includes(message.from.toLowerCase()))
       .filter((message) => since === undefined || Date.parse(message.receivedDateTime) >= Date.parse(since))
       .filter((message) => terms.every((term) => message.subject.toLowerCase().includes(term.toLowerCase())))
       .sort((a, b) => Date.parse(b.receivedDateTime) - Date.parse(a.receivedDateTime))
-      .slice(0, top)
-      .map((message) => ({ id: message.id, from: { emailAddress: { address: message.from } } }));
-    send(200, { value: rows });
+      .slice(skip);
+    const rows = all.slice(0, pageSize).map((message) => ({ id: message.id, from: { emailAddress: { address: message.from } } }));
+    const more = all.length > pageSize;
+    const next = new URLSearchParams(params);
+    next.set('$skip', String(skip + pageSize));
+    send(200, { value: rows, ...(more ? { '@odata.nextLink': `https://graph.microsoft.com/v1.0/me/messages?${next}` } : {}) });
   }
 
   private render(message: FakeGraphMessage, textWanted: boolean) {

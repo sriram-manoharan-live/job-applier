@@ -185,6 +185,34 @@ describe('Outlook mail client against a fake Graph server', () => {
     expect(ms.graphRequests()[1]!.query.get('$filter')).toBe('receivedDateTime ge 2026-12-09T11:59:00.000Z');
   });
 
+  it('follows Graph paging in the fallback so unrelated newer mail cannot hide a code', async () => {
+    ms.options.rejectSenderFilter = true;
+    ms.options.pageSize = 2;
+    ms.messages = [
+      synthetic({ id: 'n1', from: 'news@other.example', receivedDateTime: '2026-12-09T12:05:00Z' }),
+      synthetic({ id: 'n2', from: 'news@other.example', receivedDateTime: '2026-12-09T12:04:00Z' }),
+      synthetic({ id: 'n3', from: 'news@other.example', receivedDateTime: '2026-12-09T12:03:00Z' }),
+      synthetic({ id: 'code', receivedDateTime: '2026-12-09T12:02:00Z' }),
+    ];
+    expect(await client().search({ senders: [sender], since })).toEqual(['outlook:msg:code']);
+    // A limit stops the paging once enough matches are found.
+    ms.messages = [synthetic({ id: 'a' }), synthetic({ id: 'b' }), synthetic({ id: 'c' })];
+    expect(await client().search({ senders: [sender], since, limit: 1 })).toEqual(['outlook:msg:a']);
+  });
+
+  it('never follows a paging link to another host', async () => {
+    ms.options.failNextGraph = 400;
+    const requests = ms.graphRequests().length;
+    ms.messages = [synthetic()];
+    ms.options.rawNextGraph = JSON.stringify({
+      value: [{ id: 'ok', from: { emailAddress: { address: sender } } }],
+      '@odata.nextLink': 'https://evil.example/v1.0/me/messages',
+    });
+    // failNextGraph answers the first request; rawNextGraph the second.
+    expect(await client().search({ senders: [sender] })).toEqual(['outlook:msg:ok']);
+    expect(ms.graphRequests().length - requests).toBe(2);
+  });
+
   it('drops fallback rows whose sender is missing', async () => {
     ms.options.failNextGraph = 400;
     ms.options.rawNextGraph = JSON.stringify({ value: [{ id: 'nofrom' }, { id: 'ok', from: { emailAddress: { address: sender } } }] });

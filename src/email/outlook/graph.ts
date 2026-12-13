@@ -2,6 +2,8 @@ import { checkedQuery, DEFAULT_LIMIT, type MailMessage, type MailProvider, type 
 import { authenticatedSender, type InternetMessageHeader } from "./headers.ts";
 import type { Fetch } from "./network.ts";
 
+/** Pages of the local-filter fallback: bounds the work when a mailbox is busy. */
+const MAX_FALLBACK_PAGES = 5;
 export const GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0";
 const REF_PREFIX = "outlook:msg:";
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -137,11 +139,19 @@ export function createOutlookMailClient(options: OutlookMailOptions): MailProvid
       try {
         return ids(await get(`/me/messages?${outlookSearchParams(query)}`, timeoutMs, signal));
       } catch (error) {
-        // Graph rejects some sender filters as too complex: filter senders locally instead. Only the
-        // newest `limit` messages since the trigger are seen, so a code buried under more than that
-        // many newer messages is missed and the candidate is asked (fails safe).
+        // Graph rejects some sender filters as too complex: filter senders locally instead, following
+        // Graph's own paging links (same host only) so unrelated newer mail cannot bury a code.
         if (!(error instanceof GraphStatusError) || error.status !== 400) throw error;
-        return ids(await get(`/me/messages?${outlookSearchParams(query, false)}`, timeoutMs, signal), senders);
+        const wanted = query.limit ?? DEFAULT_LIMIT;
+        const found: string[] = [];
+        let next: string | undefined = `/me/messages?${outlookSearchParams(query, false)}`;
+        for (let page = 0; next && page < MAX_FALLBACK_PAGES && found.length < wanted; page += 1) {
+          const result = await get(next, timeoutMs, signal);
+          found.push(...ids(result, senders));
+          const link = text(result["@odata.nextLink"]);
+          next = link?.startsWith(`${base}/`) ? link.slice(base.length) : undefined;
+        }
+        return found.slice(0, wanted);
       }
     },
     async read(ref, timeoutMs, signal) {

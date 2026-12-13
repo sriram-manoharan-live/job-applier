@@ -54,7 +54,7 @@ const readOnly = (scopes: readonly string[]): boolean => {
 };
 const BEYOND_READ_ONLY = "Outlook granted permissions beyond read-only mail";
 
-/** The cache lives only in the Keychain; while `holding`, writes wait until the grant is checked. */
+/** The cache lives only in the Keychain; its writes wait (`hold`) until the grant is checked (`release`). */
 function keychainCachePlugin(secret: KeychainSecret) {
   let holding = false;
   let pending: string | undefined;
@@ -68,10 +68,8 @@ function keychainCachePlugin(secret: KeychainSecret) {
       if (stored) context.tokenCache.deserialize(stored);
     },
     async afterCacheAccess(context: TokenCacheContext) {
-      if (!context.cacheHasChanged) return;
-      const serialized = context.tokenCache.serialize();
-      if (holding) pending = serialized;
-      else await secret.set(serialized);
+      // Only sign-in and refresh change the cache, and both hold: a write waits for its grant check.
+      if (holding && context.cacheHasChanged) pending = context.tokenCache.serialize();
     },
   };
   return {
@@ -107,6 +105,34 @@ export function createOutlookAuth(options: OutlookAuthOptions): OutlookAuth {
 
   const account = async () => (await app.getTokenCache().getAllAccounts())[0];
 
+  let queue: Promise<void> = Promise.resolve();
+  const silentToken = async (forceRefresh: boolean): Promise<string> => {
+    const signedIn = await account().catch(() => {
+      throw new Error("Could not read the Outlook sign-in");
+    });
+    if (!signedIn) throw new OutlookNotConnectedError();
+    // A refresh is saved only once its grant is known to be read-only.
+    cache.hold();
+    let commit = false;
+    try {
+      const result = await app.acquireTokenSilent({ account: signedIn, scopes: [...OUTLOOK_SCOPES], forceRefresh })
+        .catch((error: unknown) => {
+          throw error instanceof InteractionRequiredAuthError
+            ? new OutlookNotConnectedError("The Outlook sign-in has expired. Run `apply mail connect outlook`.")
+            : new Error("Could not get an Outlook access token");
+        });
+      protect(result.accessToken);
+      // A later admin or user consent could widen what refreshed tokens carry: refuse to use or keep them.
+      if (!readOnly(result.scopes)) {
+        throw new OutlookNotConnectedError(`${BEYOND_READ_ONLY}; Outlook mail is not read until that is removed`);
+      }
+      commit = true;
+      return result.accessToken;
+    } finally {
+      await cache.release(commit);
+    }
+  };
+
   return {
     async connect(onCode) {
       cache.hold();
@@ -137,23 +163,11 @@ export function createOutlookAuth(options: OutlookAuthOptions): OutlookAuth {
         if (!committed) await cache.release(false);
       }
     },
-    async getAccessToken(forceRefresh = false) {
-      const signedIn = await account().catch(() => {
-        throw new Error("Could not read the Outlook sign-in");
-      });
-      if (!signedIn) throw new OutlookNotConnectedError();
-      const result = await app.acquireTokenSilent({ account: signedIn, scopes: [...OUTLOOK_SCOPES], forceRefresh })
-        .catch((error: unknown) => {
-          throw error instanceof InteractionRequiredAuthError
-            ? new OutlookNotConnectedError("The Outlook sign-in has expired. Run `apply mail connect outlook`.")
-            : new Error("Could not get an Outlook access token");
-        });
-      protect(result.accessToken);
-      // A later admin or user consent could widen what refreshed tokens carry: refuse to use them.
-      if (!readOnly(result.scopes)) {
-        throw new OutlookNotConnectedError(`${BEYOND_READ_ONLY}; Outlook mail is not read until that is removed`);
-      }
-      return result.accessToken;
+    getAccessToken(forceRefresh = false) {
+      // One at a time: the cache hold below is shared state.
+      const run = queue.then(() => silentToken(forceRefresh));
+      queue = run.then(() => undefined, () => undefined);
+      return run;
     },
     async status() {
       const signedIn = await account().catch(() => undefined);

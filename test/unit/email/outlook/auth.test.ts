@@ -131,6 +131,28 @@ describe('Outlook device-code sign-in', () => {
     );
   });
 
+  it('does not save a refresh that carries permissions beyond read-only mail', async () => {
+    const keychain = fakeKeychain();
+    const auth = authWith(keychain.secret);
+    await auth.connect(() => undefined);
+    const before = keychain.saved.get('job-applier:mail:outlook');
+    ms.options.grantedScope = 'Mail.Read Mail.Send openid profile offline_access';
+    await expect(auth.getAccessToken(true)).rejects.toBeInstanceOf(OutlookNotConnectedError);
+    expect(keychain.saved.get('job-applier:mail:outlook')).toBe(before);
+    // A good refresh is saved again, and overlapping calls do not trip over each other.
+    ms.options.grantedScope = undefined;
+    const [first, second] = await Promise.all([auth.getAccessToken(true), auth.getAccessToken()]);
+    expect(first).toBeTruthy();
+    expect(second).toBeTruthy();
+    expect(keychain.saved.get('job-applier:mail:outlook')).not.toBe(before);
+    // A failed call does not block the queue.
+    ms.options.refreshRevoked = true;
+    ms.options.expiresIn = 60;
+    await auth.getAccessToken(true).catch(() => undefined);
+    ms.options.refreshRevoked = false;
+    await expect(auth.getAccessToken(true)).resolves.toBeTruthy();
+  });
+
   it('refuses and does not store a grant broader than read-only mail', async () => {
     ms.options.grantedScope = 'Mail.Read Mail.Send openid profile offline_access';
     const keychain = fakeKeychain();

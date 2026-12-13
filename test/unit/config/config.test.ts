@@ -50,4 +50,15 @@ describe('config.json', () => {
     await saveMailProvider(home, 'gmail');
     expect((await loadConfig(home)).mail.provider).toBe('gmail');
   });
+
+  it('keeps unknown nested keys when the provider changes', async () => {
+    await writeFile(configPath(home), JSON.stringify({ mail: { note: 'x', outlook: { clientId: CLIENT_ID, extra: [1] } } }));
+    await saveMailProvider(home, 'outlook');
+    expect(JSON.parse(await readFile(configPath(home), 'utf8'))).toEqual({
+      mail: { note: 'x', provider: 'outlook', outlook: { clientId: CLIENT_ID, extra: [1] } },
+    });
+    await rm(configPath(home));
+    await saveMailProvider(home, 'gmail');
+    expect(JSON.parse(await readFile(configPath(home), 'utf8'))).toEqual({ mail: { provider: 'gmail' } });
+  });
 });

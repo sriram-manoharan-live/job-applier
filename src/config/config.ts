@@ -48,10 +48,12 @@ export async function loadConfig(home: string): Promise<AppConfig> {
   return parsed.data;
 }
 
-/** Set `mail.provider`, keeping every other key; the file is written atomically with mode 0600. */
+/** Set `mail.provider`, keeping every other key (also unknown nested ones); written atomically, mode 0600. */
 export async function saveMailProvider(home: string, provider: MailConfig['provider']): Promise<void> {
-  const current = await loadConfig(home);
-  const next = { ...current, mail: { ...current.mail, provider } };
+  await loadConfig(home); // refuses an invalid file rather than rewriting it
+  // The raw file is edited, not the parsed copy: the schema strips keys it does not know.
+  const raw = (await readRaw(home)) as { mail?: Record<string, unknown> };
+  const next = { ...raw, mail: { ...raw.mail, provider } };
   configSchema.parse(next);
   await writeFileAtomic(configPath(home), `${JSON.stringify(next, null, 2)}\n`);
 }
