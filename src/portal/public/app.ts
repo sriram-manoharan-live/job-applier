@@ -165,10 +165,10 @@ async function act(appId: string, done: string, action: () => Promise<unknown>):
     await action();
     acted = true;
     await Promise.all([loadApplications(), renderDetail(appId, mine)]);
-    ui.actionStatus.textContent = done;
+    if (mine === generation) ui.actionStatus.textContent = done;
   } catch (error) {
     const { message } = error as Error;
-    ui.actionStatus.textContent = acted ? `${done}, but the page could not refresh: ${message}` : message;
+    if (mine === generation) ui.actionStatus.textContent = acted ? `${done}, but the page could not refresh: ${message}` : message;
   } finally {
     busy(false);
   }

@@ -373,7 +373,8 @@ describe('portal board', () => {
     await expect.poll(() => away.page.locator('#detail-heading').textContent()).toMatch(/^Globex/);
     releaseStatus();
     await expect.poll(async () => (await tracked(away, away.submitted)).status).toBe('interview');
-    await expect.poll(() => away.page.locator('#action-status').textContent()).toBe('Marked as Interview');
+    await away.page.evaluate('new Promise((resolve) => setTimeout(resolve, 200))');
+    expect(await away.page.locator('#action-status').textContent()).toBe(''); // not announced on another application
     expect(await away.page.locator('#detail-heading').textContent()).toMatch(/^Globex/);
     expect(await away.page.getByText('Initech').count()).toBe(0);
 
