@@ -6,7 +6,8 @@ import { createLineAsker, plain } from '../cli/prompt.ts';
 import { readVerificationCode, type OrcaGmailClient } from '../email/index.ts';
 import type { HomePaths } from '../home/layout.ts';
 import { Tracker } from '../tracker/index.ts';
-import { appendAudit, type ApplicationStore } from '../state/index.ts';
+import { appendAudit, type ApplicationState, type ApplicationStore } from '../state/index.ts';
+import { stringLeaves } from '../log/index.ts';
 import type { AtsDriver, AtsTarget, RunContext, RunMode, SubmitContext, SubmitResult } from '../types.ts';
 import { failed, type Ask, type Reported } from './channel.ts';
 import { expectedCompany, refusal, type Confirmation, type SubmissionAuthority } from './gate.ts';
@@ -41,6 +42,18 @@ type AuditOutcome = 'submitted' | 'blocked' | 'error';
 async function audit(live: LiveSession, outcome: AuditOutcome): Promise<void> {
   const { appId, target } = live;
   await appendAudit(live.home, { appId, ats: target.ats, jobId: target.jobId, timestamp: live.now().toISOString(), outcome });
+}
+
+/**
+ * The tracker can be rebuilt from the state and the audit entry, so a failure never changes what the candidate is
+ * told; it goes to the step log, as the pipeline's own tracker failures do. Even that log failing is ignored.
+ */
+async function trackSubmit(live: LiveSession, sent: ApplicationState): Promise<void> {
+  const failure = await new Tracker(live.home).quietly((tracker) => tracker.recordOutcome(sent));
+  if (!failure) return;
+  await live.store.stepLogger(live.appId, { sensitiveValues: stringLeaves(live.profile) })
+    .then((logger) => logger.warn({ step: 'tracker', status: 'failed', msg: `tracker: ${failure}` }))
+    .catch(() => undefined);
 }
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : 'Submitting failed.';
@@ -100,8 +113,7 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
     // The click cannot be undone, so it is recorded before anything that can still go wrong.
     await audit(live, 'submitted');
     const sent = await live.store.update(live.appId, { finished: true, lastResult: { status: 'submitted', step: 'submit' } });
-    // The tracker can be rebuilt from this state and the audit entry: it never changes what the candidate is told.
-    await new Tracker(live.home).quietly((tracker) => tracker.recordOutcome(sent));
+    await trackSubmit(live, sent);
     if (result.kind === 'submitted') return submitted;
     // The application is sent whatever happens next, so the candidate is told so and can finish by hand.
     return await verify(live, result, trigger, ask).catch((error: unknown) => unverified(errorMessage(error)));

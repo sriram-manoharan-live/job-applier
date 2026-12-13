@@ -53,13 +53,11 @@ describe('tracking an application', () => {
 
     expect(entry).toEqual({
       appId: state.appId, ats: 'greenhouse', company: 'Acme-Corp', title: null,
-      jobUrl: 'https://boards.example/acme/jobs/101', status: 'draft',
+      jobUrl: 'https://boards.example/acme/jobs/101?gh_jid=101', status: 'draft',
       createdAt: state.createdAt, updatedAt: state.createdAt,
       events: [{ type: 'created', at: state.createdAt, source: 'cli', status: 'draft' }],
     });
     expect((await stat(file())).mode & 0o777).toBe(0o600);
-    const raw = await readFile(file(), 'utf8');
-    expect(raw).not.toContain('gh_jid');
     expect(Object.keys((await stored()).applications[0]!).sort()).toEqual(
       ['appId', 'ats', 'company', 'createdAt', 'events', 'jobUrl', 'status', 'title', 'updatedAt']);
     // Leaves no temp files behind.
@@ -115,6 +113,28 @@ describe('tracking an application', () => {
     const entry = await tracker.recordOutcome(await withResult(state, 'blocked', 'contact'));
     expect(entry).toMatchObject({ status: 'blocked', appId: state.appId });
     expect(await tracker.list()).toHaveLength(2);
+  });
+
+  it('keeps only the job\'s own routing parameters in the job URL', async () => {
+    const state = await applications.create({
+      target: { ...targetFor('101'), applyUrl: 'https://u:pw@acme.test/careers?utm_source=x&gh_jid=101&email=a#top' },
+      mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'start',
+    });
+    expect((await tracker.upsert(state)).jobUrl).toBe('https://acme.test/careers?gh_jid=101');
+    expect(await readFile(file(), 'utf8')).not.toMatch(/utm_source|email|pw|#top/);
+  });
+
+  it('adds an application it has not seen at the status its stored state shows, without repeating the result', async () => {
+    await tracker.upsert(await application('102'));
+    const state = await withResult(await application('101'), 'needs-input', 'questions');
+    const added = await tracker.upsert(state);
+    expect(added).toMatchObject({ status: 'needs-input' });
+    expect(added.events.map((event) => event.type)).toEqual(['created', 'needs-input']);
+
+    const sent = await withResult(await application('103'), 'submitted', 'submit');
+    const recorded = (await tracker.recordOutcome(sent))!;
+    expect(recorded.status).toBe('submitted');
+    expect(recorded.events.map((event) => event.type)).toEqual(['created', 'submitted']);
   });
 
   it('keeps a status the lifecycle will not leave, but still records the result', async () => {
@@ -222,6 +242,16 @@ describe('mark', () => {
     const entry = await tracker.get(state.appId);
     expect(entry.events).toHaveLength(9);
     expect(new Set(entry.events.map((event) => event.note)).size).toBe(9);
+  });
+
+  it('adds an application once when two processes start tracking it together', async () => {
+    const state = await application();
+    const first = await new Tracker(home, { now, applications }).upsert(state);
+    // This one looked before the other process added it: the add, under the lock, finds that entry.
+    vi.spyOn(tracker as unknown as { run: () => Promise<unknown> }, 'run').mockResolvedValueOnce(undefined);
+    tick();
+    expect(await tracker.upsert(state)).toEqual(first);
+    expect(await tracker.list()).toHaveLength(1);
   });
 
   it('leaves the old file intact when a write fails before it is renamed into place', async () => {

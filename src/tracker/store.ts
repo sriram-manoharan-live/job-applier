@@ -22,24 +22,38 @@ export interface TrackerOptions {
   applications?: ApplicationStore;
 }
 
-/** The posting's address without query, fragment or credentials: job data, never anything about the candidate. */
+/** Query parameters that name the job itself (a company-hosted Greenhouse or Jobvite page): kept, all others go. */
+const JOB_ROUTING_PARAMS = ['gh_jid', 'p'];
+
+/** The posting's address without credentials, fragment or any query beyond the job's own routing parameters. */
 function jobUrl(applyUrl: string): string {
   const url = new URL(applyUrl);
+  const route = new URLSearchParams();
+  for (const key of JOB_ROUTING_PARAMS) {
+    const value = url.searchParams.get(key);
+    if (value) route.set(key, value);
+  }
   url.username = '';
   url.password = '';
-  url.search = '';
+  url.search = route.toString();
   url.hash = '';
   return url.href;
 }
 
+/** The application as its stored state describes it, so an entry made late (or rebuilt) starts where it stands. */
 function entryFrom(state: ApplicationState): TrackerEntry {
-  const { appId, ats, target, createdAt } = state;
-  return {
+  const { appId, ats, target, createdAt, lastResult } = state;
+  const entry: TrackerEntry = {
     // One odd company name must not make the whole file invalid.
     appId, ats, company: expectedCompany(target).trim().slice(0, MAX_TEXT) || ats, title: null, jobUrl: jobUrl(target.applyUrl),
     status: 'draft', createdAt, updatedAt: createdAt,
     events: [{ type: 'created', at: createdAt, source: 'cli', status: 'draft' }],
   };
+  if (lastResult) {
+    entry.status = (state.finished ? 'submitted' : statusForOutcome(lastResult)) ?? 'draft';
+    addEvent(entry, { type: lastResult.status, at: state.updatedAt, source: 'cli', status: entry.status, ref: lastResult.step });
+  }
+  return entry;
 }
 
 function addEvent(entry: TrackerEntry, event: TrackerEvent): void {
@@ -82,7 +96,7 @@ export class Tracker {
     return this.run((file) => find(file, id), false);
   }
 
-  /** Adds the application as a draft when it is not tracked yet. */
+  /** Adds the application, at the status its stored state shows, when it is not tracked yet. */
   async upsert(state: ApplicationState): Promise<TrackerEntry> {
     // Most calls find the application already tracked: look first, so those never rewrite the file.
     const known = await this.run((file) => file.applications.find((entry) => entry.appId === state.appId), false);
@@ -97,7 +111,9 @@ export class Tracker {
     const { lastResult } = state;
     if (!lastResult) return undefined;
     return this.run((file) => {
-      const entry = ensure(file, state);
+      const entry = file.applications.find((known) => known.appId === state.appId);
+      // Not tracked yet: the entry made from the state already ends with this result.
+      if (!entry) return ensure(file, state);
       const next = statusForOutcome(lastResult);
       if (next && next !== entry.status && (canTransition(entry.status, next) || sentAfterWithdrawing(entry, next))) {
         entry.status = next;
@@ -201,14 +217,7 @@ export class Tracker {
   private async rebuild(): Promise<TrackerFile> {
     const entries = new Map<string, TrackerEntry>();
     for (const { state } of await this.applications.list()) {
-      if (!state) continue;
-      const entry = entryFrom(state);
-      const { lastResult } = state;
-      if (lastResult) {
-        entry.status = (state.finished ? 'submitted' : statusForOutcome(lastResult)) ?? 'draft';
-        addEvent(entry, { type: lastResult.status, at: state.updatedAt, source: 'cli', status: entry.status, ref: lastResult.step });
-      }
-      entries.set(state.appId, entry);
+      if (state) entries.set(state.appId, entryFrom(state));
     }
     for (const audit of (await readAudit(this.home)).filter((item) => item.outcome === 'submitted')) {
       const entry = entries.get(audit.appId) ?? {
@@ -226,7 +235,7 @@ export class Tracker {
   }
 }
 
-/** The application's entry, added as a draft when it is not tracked yet. */
+/** The application's entry, added from its stored state when it is not tracked yet. */
 function ensure(file: TrackerFile, state: ApplicationState): TrackerEntry {
   const known = file.applications.find((entry) => entry.appId === state.appId);
   if (known) return known;
