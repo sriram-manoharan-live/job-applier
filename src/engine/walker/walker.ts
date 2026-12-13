@@ -89,9 +89,14 @@ export function withErrors(fields: readonly FieldStatus[], errors: readonly Vali
 
 /**
  * Errors the walker could not fix: the page's steps again with each failing field marked, then a
- * question per failing field for the candidate. Nothing is clicked again (no blind retries).
+ * question per failing field for the candidate. Nothing is clicked again (no blind retries). A field
+ * the candidate already answered and the page still rejects is not asked again (the fill may not
+ * read that answer, as for contact details): with nothing left to ask, the run stops at review with
+ * the fields marked, for the candidate to fix on the page.
  */
-function* unfixed(filled: readonly PageStep[], errors: readonly ValidationError[], page: string): Generator<StepResult> {
+function* unfixed(
+  filled: readonly PageStep[], errors: readonly ValidationError[], page: string, answers: Readonly<Record<string, unknown>>,
+): Generator<StepResult> {
   // A page with nothing to fill (a consent page) still names the step its errors belong to.
   const steps = filled.length > 0 ? filled : [{ step: page, fields: [] }];
   const known = new Set(steps.flatMap(({ fields }) => fields.map(({ key }) => key)));
@@ -102,7 +107,11 @@ function* unfixed(filled: readonly PageStep[], errors: readonly ValidationError[
   }
   const labels = new Map(steps.flatMap(({ fields }) => fields.map(({ key, label }) => [key, label] as const)));
   const questions = new Map<string, PendingQuestion>();
-  for (const { key, message } of errors) {
+  const answered = (key: string) => {
+    const answer = answers[normalizeQuestionKey(key)];
+    return answer !== undefined && answer !== null && answer !== '';
+  };
+  for (const { key, message } of errors.filter(({ key }) => !answered(key))) {
     const name = labels.get(key);
     const asked = questions.get(key);
     questions.set(key, {
@@ -110,7 +119,8 @@ function* unfixed(filled: readonly PageStep[], errors: readonly ValidationError[
       label: asked ? `${asked.label}; ${message}` : name && name !== message ? `${name}: ${message}` : message,
     });
   }
-  yield { kind: 'needs-input', step: steps.at(-1)!.step, questions: [...questions.values()] };
+  const step = steps.at(-1)!.step;
+  yield questions.size > 0 ? { kind: 'needs-input', step, questions: [...questions.values()] } : { kind: 'review', step };
 }
 
 /**
@@ -173,7 +183,7 @@ export async function* walkPages<P extends WalkPage>(adapter: PageAdapter<P>, op
       // clicked again. With errors showing (a server-side check failed), it is reported like errors after Next.
       const errors = await adapter.errors?.(page) ?? [];
       if (errors.length === 0) throw new WalkStop(`${label} returned to page ${page.key} after ${previous!.key} advanced`);
-      yield* unfixed(page.key === previous?.key ? filledOf.get(page.key)! : [], errors, page.key);
+      yield* unfixed(page.key === previous?.key ? filledOf.get(page.key)! : [], errors, page.key, answers);
       return;
     }
     revisits.delete(page.key);
@@ -238,13 +248,20 @@ export async function* walkPages<P extends WalkPage>(adapter: PageAdapter<P>, op
       return;
     }
     const { errors } = outcome as Extract<Advance, { kind: 'errors' }>;
-    if (earlier !== undefined && await goBack(adapter, page, visit - earlier)) {
+    const went = earlier === undefined ? 0 : await goBack(adapter, page, visit - earlier);
+    if (earlier !== undefined && went === visit - earlier) {
       for (const { key } of errors) backFixed.add(key);
       for (const key of order.slice(earlier, visit + 1)) revisits.add(key);
       previous = page;
       continue;
     }
-    yield* unfixed(steps, errors, page.key);
+    if (went > 0) {
+      // Part of the way back: the errors are reported on the page the browser shows now.
+      const here = await adapter.identify(page);
+      yield* unfixed(filledOf.get(here.key) ?? [], errors, here.key, answers);
+      return;
+    }
+    yield* unfixed(steps, errors, page.key, answers);
     return;
   }
 }
@@ -258,7 +275,8 @@ function earliestPage(
   return at < 0 ? undefined : at;
 }
 
-async function goBack<P extends WalkPage>(adapter: PageAdapter<P>, page: P, times: number): Promise<boolean> {
-  for (let step = 0; step < times; step++) if (!await adapter.back!(page)) return false;
-  return true;
+/** Goes back up to `times` pages; how many it went. */
+async function goBack<P extends WalkPage>(adapter: PageAdapter<P>, page: P, times: number): Promise<number> {
+  for (let step = 0; step < times; step++) if (!await adapter.back!(page)) return step;
+  return times;
 }

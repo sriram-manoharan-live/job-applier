@@ -72,18 +72,18 @@ export type Choice =
   | { kind: 'none' }
   | { kind: 'ambiguous'; options: string[] };
 
+/** Whether a button would leave the page forward, plainly or by a half-match. */
+export const goesForward = (button: Button): boolean => ['advance', 'ambiguous'].includes(classifyButton(button.name));
+
 /**
  * The one button that leaves the page forward. Two different advance names, or any half-match,
  * is a question for the candidate; `chosen` is the candidate's earlier answer to that question,
- * honoured only for a button that is not final. A name repeated (a top and a bottom Next) is one.
+ * honoured only on a page that asks it again, for one of its options. Saved answers are the
+ * profile's, so a clear Next on another application's page wins over it. A name repeated (a top
+ * and a bottom Next) is one.
  */
 export function chooseAdvance(buttons: readonly Button[], chosen?: string): Choice {
   const usable = buttons.filter((button) => !button.disabled);
-  if (chosen !== undefined) {
-    const picked = usable.find((button) => normalizeName(button.name) === normalizeName(chosen));
-    const kind = picked && classifyButton(picked.name);
-    if (picked && kind !== 'final' && kind !== 'back') return { kind: 'advance', button: picked };
-  }
   // The first of buttons sharing a name (the top one of a top and a bottom Next).
   const advance: Button[] = [];
   const unclear: Button[] = [];
@@ -97,6 +97,9 @@ export function chooseAdvance(buttons: readonly Button[], chosen?: string): Choi
   }
   if (advance.length === 1 && unclear.length === 0) return { kind: 'advance', button: advance[0]! };
   if (advance.length === 0 && unclear.length === 0) return { kind: 'none' };
+  const picked = chosen === undefined ? undefined
+    : [...advance, ...unclear].find((button) => normalizeName(button.name) === normalizeName(chosen));
+  if (picked) return { kind: 'advance', button: picked };
   return { kind: 'ambiguous', options: [...advance, ...unclear].map((button) => button.name) };
 }
 

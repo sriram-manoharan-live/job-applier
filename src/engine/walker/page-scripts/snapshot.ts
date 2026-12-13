@@ -45,7 +45,10 @@ export function readPage(root: Page | Frame, markStale = false): Promise<PageSna
       node.getAttribute('aria-label') || '';
 
     // Two headings: the job title often tops every page, and the section heading tells them apart.
-    const heading = all('[data-page-title], h1, h2, h3, [role="heading"]').filter(visible).slice(0, 2).map(text)
+    // A heading inside an error summary ("There is a problem") is the page's complaint, not its name.
+    const complaint = '[role="alert"], .error, .error-summary, .invalid-feedback, [data-error], [data-automation-id="errorMessage"]';
+    const heading = all('[data-page-title], h1, h2, h3, [role="heading"]').filter((node) => visible(node) && !node.closest(complaint))
+      .slice(0, 2).map(text)
       .filter(Boolean).join(' ');
     const indicatorNode = all('[aria-current="step"], [data-step-indicator], .step-indicator, [data-automation-id="progressBarActiveStep"]')
       .find(visible);
@@ -71,7 +74,8 @@ export function readPage(root: Page | Frame, markStale = false): Promise<PageSna
         return { name: nameOf(node), index, disabled: !!node.disabled || node.getAttribute('aria-disabled') === 'true' };
       });
 
-    const busy = all('[aria-busy="true"], [role="progressbar"], .spinner, .loading, [data-loading]').some(visible);
+    // A progress bar with a value is a step bar on every page; only one with no value is a spinner.
+    const busy = all('[aria-busy="true"], [role="progressbar"]:not([aria-valuenow]), .spinner, .loading, [data-loading]').some(visible);
 
     const errors: { key: string; message: string; stale: boolean }[] = [];
     const seen = new Set<string>();

@@ -6,7 +6,8 @@ import type { Profile } from '../../profile/schema.ts';
 import { parseAtsUrl } from '../../resolve/ats-url.ts';
 import type { ActionMatcher, AtsDriver, FieldStatus, PendingQuestion, RunContext, StepResult } from '../../types.ts';
 import { pageFill, walkApplication } from '../../engine/walker/dom.ts';
-import { isFinalPage } from '../../engine/walker/identify.ts';
+import { goesForward } from '../../engine/walker/buttons.ts';
+import { isFinalPage, type PageSnapshot } from '../../engine/walker/identify.ts';
 import { fillBlock, scan, sections, type Block } from './form.ts';
 
 /** The submit button and the email-verification "send code" control are never clicked (R15). */
@@ -101,13 +102,19 @@ async function* fillPage(ctx: RunContext, first: boolean, last: boolean, seen: B
 }
 
 /**
+ * Whether the walk ends on this page: it is the final one, or it offers no way forward at all (a
+ * Submit still disabled is no way forward), so the expected questions are checked here.
+ */
+const lastPage = (snapshot: PageSnapshot): boolean => isFinalPage(snapshot) || !snapshot.buttons.some(goesForward);
+
+/**
  * Walks every page of the application (R47). Hosted Greenhouse keeps no draft, so a resumed run
  * refills every page; the primitives leave a field that already holds the right value alone (R23).
  * Never clicks Submit: the person reviews the form and submits it themselves.
  */
 function steps(ctx: RunContext): AsyncIterable<StepResult> {
   const seen: Block[] = [];
-  return walkApplication(ctx, (page, visit) => pageFill(fillPage(ctx, visit === 0, isFinalPage(page.snapshot), seen)),
+  return walkApplication(ctx, (page, visit) => pageFill(fillPage(ctx, visit === 0, lastPage(page.snapshot), seen)),
     { label: 'Greenhouse' });
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chooseAdvance, chooseBack, classifyButton, normalizeName, type Button } from '../../../src/engine/walker/buttons.ts';
+import { chooseAdvance, chooseBack, goesForward, classifyButton, normalizeName, type Button } from '../../../src/engine/walker/buttons.ts';
 
 describe('[R47] button classification', () => {
   it.each([
@@ -67,6 +67,19 @@ describe('[R47] choosing the way forward', () => {
     expect(chooseAdvance(buttons('Next', 'Submit'), 'Submit')).toEqual({ kind: 'advance', button: { name: 'Next', index: 0 } });
     expect(chooseAdvance(buttons('Back', 'Weiter', 'Continue'), 'Back')).toEqual({ kind: 'ambiguous', options: ['Weiter', 'Continue'] });
     expect(chooseAdvance(buttons('Next'), 'Gone')).toEqual({ kind: 'advance', button: { name: 'Next', index: 0 } });
+  });
+
+  it('uses a saved pick only where the page asks again and offers it, so a clear Next wins', () => {
+    expect(chooseAdvance(buttons('Next', 'Save and continue later'), 'Save and continue later')).toEqual({
+      kind: 'advance', button: { name: 'Save and continue later', index: 1 },
+    });
+    expect(chooseAdvance(buttons('Next', 'Save draft'), 'Save draft')).toEqual({ kind: 'advance', button: { name: 'Next', index: 0 } });
+    expect(chooseAdvance(buttons('Next', 'Continue'), 'Proceed')).toEqual({ kind: 'ambiguous', options: ['Next', 'Continue'] });
+    expect(chooseAdvance(buttons('Submit'), 'Submit')).toEqual({ kind: 'none' });
+  });
+
+  it('tells which buttons go forward', () => {
+    expect(buttons('Next', 'Continue to partner site', 'Submit', 'Back').map(goesForward)).toEqual([true, true, false, false]);
   });
 
   it('finds the back button, unless it is disabled', () => {

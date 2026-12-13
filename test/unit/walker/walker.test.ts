@@ -331,6 +331,54 @@ describe('[R47] the walker, when the page moves on by itself or has nothing to f
   });
 });
 
+describe('[R47] the walker, after code review', () => {
+  it('does not ask again about a field the candidate answered that the page still rejects: review, fields marked', async () => {
+    const errors: Advance = { kind: 'errors', errors: [{ key: 'phone', message: 'Invalid' }, { key: 'zip', message: 'Required' }] };
+    const { adapter } = app(pages('a'), { advance: { a: [errors] }, fields: { a: [field('phone', 'a'), field('zip', 'a')] } });
+    const some = await walk(adapter, { answers: { phone: '555', zip: '' } });
+    expect(some.results.at(-1)).toEqual({ kind: 'needs-input', step: 'a', questions: [{ key: 'zip', type: 'text', required: true, label: 'Required' }] });
+
+    const again = app(pages('a'), { advance: { a: [errors] }, fields: { a: [field('phone', 'a'), field('zip', 'a')] } });
+    const all = await walk(again.adapter, { answers: { phone: '555', zip: '10001' } });
+    expect(all.results.slice(-2)).toEqual([
+      { kind: 'filled', step: 'a', fields: [
+        { key: 'phone', step: 'a', status: 'mismatch', reason: 'validation error', label: 'Invalid' },
+        { key: 'zip', step: 'a', status: 'mismatch', reason: 'validation error', label: 'Required' },
+      ] },
+      { kind: 'review', step: 'a' },
+    ]);
+    const unset = app(pages('a'), { advance: { a: [errors] } });
+    expect((await walk(unset.adapter, { answers: { phone: null } })).results.at(-1)).toMatchObject({ kind: 'needs-input' });
+  });
+
+  it('reports the errors on an unknown page it got back to with nothing of its own filled', async () => {
+    const later: Advance = { kind: 'errors', errors: [{ key: 'email', message: 'Email is required' }] };
+    const { adapter, jump } = app(pages('a', 'b', 'c', 'elsewhere'), { back: true, fields: { a: [field('email', 'a')] }, advance: { c: [later] } });
+    let backs = 0;
+    adapter.back = async () => {
+      jump(3);
+      return backs++ === 0;
+    };
+    expect((await walk(adapter)).results.slice(-2)).toEqual([
+      { kind: 'filled', step: 'elsewhere', fields: [{ key: 'email', step: 'elsewhere', status: 'mismatch', reason: 'validation error', label: 'Email is required' }] },
+      { kind: 'needs-input', step: 'elsewhere', questions: [{ key: 'email', type: 'text', required: true, label: 'Email is required' }] },
+    ]);
+  });
+
+  it('reports the errors on the page it got back to when going back stops part of the way', async () => {
+    const later: Advance = { kind: 'errors', errors: [{ key: 'email', message: 'Email is required' }] };
+    const { adapter, calls } = app(pages('a', 'b', 'c'), { back: true, fields: { a: [field('email', 'a')], b: [field('city', 'b')] }, advance: { c: [later] } });
+    const back = adapter.back!;
+    adapter.back = async (page) => calls.backs === 0 && await back(page);
+    const { results, error } = await walk(adapter);
+    expect(error).toBeUndefined();
+    expect(results.slice(-2)).toEqual([
+      { kind: 'filled', step: 'b', fields: [field('city', 'b'), { key: 'email', step: 'b', status: 'mismatch', reason: 'validation error', label: 'Email is required' }] },
+      { kind: 'needs-input', step: 'b', questions: [{ key: 'email', type: 'text', required: true, label: 'Email is required' }] },
+    ]);
+  });
+});
+
 describe('[R47] marking fields with errors', () => {
   it('marks the fields named and adds the ones it does not know', () => {
     expect(withErrors([field('a', 's')], [{ key: 'a', message: 'Bad' }, { key: 'b', message: 'Missing' }], 's')).toEqual([
