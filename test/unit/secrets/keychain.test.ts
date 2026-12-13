@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger, memorySink, REDACTED } from '../../../src/log/index.ts';
 import { createTenantKeychain } from '../../../src/secrets/index.ts';
 
-const native = vi.hoisted(() => ({ entry: vi.fn(), get: vi.fn(), set: vi.fn() }));
+const native = vi.hoisted(() => ({ entry: vi.fn(), get: vi.fn(), set: vi.fn(), remove: vi.fn() }));
 vi.mock('@napi-rs/keyring', () => ({
   AsyncEntry: class {
     constructor(service: string, account: string) { native.entry(service, account); }
     getPassword = native.get;
     setPassword = native.set;
+    deletePassword = native.remove;
   },
 }));
 
@@ -19,6 +20,7 @@ describe('tenant Keychain', () => {
     const createEntry = vi.fn((service: string) => ({
       getPassword: () => saved.get(service) ?? null,
       setPassword: (password: string) => { saved.set(service, password); },
+      deletePassword: () => saved.delete(service),
     }));
     const keychain = createTenantKeychain({ createEntry });
     const host = 'first.example.test';
@@ -31,6 +33,9 @@ describe('tenant Keychain', () => {
     expect(createEntry.mock.calls).toEqual([
       'first', 'first', 'second', 'first', 'first', 'second',
     ].map((tenant) => [`job-applier:${tenant}.example.test`, 'job-applier']));
+    await keychain.deletePassword(host);
+    expect(await keychain.getPassword(host)).toBeNull();
+    expect(await keychain.getPassword('second.example.test')).toBe('Fixture-other');
   });
 
   it('registers secrets before the backend write and before returning a read', async () => {
@@ -43,6 +48,7 @@ describe('tenant Keychain', () => {
       createEntry: () => ({
         getPassword: () => read,
         setPassword: (password) => logger.info({ step: 'write', msg: password }),
+        deletePassword: () => true,
       }),
     });
     await keychain.setPassword('tenant.example.test', written);
@@ -65,7 +71,7 @@ describe('tenant Keychain', () => {
     const logger = createLogger({ sink });
     const keychain = createTenantKeychain({
       logger,
-      createEntry: () => ({ getPassword: () => null, setPassword: () => {} }),
+      createEntry: () => ({ getPassword: () => null, setPassword: () => {}, deletePassword: () => true }),
     });
     const prefix = 'Fixture$Pass7';
     const rotated = `${prefix}NewTail!`;
@@ -82,6 +88,7 @@ describe('tenant Keychain', () => {
       createEntry: () => ({
         async getPassword() { throw backendError; },
         async setPassword() { throw backendError; },
+        async deletePassword() { throw backendError; },
       }),
     });
     const host = 'tenant.example.test';
@@ -93,20 +100,28 @@ describe('tenant Keychain', () => {
     await expect(write).rejects.toHaveProperty('message',
       'Could not write the tenant password to Keychain');
     await expect(write).rejects.not.toHaveProperty('cause');
+    const remove = keychain.deletePassword(host);
+    await expect(remove).rejects.toHaveProperty('message',
+      'Could not remove the tenant password from Keychain');
+    await expect(remove).rejects.not.toHaveProperty('cause');
   });
 
   it('uses the native AsyncEntry on macOS when a backend is omitted', async () => {
     vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }));
     native.get.mockResolvedValue('Fixture-native');
     native.set.mockResolvedValue(undefined);
+    native.remove.mockResolvedValue(true);
     const keychain = createTenantKeychain();
     expect(native.entry).not.toHaveBeenCalled();
     await keychain.setPassword('native.example.test', 'Fixture-native');
     expect(await keychain.getPassword('native.example.test')).toBe('Fixture-native');
+    await keychain.deletePassword('native.example.test');
     expect(native.entry.mock.calls).toEqual([
       ['job-applier:native.example.test', 'job-applier'],
       ['job-applier:native.example.test', 'job-applier'],
+      ['job-applier:native.example.test', 'job-applier'],
     ]);
+    expect(native.remove).toHaveBeenCalledOnce();
     expect(native.set).toHaveBeenCalledWith('Fixture-native');
   });
 
