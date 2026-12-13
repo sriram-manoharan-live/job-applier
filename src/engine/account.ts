@@ -1,0 +1,43 @@
+import { createLineAsker, plain } from '../cli/prompt.ts';
+import type { CommandIo } from '../cli/commands/types.ts';
+import { readVerificationCode, type OrcaGmailClient } from '../email/index.ts';
+import type { Logger } from '../log/index.ts';
+import { createTenantKeychain } from '../secrets/index.ts';
+import type { AccountServices, AtsDriver } from '../types.ts';
+
+export interface AccountOptions {
+  driver: AtsDriver;
+  logger: Pick<Logger, 'addSecret'>;
+  emailClient: OrcaGmailClient;
+  /** Without a terminal there is nobody to confirm, so no account is ever created. */
+  io?: CommandIo;
+}
+
+/**
+ * The account tools of a live run with the real profile (R20). The Keychain is only opened when a
+ * driver asks, so a machine without one fails only at an account wall.
+ */
+export function createAccountServices({ driver, logger, emailClient, io }: AccountOptions): AccountServices {
+  let keychain: ReturnType<typeof createTenantKeychain> | undefined;
+  return {
+    keychain: () => (keychain ??= createTenantKeychain({ logger })),
+    async confirmCreate(tenantHost, email) {
+      if (!io?.isTTY) return false;
+      const asker = createLineAsker(io);
+      try {
+        const answer = await asker.ask(
+          `No saved ${plain(driver.ats)} account for ${plain(tenantHost)}. Create one for ${plain(email)} with a ` +
+          'generated password stored only in your Keychain, accepting the site\'s account terms and privacy notice? [yes/no]: ',
+        );
+        return /^\s*y(?:es)?\s*$/i.test(answer ?? '');
+      } finally {
+        asker.close();
+      }
+    },
+    verificationEmail: async (since) => driver.verificationEmail
+      ? await readVerificationCode(
+        { senders: driver.verificationSenders, ...driver.verificationEmail }, since, { client: emailClient },
+      )
+      : { kind: 'ask-candidate' },
+  };
+}

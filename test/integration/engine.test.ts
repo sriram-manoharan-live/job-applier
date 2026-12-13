@@ -11,7 +11,7 @@ import { loadDriver } from '../../src/drivers/registry.ts';
 import type { EngineDeps, Stage } from '../../src/engine/run.ts';
 import { applicationId, ApplicationLockBusy, ApplicationStore } from '../../src/state/index.ts';
 import { ensureHome } from '../../src/home/layout.ts';
-import type { AtsDriver, AtsTarget, StepResult } from '../../src/types.ts';
+import type { AtsDriver, AtsTarget, RunContext, StepResult } from '../../src/types.ts';
 import { fakeDriver, type FakeBehavior } from '../fixtures/fake-driver/driver.ts';
 import { syntheticProfile } from '../unit/profile/fixture.ts';
 
@@ -565,5 +565,33 @@ describe('headed keep-alive', () => {
     const waitForClose = vi.fn<EngineDeps['waitForClose']>();
     expect((await cli(fakeDeps({ waitForClose }).deps)).code).toBe(0);
     expect(waitForClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('account tools for the driver (R20)', () => {
+  const seen = async (args: string[], profile?: Record<string, unknown>) => {
+    if (profile) await writeFile(path.join(home, 'profile.json'), JSON.stringify(syntheticProfile(profile)), { mode: 0o600 });
+    const contexts: RunContext[] = [];
+    const driver: AtsDriver = {
+      ...fakeDriver('review'),
+      steps: async function* (context) { contexts.push(context); yield done; },
+    };
+    const run = await cli(fakeDeps(using(driver)).deps, args);
+    expect(run.code).toBe(0);
+    return contexts[0]!;
+  };
+
+  it('are given to a live run with the real profile only', async () => {
+    const context = await seen([url(), '--live'], { dummy: false });
+    expect(context.account).toMatchObject({
+      keychain: expect.any(Function), confirmCreate: expect.any(Function), verificationEmail: expect.any(Function),
+    });
+  });
+
+  it.each([
+    ['a dry run with the real profile', [url()], { dummy: false }],
+    ['a live run with the dummy profile', [url(), '--live'], undefined],
+  ])('are withheld from %s', async (_name, args, profile) => {
+    expect((await seen(args, profile)).account).toBeUndefined();
   });
 });
