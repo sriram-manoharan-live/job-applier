@@ -29,7 +29,8 @@ export const TRANSITIONS: Readonly<Record<Status, readonly Status[]>> = {
   confirmed: from('assessment', 'interview', 'offer', 'rejected', 'withdrawn'),
   assessment: from('interview', 'offer', 'rejected', 'withdrawn'),
   interview: from('assessment', 'offer', 'rejected', 'withdrawn'),
-  offer: from('withdrawn'),
+  // A rescinded offer is the employer's rejection.
+  offer: from('rejected', 'withdrawn'),
   rejected: from(),
   withdrawn: from(),
   'applied-elsewhere': from('confirmed', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'),

@@ -11,6 +11,9 @@ import { trackerFileSchema, type Source, type TrackerEntry, type TrackerEvent, t
 
 const MIN_ID_PREFIX = 8;
 const MAX_NOTE = 500;
+const MAX_TEXT = 500;
+
+class NewerTracker extends Error {}
 
 export interface TrackerOptions {
   now?: () => Date;
@@ -32,7 +35,8 @@ function jobUrl(applyUrl: string): string {
 function entryFrom(state: ApplicationState): TrackerEntry {
   const { appId, ats, target, createdAt } = state;
   return {
-    appId, ats, company: expectedCompany(target), title: null, jobUrl: jobUrl(target.applyUrl),
+    // One odd company name must not make the whole file invalid.
+    appId, ats, company: expectedCompany(target).trim().slice(0, MAX_TEXT) || ats, title: null, jobUrl: jobUrl(target.applyUrl),
     status: 'draft', createdAt, updatedAt: createdAt,
     events: [{ type: 'created', at: createdAt, source: 'cli', status: 'draft' }],
   };
@@ -94,7 +98,9 @@ export class Tracker {
     return this.run((file) => {
       const entry = file.applications.find((item) => item.appId === state.appId) ?? track(file, entryFrom(state));
       const next = statusForOutcome(lastResult);
-      if (next && next !== entry.status && canTransition(entry.status, next)) entry.status = next;
+      if (next && next !== entry.status && (canTransition(entry.status, next) || sentAfterWithdrawing(entry, next))) {
+        entry.status = next;
+      }
       addEvent(entry, {
         type: lastResult.status, at: this.stamp(), source, status: entry.status, ref: lastResult.step,
       });
@@ -162,18 +168,27 @@ export class Tracker {
     await writeFileAtomic(this.file, JSON.stringify(validate(trackerFileSchema, file, 'tracker')) + '\n', this.atomic);
   }
 
-  /** The stored file, or undefined (with `recovered` set) when it is missing or unusable. */
+  /**
+   * The stored file, or undefined (with `recovered` set) when it is missing or damaged. Only a damaged file is
+   * rebuilt: a read or permission error, or a file from a newer version, is refused instead, since a rebuild would
+   * lose the marks only the tracker knows.
+   */
   private async read(): Promise<TrackerFile | undefined> {
-    let raw: string | undefined;
+    const raw = await readPrivateFile(this.file);
+    if (raw === undefined) {
+      this.recovered = 'tracker.json was missing and has been rebuilt from the stored applications.';
+      return undefined;
+    }
     try {
-      raw = await readPrivateFile(this.file);
-      if (raw === undefined) {
-        this.recovered = 'tracker.json was missing and has been rebuilt from the stored applications.';
-        return undefined;
+      const parsed = parseJson(raw);
+      const version = (parsed as { schemaVersion?: unknown } | null)?.schemaVersion;
+      if (typeof version === 'number' && version > 1) {
+        throw new NewerTracker(`tracker.json is version ${version}, newer than this version of apply understands; update apply`);
       }
-      return validate(trackerFileSchema, parseJson(raw), 'tracker');
-    } catch {
-      // Unreadable, not private, or not a tracker: keep it for inspection and start over from the records.
+      return validate(trackerFileSchema, parsed, 'tracker');
+    } catch (error) {
+      if (error instanceof NewerTracker) throw error;
+      // Not JSON, or not a tracker: keep it for inspection and start over from the records.
       const aside = `${this.file}.corrupt-${this.now().getTime()}`;
       await rename(this.file, aside);
       this.recovered = `tracker.json was unreadable and has been rebuilt; the old file is ${path.basename(aside)}.`;
@@ -215,7 +230,19 @@ function track(file: TrackerFile, entry: TrackerEntry): TrackerEntry {
   return entry;
 }
 
+/**
+ * A real send overrides a withdrawal made before anything was sent: the tracker must not say "withdrawn" about an
+ * application the employer has, and a rebuild from the audit log would say "submitted" anyway.
+ */
+function sentAfterWithdrawing(entry: TrackerEntry, next: Status): boolean {
+  return next === 'submitted' && entry.status === 'withdrawn' &&
+    !entry.events.some((event) => event.status === 'submitted');
+}
+
 function find(file: TrackerFile, id: string): TrackerEntry {
+  if (id.length < MIN_ID_PREFIX && !file.applications.some((entry) => entry.appId === id)) {
+    throw new Error(`Give at least ${MIN_ID_PREFIX} characters of the application ID`);
+  }
   const matches = file.applications.filter((entry) => entry.appId === id ||
     (id.length >= MIN_ID_PREFIX && entry.appId.startsWith(id)));
   if (matches.length > 1) throw new Error('That ID matches more than one application; use more of it');

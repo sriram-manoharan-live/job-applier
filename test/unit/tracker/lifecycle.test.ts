@@ -14,7 +14,7 @@ describe('transition table', () => {
       ...allowed('confirmed', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'),
       ...allowed('assessment', 'interview', 'offer', 'rejected', 'withdrawn'),
       ...allowed('interview', 'assessment', 'offer', 'rejected', 'withdrawn'),
-      ...allowed('offer', 'withdrawn'),
+      ...allowed('offer', 'rejected', 'withdrawn'),
       ...allowed('applied-elsewhere', 'confirmed', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'),
     ];
     for (const from of STATUSES) {

@@ -129,6 +129,24 @@ describe('tracking an application', () => {
     expect(entry.events.at(-1)).toMatchObject({ type: 'needs-input', status: 'withdrawn', ref: 'questions' });
   });
 
+  it('moves a withdrawn draft to submitted when it is really sent, but not one withdrawn after a send', async () => {
+    let state = await application();
+    await tracker.upsert(state);
+    await tracker.mark(state.appId, 'withdrawn');
+    state = await withResult(state, 'submitted', 'submit');
+    expect((await tracker.recordOutcome(state))!.status).toBe('submitted');
+
+    await tracker.mark(state.appId, 'withdrawn');
+    expect((await tracker.recordOutcome(state))!.status).toBe('withdrawn');
+  });
+
+  it('keeps a company name the file can hold', async () => {
+    const long = await applications.create({ target: { ...targetFor('301'), boardToken: 'x'.repeat(600) }, mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'start' });
+    const blank = await applications.create({ target: { ...targetFor('302'), boardToken: '   ' }, mode: 'dry-run', profileFingerprint: fingerprint, currentStep: 'start' });
+    expect((await tracker.upsert(long)).company).toBe('x'.repeat(500));
+    expect((await tracker.upsert(blank)).company).toBe('greenhouse');
+  });
+
   it('keeps the latest update time when an event is stamped earlier', async () => {
     const state = await application();
     await tracker.upsert(state);
@@ -186,7 +204,7 @@ describe('mark', () => {
     await tracker.upsert(two);
 
     expect((await tracker.get(one.appId.slice(0, 12))).appId).toBe(one.appId);
-    await expect(tracker.get(one.appId.slice(0, 4))).rejects.toThrow('No tracked application has that ID');
+    await expect(tracker.get(one.appId.slice(0, 4))).rejects.toThrow('Give at least 8 characters of the application ID');
     await expect(tracker.get('f'.repeat(64))).rejects.toThrow('No tracked application has that ID');
     // Two IDs sharing a long start cannot both be told apart by it.
     const shared = one.appId.slice(0, 8);
@@ -293,7 +311,8 @@ describe('rebuilding', () => {
   it.each([
     ['garbage', 'this is not json', 0o600],
     ['a file that fails the schema', JSON.stringify({ schemaVersion: 1, applications: [{ appId: 'x' }] }), 0o600],
-    ['a file other users can read', JSON.stringify({ schemaVersion: 1, applications: [] }), 0o644],
+    ['a file with no version', JSON.stringify({ applications: [] }), 0o600],
+    ['a JSON null', 'null', 0o600],
     ['duplicate applications', '', 0o600],
   ])('moves %s aside and rebuilds', async (_name, contents, mode) => {
     const state = await application();
@@ -313,6 +332,18 @@ describe('rebuilding', () => {
     expect(tracker.recovered).toBe(`tracker.json was unreadable and has been rebuilt; the old file is tracker.json.corrupt-${clock.getTime()}.`);
     expect(await readdir(home.root)).toContain(`tracker.json.corrupt-${clock.getTime()}`);
     expect((await stat(file())).mode & 0o777).toBe(0o600);
+  });
+
+  it.each([
+    ['a file other users can read', JSON.stringify({ schemaVersion: 1, applications: [] }), 0o644, 'Expected a private regular file'],
+    ['a file from a newer version', JSON.stringify({ schemaVersion: 2, applications: [] }), 0o600, 'tracker.json is version 2'],
+  ])('refuses %s and leaves it as it is', async (_name, contents, mode, message) => {
+    await writeFile(file(), contents, { mode: 0o600 });
+    await chmod(file(), mode);
+
+    await expect(tracker.list()).rejects.toThrow(message);
+    expect(await readFile(file(), 'utf8')).toBe(contents);
+    expect(await readdir(home.root)).not.toContain(expect.stringMatching(/corrupt/));
   });
 });
 
