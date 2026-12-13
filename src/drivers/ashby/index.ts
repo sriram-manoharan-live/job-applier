@@ -2,7 +2,8 @@ import { confirmAts, urlMatches } from '../../detect/index.ts';
 import type { Locator } from 'playwright';
 import type { FillContext } from '../../fill/primitives/index.ts';
 import type { Profile } from '../../profile/index.ts';
-import type { AtsDriver, FieldStatus, RunContext, StepResult } from '../../types.ts';
+import type { AtsDriver, FieldStatus, PendingQuestion, RunContext, StepResult } from '../../types.ts';
+import { pageFill, walkApplication } from '../../engine/walker/dom.ts';
 import { fillEntry } from './fields.ts';
 import { fingerprintOf, labelAt, pendingQuestions, scan, type Entry, type Root } from './form.ts';
 import { selectors } from './selectors.ts';
@@ -106,7 +107,8 @@ export function createAshbyDriver(
     }
   }
 
-  async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
+  /** One page of the application; the walker decides from the page whether another follows (R47). */
+  async function* fillPage(ctx: RunContext): AsyncIterable<StepResult> {
     const root: Root = ctx.frame ?? ctx.page;
     const profile = ctx.profile as Profile;
     // The server sends no form: wait for the page's own script to render it.
@@ -119,14 +121,12 @@ export function createAshbyDriver(
     const uploaded = new Set<string>();
     const attachments: FieldStatus[] = [];
     let final: FieldStatus[] | undefined;
-    for (let round = 0; final === undefined; round++) {
+    let questions: PendingQuestion[] = [];
+    for (let round = 0; final === undefined && questions.length === 0; round++) {
       if (round > refills + 2) throw new Error('The form kept changing and never settled.');
       const entries = await scan(root, profile);
-      const questions = pendingQuestions(entries);
-      if (questions.length > 0) {
-        yield { kind: 'needs-input', step: 'application', questions };
-        return;
-      }
+      questions = pendingQuestions(entries);
+      if (questions.length > 0) continue;
       const files = entries.filter((entry) => entry.kind === 'file' && !uploaded.has(entry.key));
       if (files.length > 0 || round === 0) {
         const done = await pass(ctx, root, files);
@@ -143,11 +143,18 @@ export function createAshbyDriver(
       const after = await scan(root, profile);
       if (sameQuestions(after, entries)) final = filled;
     }
-    for (const step of ['application', 'voluntary'] as const) {
-      yield { kind: 'filled', step, fields: final.filter((field) => field.step === step) };
+    // The walker reads no further than a question, so asking is the last thing a page's fill does.
+    if (questions.length > 0) yield { kind: 'needs-input', step: 'application', questions };
+    else {
+      for (const step of ['application', 'voluntary'] as const) {
+        yield { kind: 'filled', step, fields: final!.filter((field) => field.step === step) };
+      }
     }
-    // Submit is never clicked: the guard refuses it, and review is where the person decides (R16).
-    yield { kind: 'review', step: 'review' };
+  }
+
+  /** Submit is never clicked: the guard refuses it, and review is where the person decides (R16). */
+  function steps(ctx: RunContext): AsyncIterable<StepResult> {
+    return walkApplication(ctx, () => pageFill(fillPage(ctx)), { label: 'Ashby' });
   }
 
   return {

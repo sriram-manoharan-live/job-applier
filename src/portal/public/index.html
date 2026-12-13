@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Job Applier</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.ts"></script>
+</head>
+<body>
+  <a class="skip" id="skip" href="#main">Skip to content</a>
+  <p id="dry-run" class="banner" role="alert" hidden></p>
+  <header>
+    <h1>Job Applier</h1>
+    <p id="mode" role="status"></p>
+    <nav aria-label="Sections">
+      <a href="#/" id="nav-applications">Applications</a>
+      <a href="#profile" id="nav-profile">Profile</a>
+      <a href="#answers" id="nav-answers">Answers</a>
+    </nav>
+  </header>
+  <main id="main" tabindex="-1">
+    <p id="error" role="alert" hidden></p>
+    <p id="action-status" role="status" aria-live="polite"></p>
+    <p id="job-status" role="status"></p>
+    <div id="controls" class="controls">
+      <form id="filters" role="search" aria-label="Filter applications">
+        <fieldset id="status-filters"><legend>Status</legend></fieldset>
+        <label for="ats-filter">ATS</label>
+        <select id="ats-filter"><option value="">All</option></select>
+        <label for="text-filter">Search</label>
+        <input id="text-filter" type="search" placeholder="Company, title or ATS" autocomplete="off">
+        <button id="clear-filters" type="button">Clear filters</button>
+      </form>
+      <div role="group" aria-label="View">
+        <button id="show-board" type="button" aria-pressed="true">Board</button>
+        <button id="show-table" type="button" aria-pressed="false">Table</button>
+      </div>
+    </div>
+    <p id="summary" aria-live="polite">Loading…</p>
+    <div id="board" class="board" role="region" aria-label="Applications by status"></div>
+    <div id="table" class="table" hidden></div>
+    <article id="detail" class="detail" hidden></article>
+    <section id="view-profile" aria-label="Profile" hidden></section>
+    <section id="view-answers" aria-label="Answers bank" hidden></section>
+  </main>
+  <dialog id="viewer" aria-labelledby="viewer-caption">
+    <figure>
+      <img id="viewer-image" alt="">
+      <figcaption id="viewer-caption"></figcaption>
+    </figure>
+    <button id="viewer-close" type="button">Close</button>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,297 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  --line: color-mix(in srgb, currentColor 20%, transparent);
+  --soft: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+body {
+  margin: 0 auto;
+  max-width: 90rem;
+  padding: 1.5rem;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.skip {
+  position: absolute;
+  left: -100vw;
+}
+
+.skip:focus {
+  left: 1rem;
+}
+
+#mode {
+  font-weight: 600;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.banner {
+  background: #b00020;
+  color: #fff;
+  font-weight: 700;
+  margin: 0 0 1rem;
+  padding: 0.6rem 1rem;
+  text-align: center;
+}
+
+nav {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+nav a[aria-current="page"] {
+  font-weight: 700;
+}
+
+fieldset {
+  margin: 0 0 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0 0 0.6rem;
+}
+
+.field.check {
+  align-items: center;
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.row {
+  border-top: 1px solid #8884;
+  padding-top: 0.6rem;
+}
+
+input[type="text"],
+input[type="email"],
+input[type="search"],
+input[type="date"],
+textarea,
+select {
+  font: inherit;
+  max-width: 32rem;
+}
+
+[aria-invalid="true"] {
+  outline: 2px solid #b00020;
+}
+
+.field-error,
+.error {
+  color: #b00020;
+}
+
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.answer {
+  margin: 0 0 0.8rem;
+}
+
+.answer .value {
+  margin: 0 0.6rem;
+}
+
+.used-by {
+  font-size: 0.9em;
+  margin: 0.2rem 0 0;
+}
+
+button.link {
+  background: none;
+  border: 0;
+  color: LinkText;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.badge,
+.flag {
+  color: #8a5a00;
+  font-weight: 600;
+}
+
+.badge {
+  margin-left: 0.5rem;
+#error {
+  border: 1px solid #c0392b;
+  padding: 0.5rem 0.75rem;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: end;
+  justify-content: space-between;
+}
+
+#filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+#status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  border: 1px solid var(--line);
+}
+
+[aria-pressed="true"] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(12rem, 1fr);
+  gap: 0.75rem;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+}
+
+.column {
+  background: var(--soft);
+  border-radius: 0.5rem;
+  padding: 0.5rem;
+}
+
+.column h2 {
+  font-size: 0.95rem;
+  margin: 0 0 0.5rem;
+}
+
+.count {
+  font-weight: 400;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#action-status:empty {
+  display: none;
+}
+
+.column ul,
+.gallery {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.column li + li {
+  margin-top: 0.5rem;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  padding: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+  background: Canvas;
+}
+
+.card:focus-visible,
+.card:hover {
+  outline: 2px solid Highlight;
+}
+
+.meta {
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.badge {
+  align-self: flex-start;
+  border-radius: 1rem;
+  font-size: 0.75rem;
+  padding: 0.05rem 0.5rem;
+  margin-left: 0.25rem;
+  border: 1px solid currentColor;
+}
+
+.badge-needs-input {
+  color: #b35c00;
+}
+
+.badge-blocked {
+  color: #c0392b;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.4rem;
+  text-align: left;
+}
+
+.gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.gallery figure {
+  margin: 0;
+}
+
+.shot {
+  padding: 0;
+  border: 1px solid var(--line);
+  background: none;
+  cursor: zoom-in;
+}
+
+.shot img {
+  display: block;
+  width: 12rem;
+  height: 8rem;
+  object-fit: cover;
+  object-position: top;
+}
+
+#viewer img {
+  max-width: 85vw;
+  max-height: 80vh;
+}
+
+.timeline {
+  padding-left: 1.25rem;
+}

@@ -77,6 +77,11 @@ describe('mail provider selection', () => {
     }
   });
 
+  it('builds Outlook on any platform with an injected secret and the global fetch', () => {
+    const mail = { provider: 'outlook' as const, outlook: { clientId: FAKE_CLIENT_ID, tenant: 'common' } };
+    expect(createMailProvider(mail, { secret: memorySecret() }).id).toBe('outlook');
+  });
+
   it('needs an app registration for Outlook', () => {
     expect(() => createMailProvider({ provider: 'outlook' })).toThrow('set mail.outlook.clientId in config.json');
   });

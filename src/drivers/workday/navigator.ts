@@ -1,17 +1,24 @@
 import { normalize, settles, type FillContext } from '../../fill/primitives/core.ts';
 import type { Profile } from '../../profile/index.ts';
-import type { FieldStatus, RunContext, StepResult } from '../../types.ts';
+import type { ValidationError } from '../../engine/walker/identify.ts';
+import { walkPages, withErrors, type PageAdapter, type WalkPage } from '../../engine/walker/walker.ts';
+import type { RunContext, StepResult } from '../../types.ts';
 import { StepMarkerMissing } from './errors.ts';
 import { common, containerPrefix, locate, locateAll, type Root } from './selectors.ts';
 import type { StepContext, WorkdayStep } from './steps/types.ts';
 
-/** A validation message the page showed after Next, and the key of the field it belongs to. */
-export interface ValidationError {
-  key: string;
-  message: string;
-}
+export type { ValidationError };
+export { withErrors };
 
 export type Advance = { kind: 'advanced' } | { kind: 'errors'; errors: ValidationError[] };
+
+/** Next was clicked and the step neither left nor said why. */
+export class NotAdvanced extends Error {
+  constructor(step: string) {
+    super(`Workday step ${step} did not advance and showed no validation errors`);
+    this.name = 'NotAdvanced';
+  }
+}
 
 const pathOf = (root: Root): string => {
   try {
@@ -103,76 +110,50 @@ export async function advance(root: Root, step: WorkdayStep, ctx: FillContext): 
   if (seen.outcome) return seen.outcome;
   const errors = await readErrors(root, step, false);
   if (errors.length > 0) return { kind: 'errors', errors };
-  throw new Error(`Workday step ${step.name} did not advance and showed no validation errors`);
+  throw new NotAdvanced(step.name);
 }
 
-/** The fields as the page's validation left them: each error marks its field a mismatch. */
-export function withErrors(fields: readonly FieldStatus[], errors: readonly ValidationError[], step: string): FieldStatus[] {
-  const reported = new Map<string, string>();
-  for (const { key, message } of errors) reported.set(key, [reported.get(key), message].filter(Boolean).join('; '));
-  const marked = fields.map((field): FieldStatus => reported.has(field.key)
-    ? { ...field, status: 'mismatch', reason: 'validation error', label: reported.get(field.key) } : field);
-  const known = new Set(fields.map((field) => field.key));
-  const unknown = errors.filter((error) => !known.has(error.key)).map((error): FieldStatus =>
-    ({ key: error.key, step, status: 'mismatch', reason: 'validation error', label: error.message }));
-  return [...marked, ...unknown];
+/** Workday's flow as walker pages: each step is found by its marker (R47). */
+interface StepPage extends WalkPage {
+  step: WorkdayStep;
 }
 
 /**
- * Walks the application: find the step on the page, fill it, yield it, click Next. Errors shown
- * after Next get one repair (fill again; filling is idempotent). Errors that remain are reported
- * on the step's fields and the run stops at review, with the page left as it is for the candidate.
+ * Walks the application with the shared walker (R47): find the step on the page, fill it, yield it,
+ * click Next. Errors shown after Next get one repair (fill again; filling is idempotent); errors that
+ * remain are reported on the step's fields and asked of the candidate. The account wall showing
+ * after the first step means the session ended.
  */
 export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], timeoutMs: number): AsyncGenerator<StepResult> {
   const root = ctx.frame ?? ctx.page;
   const profile = ctx.profile as Profile;
   const tenantHost = new URL(ctx.target.applyUrl).hostname;
-  let previous: WorkdayStep | undefined;
-  let previousFields: FieldStatus[] = [];
-  for (;;) {
-    const navigation: FillContext = { guard: ctx.guard, step: 'navigation', timeoutMs };
-    const step = await currentStep(root, steps, previous, navigation);
-    // Each pass moves forward, so the walk ends: a step that comes back after it advanced (Workday
-    // re-rendering it once its server-side checks failed) must not be filled and clicked again.
-    // With errors showing, it is reported like errors after Next, for the candidate to fix.
-    if (previous && step.order <= previous.order) {
-      const errors = await readErrors(root, step, false);
-      if (errors.length === 0) throw new Error(`Workday returned to step ${step.name} after ${previous.name} advanced`);
-      yield { kind: 'filled', step: step.name, fields: withErrors(step === previous ? previousFields : [], errors, step.name) };
-      yield { kind: 'review', step: step.name };
-      return;
-    }
-    if (step.terminal) {
-      yield { kind: 'review', step: step.name };
-      return;
-    }
-    const context: StepContext = {
-      root, fill: { guard: ctx.guard, step: step.name }, profile, mode: ctx.mode,
-      tenantHost, answerTimeoutMs: timeoutMs, ...(ctx.account && { account: ctx.account }),
-    };
-    // The page may answer Next with errors: fill again (filling is idempotent) and give it one more go.
-    let fields: FieldStatus[] | undefined;
-    let outcome: Advance | undefined;
-    for (let attempt = 0; outcome?.kind !== 'advanced' && attempt < 2; attempt++) {
+  const navigation: FillContext = { guard: ctx.guard, step: 'navigation', timeoutMs };
+  const adapter: PageAdapter<StepPage> = {
+    async identify(previous) {
+      const step = await currentStep(root, steps, previous?.step, navigation);
+      return { key: step.name, order: step.order, terminal: !!step.terminal, step };
+    },
+    async fill({ step }) {
+      const context: StepContext = {
+        root, fill: { guard: ctx.guard, step: step.name }, profile, mode: ctx.mode,
+        tenantHost, answerTimeoutMs: timeoutMs, ...(ctx.account && { account: ctx.account }),
+      };
       const result = await step.fill(context);
-      if ('questions' in result) {
-        yield { kind: 'needs-input', step: step.name, questions: result.questions };
-        return;
+      if ('questions' in result) return { kind: 'stop', steps: [], result: { kind: 'needs-input', step: step.name, questions: result.questions } };
+      if ('blocked' in result) return { kind: 'stop', steps: [], result: { kind: 'blocked', ...result.blocked } };
+      return { kind: 'filled', steps: [{ step: step.name, fields: result.fields }], advanced: result.advanced };
+    },
+    async advance({ step }) {
+      try {
+        return await advance(root, step, navigation);
+      } catch (error) {
+        if (error instanceof NotAdvanced) return { kind: 'stuck' };
+        throw error;
       }
-      if ('blocked' in result) {
-        yield { kind: 'blocked', ...result.blocked };
-        return;
-      }
-      fields = result.fields;
-      yield { kind: 'filled', step: step.name, fields };
-      outcome = result.advanced ? { kind: 'advanced' } : await advance(root, step, navigation);
-    }
-    if (outcome?.kind === 'errors') {
-      yield { kind: 'filled', step: step.name, fields: withErrors(fields!, outcome.errors, step.name) };
-      yield { kind: 'review', step: step.name };
-      return;
-    }
-    previous = step;
-    previousFields = fields!;
-  }
+    },
+    errors: ({ step }) => readErrors(root, step, false),
+    signedOut: ({ step }) => step.order === 0,
+  };
+  yield* walkPages(adapter, { label: 'Workday', resume: ctx.resume, answers: profile.answers });
 }

@@ -1,7 +1,7 @@
 import { readFile, realpath } from 'node:fs/promises';
-import { writeFileAtomic } from '../home/atomic.ts';
 import { parseProfile } from './load.ts';
 import { normalizeQuestionKey } from './normalize.ts';
+import { writeProfile } from './save.ts';
 import { AnswerValueSchema } from './schema.ts';
 
 export async function saveAnswer(profilePath: string, key: string, value: unknown): Promise<void> {
@@ -21,5 +21,5 @@ export async function saveAnswer(profilePath: string, key: string, value: unknow
   const record = raw as Record<string, unknown>;
   if (record['answers'] === undefined) record['answers'] = {};
   (record['answers'] as Record<string, unknown>)[normalized] = parsedValue.data;
-  await writeFileAtomic(real, `${JSON.stringify(raw, null, 2)}\n`);
+  await writeProfile(real, raw);
 }

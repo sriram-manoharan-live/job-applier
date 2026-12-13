@@ -5,6 +5,9 @@ import { normalizeQuestionKey } from '../../profile/normalize.ts';
 import type { Profile } from '../../profile/schema.ts';
 import { parseAtsUrl } from '../../resolve/ats-url.ts';
 import type { ActionMatcher, AtsDriver, FieldStatus, PendingQuestion, RunContext, StepResult } from '../../types.ts';
+import { pageFill, walkApplication } from '../../engine/walker/dom.ts';
+import { goesForward } from '../../engine/walker/buttons.ts';
+import { isFinalPage, type PageSnapshot } from '../../engine/walker/identify.ts';
 import { fillBlock, scan, sections, type Block } from './form.ts';
 
 /** The submit button and the email-verification "send code" control are never clicked (R15). */
@@ -72,30 +75,47 @@ async function fillVoluntary(ctx: RunContext, pending: PendingQuestion[]): Promi
 }
 
 /**
- * Hosted Greenhouse keeps no draft, so a resumed run refills every step; the primitives leave
- * a field that already holds the right value alone (R23).
+ * One page of the application. The first holds the main fields (without them, markup drift would
+ * fill nothing and still reach review); a later page (an extra questions page) yields only the
+ * sections it has. Expected questions are checked against every page seen, on the last one.
  */
-async function* steps(ctx: RunContext): AsyncIterable<StepResult> {
+async function* fillPage(ctx: RunContext, first: boolean, last: boolean, seen: Block[]): AsyncIterable<StepResult> {
   const root = ctx.frame ?? ctx.page;
   const main = await scan(root, sections.main);
-  // Without this, markup drift would fill nothing and still reach review.
-  if (main.length === 0) throw new Error('Greenhouse form not recognized: no application fields found');
+  if (first && main.length === 0) throw new Error('Greenhouse form not recognized: no application fields found');
   const questions = await scan(root, sections.questions);
   const pending: PendingQuestion[] = [];
-
-  yield { kind: 'filled', step: 'contact', fields: await fillAll(ctx, 'contact', main.filter((b) => b.control !== 'location'), pending) };
-  yield { kind: 'filled', step: 'location', fields: await fillAll(ctx, 'location', main.filter((b) => b.control === 'location'), pending) };
+  const contact = await fillAll(ctx, 'contact', main.filter((b) => b.control !== 'location'), pending);
+  const location = await fillAll(ctx, 'location', main.filter((b) => b.control === 'location'), pending);
+  if (first || contact.length > 0) yield { kind: 'filled', step: 'contact', fields: contact };
+  if (first || location.length > 0) yield { kind: 'filled', step: 'location', fields: location };
   const fields = await fillAll(ctx, 'questions', questions, pending);
   const voluntary = await fillVoluntary(ctx, pending);
-  fields.push(...missing(ctx, [...main, ...questions, ...await scan(root, sections.allVoluntary)], 'questions'));
+  seen.push(...main, ...questions, ...await scan(root, sections.allVoluntary));
+  if (last) fields.push(...missing(ctx, seen, 'questions'));
   // One prompt lists every missing answer, including self-identification questions.
   if (pending.length > 0) yield { kind: 'needs-input', step: 'questions', questions: pending };
   else {
     yield { kind: 'filled', step: 'questions', fields };
-    yield { kind: 'filled', step: 'eeo', fields: voluntary };
-    // Never clicks Submit: the person reviews the form and submits it themselves.
-    yield { kind: 'review', step: 'review' };
+    if (first || voluntary.length > 0) yield { kind: 'filled', step: 'eeo', fields: voluntary };
   }
+}
+
+/**
+ * Whether the walk ends on this page: it is the final one, or it offers no way forward at all (a
+ * Submit still disabled is no way forward), so the expected questions are checked here.
+ */
+const lastPage = (snapshot: PageSnapshot): boolean => isFinalPage(snapshot) || !snapshot.buttons.some(goesForward);
+
+/**
+ * Walks every page of the application (R47). Hosted Greenhouse keeps no draft, so a resumed run
+ * refills every page; the primitives leave a field that already holds the right value alone (R23).
+ * Never clicks Submit: the person reviews the form and submits it themselves.
+ */
+function steps(ctx: RunContext): AsyncIterable<StepResult> {
+  const seen: Block[] = [];
+  return walkApplication(ctx, (page, visit) => pageFill(fillPage(ctx, visit === 0, lastPage(page.snapshot), seen)),
+    { label: 'Greenhouse' });
 }
 
 const driver: AtsDriver = {

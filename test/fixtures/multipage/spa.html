@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Apply: Platform Engineer (generic multi-page fixture)</title>
+  <style>
+    [hidden] { display: none; }
+    .field { margin: 0.5em 0; }
+    .error, [role="alert"] { color: #b00; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Platform Engineer</h1>
+    <p class="step-indicator" id="indicator"></p>
+    <div id="page"></div>
+    <div class="spinner" id="spinner" hidden>Loading…</div>
+    <nav id="nav">
+      <button type="button" id="back"></button>
+      <button type="button" id="partner" hidden>Continue to partner site</button>
+      <button type="button" id="next"></button>
+      <button type="button" id="submit" hidden></button>
+    </nav>
+  </main>
+  <script src="../generic/shims/model.js"></script>
+  <script src="shims/spa.js"></script>
+</body>
+</html>

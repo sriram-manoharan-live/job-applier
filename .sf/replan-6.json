@@ -1,0 +1,73 @@
+{
+ "projectId": "local-job-applier",
+ "summary": "Replan 6 (2026-12-13): candidate asked that Indeed and every other well-known portal work. Adds assisted apply for in-board job-board flows (Indeed Apply, LinkedIn Easy Apply and similar, without automating those boards), more job-board resolvers, and enterprise and SMB/staffing ATS packs. SRI-91 (multi-ATS live QA) will also wait on these.",
+ "tickets": [
+  {
+   "key": "assisted-board-apply",
+   "title": "Assisted apply for in-board job-board flows: Indeed Apply, LinkedIn Easy Apply, ZipRecruiter, Glassdoor, Dice, Wellfound",
+   "description": "Adds R52. Many popular postings, especially on Indeed and LinkedIn, can only be applied to inside the job board (\"Apply with Indeed\", \"Easy Apply\", \"1-Click Apply\"). These boards' terms forbid bots and automated applying, so the tool must not click, type or submit on them. Instead it makes the candidate's own manual apply fast and tracked.\n\n- When the resolver (R50) returns `blocked:login-required` or `in-board-apply`, `apply run` offers **assisted mode**: it opens the job page in the candidate's normal headed browser (their own session; the tool never logs in, stores board cookies or drives the page).\n- The local portal shows an **answer panel** for that job: every profile field and saved answer the board's form usually asks (contact, work authorization, sponsorship, years of experience, salary if saved, links, resume file location) with one-click copy buttons, plus a pre-filled cover letter if one is saved. Unknown questions can be answered in the panel and saved to the profile (R39), and AI drafts (R46) are available with the same approval rules.\n- The candidate submits on the board themselves, then clicks \"I applied\" (or `apply mark <id> applied`); the tracker (R36) records board, job title, company and timestamp.\n- The email monitor (R41) adds deterministic rules for Indeed, LinkedIn, ZipRecruiter, Glassdoor, Dice and Wellfound application-confirmation, viewed, interview and rejection emails, so those applications update the board automatically.\n- Indeed and LinkedIn job links are also checked for \"Apply on company site\"; when present, the normal ATS flow is used instead (R50).\n- Never: automated clicks, typing, scraping or form submission on Indeed, LinkedIn, ZipRecruiter, Glassdoor, Dice or Wellfound pages; storing their credentials or cookies.\n- Tests: unit tests for mode selection, the answer-panel field map, and each board's email rules using sanitized fixture emails; integration tests driving the portal panel in Chromium against a fixture \"board\" page (loopback) and checking that no automation touches the board page; tracker and email-monitor integration. 100% coverage, tagged [R52].\n\nRefs: scope R5, R36, R39, R41, R46, R50, R52 (addendum).",
+   "acceptance": [
+    "In-board-only postings on Indeed, LinkedIn, ZipRecruiter, Glassdoor, Dice and Wellfound get assisted mode: page opened for the candidate, answer panel with copy buttons, no automation on the board page",
+    "'I applied' and board confirmation emails update the tracker and board",
+    "'Apply on company site' links still route to the normal ATS flow",
+    "Unit and integration tests at 100%, tagged [R52]"
+   ],
+   "estimate": 8,
+   "dependsOn": [
+    "SRI-81",
+    "SRI-73",
+    "SRI-70",
+    "SRI-78"
+   ],
+   "labels": []
+  },
+  {
+   "key": "more-board-resolvers",
+   "title": "More job-board resolvers: Monster, CareerBuilder, SimplyHired, Handshake, USAJobs, Google Jobs, Adzuna, Jooble, Remote OK, We Work Remotely, Hacker News",
+   "description": "Adds R53, extending R50 to the other widely used job boards and aggregators. Same rules as SRI-81: follow only public redirects and public external-apply links, strip tracking parameters, detect the destination ATS, and stop with `blocked:login-required` (offering assisted mode, R52) when the board requires its own account or in-board apply.\n\n- Monster, CareerBuilder, SimplyHired, Handshake (student accounts: always assisted), USAJobs (applying needs login.gov: always assisted; never automate login.gov), Google Jobs share links (`google.com/search?...&ibp=htl;jobs`: pick the employer or ATS apply option, never a paid board when an employer link exists), Adzuna, Jooble, Remote OK, We Work Remotely, Hacker News \"Who is hiring\" comment links (just the outbound link).\n- Polite fetching (R19); challenge pages stop with exit 20 (R18). One public page fetch per link; no scraping of search results.\n- Tests: unit tests with sanitized public-page fixtures for each board (redirect, external-apply, in-board and login cases); integration tests resolving fixture links through to fixture ATS pages and into assisted mode. 100%, tagged [R53].\n\nRefs: scope R4, R5, R18, R19, R50, R52, R53 (addendum).",
+   "acceptance": [
+    "Each board's external-apply fixture resolves to the right ATS; in-board or login-only cases go to assisted mode",
+    "No login or automation beyond one public page fetch per link",
+    "Unit and integration tests at 100%, tagged [R53]"
+   ],
+   "estimate": 5,
+   "dependsOn": [
+    "SRI-81",
+    "assisted-board-apply"
+   ],
+   "labels": []
+  },
+  {
+   "key": "ats-pack-enterprise",
+   "title": "Enterprise ATS pack: Avature, Phenom, Eightfold, Cornerstone, IBM Kenexa BrassRing, PeopleFluent, Paradox",
+   "description": "Adds support under R54 (enterprise ATSes common at large employers). Avature `<co>.avature.net/careers/...`; Phenom career sites (detect the Phenom front end and follow its apply link to the underlying ATS, often Workday or SuccessFactors); Eightfold `<co>.eightfold.ai/careers`; Cornerstone `<co>.csod.com/ux/ats/careersite/...`; Kenexa BrassRing `sjobs.brassring.com/TGnewUI/...` (account-based); PeopleFluent. Paradox (\"Olivia\") conversational apply is a chat, not a form: detect it and stop with `blocked:conversational` and offer assisted mode (R52) rather than guessing in a chat.\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R52, R54 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting; Paradox stops at conversational",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting per portal is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R54]"
+   ],
+   "estimate": 8,
+   "dependsOn": [
+    "SRI-80"
+   ],
+   "labels": []
+  },
+  {
+   "key": "ats-pack-smb-c",
+   "title": "SMB and staffing ATS pack C: Zoho Recruit, Manatal, Comeet, Freshteam, Paycom, Paycor, ClearCompany, ApplicantPro, Bullhorn, Ceipal",
+   "description": "Adds support under R54 for remaining widely used small-business, HR-suite and staffing-agency ATSes. Zoho Recruit `<co>.zohorecruit.com/jobs/...`; Manatal `careers-page.com/<co>`; Comeet `comeet.com/jobs/<co>/...`; Freshteam `<co>.freshteam.com/jobs/...`; Paycom and Paycor career portals; ClearCompany `<co>.hrmdirect.com`/ClearCompany career sites; ApplicantPro `<co>.applicantpro.com/jobs/...`; Bullhorn and Ceipal staffing job boards (often guest apply with resume upload).\n\nEvery driver ticket must:\n- add URL rules and DOM markers to the resolver and detector (R4, R7);\n- implement the driver with the driver kit and the multi-page walker (R47);\n- define dangerous actions for the guard (R15) and verification senders (R22);\n- make sanitized fixtures from `apply capture` of a real public posting (R30; PII scan green), including multi-page and validation-after-Next variants;\n- add its flow to the mock ATS so real submit, account creation and email codes are exercised locally (R32);\n- for account-based portals, follow the Workday rule: dry-run stops at `blocked:account-required` with fields filled and nothing submitted; live mode creates the account only after confirmation, with the password in the Keychain (R20) and the email code via the mail provider (R21, R40);\n- record one live dry run against a current public posting, found by the agent on the employer's public careers page, with the outcome and screenshots kept local;\n- ship unit tests (URL rules, markers, field map, button classes) and Chromium integration tests against its fixtures and the mock ATS, at 100% coverage, tagged with its requirement.\n\nRefs: scope R4, R7, R15, R20\u2013R22, R30, R32, R47, R54 (addendum).",
+   "acceptance": [
+    "Fixtures, including multi-page and validation variants, reach review in dry-run; account-based portals stop at account-required without submitting",
+    "The mock-ATS flow completes real submit, account creation and code entry locally",
+    "A live dry run on a current public posting per portal is recorded with local screenshots; no submit, account or code actions in dry-run logs",
+    "Unit and integration tests at 100%, tagged [R54]"
+   ],
+   "estimate": 8,
+   "dependsOn": [
+    "SRI-80"
+   ],
+   "labels": []
+  }
+ ]
+}
