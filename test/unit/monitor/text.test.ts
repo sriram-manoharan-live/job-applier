@@ -70,4 +70,9 @@ describe('subjects and links', () => {
     expect(withoutLinks('see https://evil.example/x and www.evil.example or mailto:a@b.example and a@b.example javascript:alert(1)'))
       .toBe('see [link] and [link] or [link] and [address] [link]');
   });
+
+  it('removes bare hosts and keeps ordinary punctuation', () => {
+    expect(withoutLinks('Go to evil.example/x?y=1 or Evil.Example now')).toBe('Go to [link] or [link] now');
+    expect(withoutLinks('Sr. Engineer, e.g. U.S. team: 3.5 years')).toBe('Sr. Engineer, e.g. U.S. team: 3.5 years');
+  });
 });

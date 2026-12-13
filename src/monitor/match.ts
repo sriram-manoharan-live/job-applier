@@ -31,7 +31,11 @@ export interface MatchMessage {
 }
 
 export type MatchResult =
-  | { kind: 'matched'; appId: string }
+  /**
+   * `verified`: the provider confirmed the sender (DMARC/SPF). `named`: the subject names the application (company,
+   * title or job ID), so the link does not rest on the sender's domain alone.
+   */
+  | { kind: 'matched'; appId: string; verified: boolean; named: boolean }
   | { kind: 'ambiguous'; candidates: string[] }
   | { kind: 'unmatched'; reason: 'no-match' | 'unverified-sender' };
 
@@ -73,11 +77,21 @@ export function registrableDomain(host: string): string {
   return labels.slice(-keep).join('.');
 }
 
+/** A damaged stored URL counts as no URL: it must not stop the pass for every other application. */
+function hostOf(url: string | null): string {
+  if (!url) return '';
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
 /** The employer's own mail domains: configured ones, and the job URL's when it is not on an ATS host. */
 export function companyDomains(candidate: MatchCandidate, settings: MatchSettings): string[] {
   const name = joined(candidate.company);
   const configured = Object.entries(settings.companyDomains).filter(([company]) => joined(company) === name).flatMap(([, domains]) => domains);
-  const host = candidate.jobUrl ? new URL(candidate.jobUrl).hostname : '';
+  const host = hostOf(candidate.jobUrl);
   const ats = [...ATS_JOB_HOSTS, ...settings.atsSenderDomains];
   const derived = host.includes('.') && !ats.some((domain) => host === domain || host.endsWith(`.${domain}`))
     ? [registrableDomain(host)]
@@ -101,29 +115,38 @@ function containsPhrase(haystack: readonly string[], phrase: string): boolean {
 
 const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-function score(candidate: MatchCandidate, address: string, subject: readonly string[], rawSubject: string, settings: MatchSettings): number {
+interface Score {
+  total: number;
+  /** The part of the total the subject gave. */
+  named: number;
+}
+
+function score(candidate: MatchCandidate, address: string, subject: readonly string[], rawSubject: string, settings: MatchSettings): Score {
   const company = joined(candidate.company);
-  const nameable = company.length >= 3 && !GENERIC.has(company);
+  // An application whose company is unknown falls back to the ATS's name, which names every employer on it.
+  const nameable = company.length >= 3 && !GENERIC.has(company) && company !== joined(candidate.ats);
   const domain = address.slice(address.lastIndexOf('@') + 1);
   const local = joined(address.slice(0, address.lastIndexOf('@')));
   let total = 0;
+  let named = 0;
   if (companyDomains(candidate, settings).some((known) => senderInDomain(address, known))) total += SCORES.companyDomain;
-  if (nameable && containsPhrase(subject, candidate.company)) total += SCORES.companyInSubject;
+  if (nameable && containsPhrase(subject, candidate.company)) named += SCORES.companyInSubject;
   const fromAts = (ATS_SENDER_DOMAINS[candidate.ats] ?? []).some((known) => domain === known || domain.endsWith(`.${known}`));
   if (fromAts) total += SCORES.ats;
   // Workday writes from `<tenant>@myworkday.com`.
   if (fromAts && nameable && local === company) total += SCORES.companyAsSender;
-  if (candidate.title && joined(candidate.title).length >= 4 && containsPhrase(subject, candidate.title)) total += SCORES.title;
+  if (candidate.title && joined(candidate.title).length >= 4 && containsPhrase(subject, candidate.title)) named += SCORES.title;
   const { jobId } = candidate;
   if (jobId && jobId.length >= 4 && new RegExp(`(?<![\\p{L}\\p{N}])${escape(jobId)}(?![\\p{L}\\p{N}])`, 'iu').test(rawSubject)) {
-    total += SCORES.jobId;
+    named += SCORES.jobId;
   }
-  return total;
+  return { total: total + named, named };
 }
 
 /**
  * The application a message belongs to: one clear best score of at least `MATCH_SCORE`, ahead of the next by
- * `MATCH_MARGIN`. Close calls are ambiguous; a sender the provider verified as someone else is never matched.
+ * `MATCH_MARGIN`. Close calls are ambiguous; a sender the provider verified as someone else is never matched. A
+ * match says whether the sender was verified at all, so the caller can hold back final moves on unverified mail.
  */
 export function matchApplication(message: MatchMessage, candidates: readonly MatchCandidate[], settings: MatchSettings): MatchResult {
   const address = senderAddress(message.sender);
@@ -132,12 +155,18 @@ export function matchApplication(message: MatchMessage, candidates: readonly Mat
   }
   const subject = words(message.subject);
   const ranked = candidates
-    .map((candidate) => ({ appId: candidate.appId, score: score(candidate, address, subject, message.subject, settings) }))
+    .map((candidate) => {
+      const { total, named } = score(candidate, address, subject, message.subject, settings);
+      return { appId: candidate.appId, score: total, named: named > 0 };
+    })
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score);
   const [best, next] = ranked;
   if (best && best.score >= MATCH_SCORE && (!next || best.score - next.score >= MATCH_MARGIN)) {
-    return { kind: 'matched', appId: best.appId };
+    return {
+      kind: 'matched', appId: best.appId, named: best.named,
+      verified: message.authenticatedSender !== undefined,
+    };
   }
   const close = ranked.filter((entry) => entry.score >= MATCH_SCORE - 1).slice(0, MAX_CANDIDATES);
   return close.length > 0

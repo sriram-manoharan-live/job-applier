@@ -45,27 +45,27 @@ describe('helpers', () => {
 describe('matchApplication', () => {
   it('matches ATS mail by company name in the subject', () => {
     expect(matchApplication({ sender: 'no-reply@us.greenhouse-mail.io', subject: 'Thank you for applying to Acme Corp' }, all, settings))
-      .toEqual({ kind: 'matched', appId: acme.appId });
+      .toMatchObject({ kind: 'matched', appId: acme.appId });
     expect(matchApplication({ sender: 'no-reply@greenhouse-mail.io', subject: 'Update from AcmeCorp' }, all, settings))
-      .toEqual({ kind: 'matched', appId: acme.appId });
+      .toMatchObject({ kind: 'matched', appId: acme.appId });
   });
 
   it('matches Workday mail by the tenant it is sent from', () => {
     expect(matchApplication({ sender: 'globex@myworkday.com', subject: 'Your application' }, all, settings))
-      .toEqual({ kind: 'matched', appId: globex.appId });
+      .toMatchObject({ kind: 'matched', appId: globex.appId });
   });
 
   it('matches by requisition ID and by the employer domain', () => {
     expect(matchApplication({ sender: 'talent@globex-mail.example', subject: 'About R-77881' }, all, settings))
-      .toEqual({ kind: 'matched', appId: globex.appId });
+      .toMatchObject({ kind: 'matched', appId: globex.appId });
     expect(matchApplication({ sender: 'jane@initech.co.uk', subject: 'Quick chat?' }, all, settings))
-      .toEqual({ kind: 'matched', appId: initech.appId });
+      .toMatchObject({ kind: 'matched', appId: initech.appId });
   });
 
   it('tells two applications at the same employer apart by title, or leaves it ambiguous', () => {
     const second = { ...acme, appId: id(4), title: 'Frontend Engineer', jobId: '4019999' };
     expect(matchApplication({ sender: 'no-reply@greenhouse-mail.io', subject: 'Acme Corp: Backend Engineer' }, [...all, second], settings))
-      .toEqual({ kind: 'matched', appId: acme.appId });
+      .toMatchObject({ kind: 'matched', appId: acme.appId });
     expect(matchApplication({ sender: 'no-reply@greenhouse-mail.io', subject: 'Thank you for applying to Acme Corp' }, [...all, second], settings))
       .toEqual({ kind: 'ambiguous', candidates: [acme.appId, second.appId] });
   });
@@ -86,7 +86,20 @@ describe('matchApplication', () => {
     expect(matchApplication({ sender: 'globex@myworkday.com', authenticatedSender: 'attacker@evil.example', subject: 'Globex' }, all, settings))
       .toEqual({ kind: 'unmatched', reason: 'unverified-sender' });
     expect(matchApplication({ sender: 'globex@myworkday.com', authenticatedSender: 'Globex <GLOBEX@myworkday.com>', subject: 'x' }, all, settings))
-      .toEqual({ kind: 'matched', appId: globex.appId });
+      .toMatchObject({ kind: 'matched', appId: globex.appId });
+  });
+
+  it('says whether the sender was verified and whether the subject names the application', () => {
+    expect(matchApplication({ sender: 'globex@myworkday.com', authenticatedSender: 'globex@myworkday.com', subject: 'An update' }, all, settings))
+      .toEqual({ kind: 'matched', appId: globex.appId, verified: true, named: false });
+    expect(matchApplication({ sender: 'talent@initech.co.uk', subject: 'Data Analyst interview' }, all, settings))
+      .toEqual({ kind: 'matched', appId: initech.appId, verified: false, named: true });
+  });
+
+  it('does not count a company name that is only the ATS standing in for an unknown employer', () => {
+    const unknown = { ...acme, appId: id(6), company: 'greenhouse', title: null, jobId: undefined };
+    expect(matchApplication({ sender: 'no-reply@greenhouse-mail.io', subject: 'Greenhouse: thank you for applying' }, [unknown], settings))
+      .toEqual({ kind: 'unmatched', reason: 'no-match' });
   });
 
   it('does not count generic or very short company names, short titles or short job IDs', () => {

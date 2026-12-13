@@ -231,7 +231,7 @@ describe('main', () => {
     const status = vi.fn(() => ({ kind: 'review' as const, step: 'mail', mail: { provider: 'outlook' as const, connected: false } }));
     expect(await main(['mail', 'status', '--json'], mail.out, mail.err, { ...mail.deps, registry: { ...commandRegistry, mail: status } })).toBe(0);
     expect(JSON.parse(mail.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ step: 'mail', mail: { provider: 'outlook', connected: false } });
-    const report = { scanned: 1, applied: [], inboxed: 1, failed: 0 };
+    const report = { scanned: 1, applied: [], inboxed: 1, failed: 0, truncated: false };
     const sync = vi.fn(() => ({ kind: 'review' as const, step: 'mail', mailSync: report, inbox: [] }));
     const synced = setup();
     expect(await main(['mail', 'sync', '--json'], synced.out, synced.err, { ...synced.deps, registry: { ...commandRegistry, mail: sync } })).toBe(0);

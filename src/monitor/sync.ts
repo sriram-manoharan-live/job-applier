@@ -14,6 +14,10 @@ const DAY_MS = 86_400_000;
 /** Refs one pass asks for; a backlog drains over several passes. */
 export const PASS_LIMIT = 100;
 const MAX_DOMAINS = 100;
+/** Moves that cannot be undone, or that matter most: never taken on mail whose sender nobody verified. */
+const NEEDS_VERIFIED: ReadonlySet<MailClass> = new Set(['rejected', 'offer']);
+/** Rules that only see one word in the subject ("Interviewing tips"): applied only when the subject names the application. */
+const BROAD_RULES: ReadonlySet<string> = new Set(['interview.subject', 'assessment.subject']);
 
 export interface SyncDeps {
   provider: MailProvider;
@@ -24,6 +28,7 @@ export interface SyncDeps {
   jobIds?: () => Promise<ReadonlyMap<string, string>>;
   timeoutMs?: number;
   signal?: AbortSignal;
+  now?: () => Date;
 }
 
 export interface AppliedMail {
@@ -41,7 +46,16 @@ export interface SyncReport {
   inboxed: number;
   /** Messages that could not be read or recorded; tried again next pass. */
   failed: number;
+  /** The search returned as many messages as one pass takes: older mail in the window may not have been seen. */
+  truncated: boolean;
 }
+
+/**
+ * A message's identity across passes. Some Gmail reads only carry the thread's ref, so the time tells a thread's
+ * later replies apart from the message already handled.
+ */
+export const messageKey = (message: Pick<MailMessage, 'ref' | 'receivedAt'>): string =>
+  `${message.ref.slice(0, 470)}#${Date.parse(message.receivedAt)}`;
 
 const candidateOf = (entry: TrackerEntry, jobIds: ReadonlyMap<string, string>): MatchCandidate => {
   const jobId = jobIds.get(entry.appId);
@@ -61,7 +75,8 @@ const domainOf = (address: string): string => address.slice(address.lastIndexOf(
  */
 export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
   const { provider, tracker, store, settings, timeoutMs, signal } = deps;
-  const report: SyncReport = { scanned: 0, applied: [], inboxed: 0, failed: 0 };
+  const report: SyncReport = { scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false };
+  const started = (deps.now ?? (() => new Date()))().toISOString();
   const entries = (await tracker.list()).filter((entry) => SENT.has(entry.status));
   const open = entries.filter((entry) => OPEN.has(entry.status));
   if (open.length === 0) {
@@ -72,26 +87,31 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
   const candidates = entries.map((entry) => candidateOf(entry, jobIds));
   const domains = [...new Set([...settings.atsSenderDomains, ...candidates.flatMap((candidate) => companyDomains(candidate, settings))])]
     .slice(0, MAX_DOMAINS);
-  const since = Math.min(...open.map((entry) => Date.parse(entry.createdAt))) - DAY_MS;
+  const windowStart = Math.min(...open.map((entry) => Date.parse(entry.createdAt))) - DAY_MS;
+  // After a complete pass only newer mail needs looking at; a day's overlap covers mail delivered late.
+  const syncedThrough = await store.syncedThrough();
+  const since = syncedThrough === undefined ? windowStart : Math.max(windowStart, Date.parse(syncedThrough) - DAY_MS);
 
   const refs = await provider.search({ senders: [], senderDomains: domains, since, limit: PASS_LIMIT }, timeoutMs, signal);
+  report.truncated = refs.length >= PASS_LIMIT;
   const reader = provider.createReadScope?.() ?? provider;
   const messages = new Map<string, MailMessage>();
   for (const ref of refs) {
     try {
-      for (const message of await reader.read(ref, timeoutMs, signal)) messages.set(message.ref, message);
+      for (const message of await reader.read(ref, timeoutMs, signal)) messages.set(messageKey(message), message);
     } catch (error) {
       if (signal?.aborted) throw error;
       report.failed += 1;
     }
   }
-  const seen = await store.seen([...messages.keys()].map((ref) => seenKey(provider.id, ref)));
+  const seen = await store.seen([...messages.keys()].map((key) => seenKey(provider.id, key)));
   const handled: string[] = [];
   const items: InboxItem[] = [];
   const fresh = [...messages.values()]
-    .filter((message) => !seen.has(seenKey(provider.id, message.ref)) && Date.parse(message.receivedAt) >= since)
+    .filter((message) => !seen.has(seenKey(provider.id, messageKey(message))) && Date.parse(message.receivedAt) >= since)
     .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt));
   for (const message of fresh) {
+    const key = messageKey(message);
     const address = senderAddress(message.sender);
     // The search is coarse (Gmail matches words, threads hold replies): only mail from the domains asked for counts.
     if (domains.some((domain) => senderInDomain(address, domain))) {
@@ -101,9 +121,10 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
       const match = matchApplication({ sender: address, subject, ...(message.authenticatedSender === undefined ? {} : { authenticatedSender: message.authenticatedSender }) }, candidates, settings);
       if (found.class === 'other') {
         // Nothing to apply or to ask about.
-      } else if (match.kind === 'matched' && !found.ambiguous) {
+      } else if (match.kind === 'matched' && !found.ambiguous && (match.verified || !NEEDS_VERIFIED.has(found.class))
+        && (match.named || !BROAD_RULES.has(found.rule!))) {
         try {
-          const { entry, outcome } = await tracker.applyMail(match.appId, { ref: message.ref, at: message.receivedAt, class: found.class, rule: found.rule! });
+          const { entry, outcome } = await tracker.applyMail(match.appId, { ref: key, at: message.receivedAt, class: found.class, rule: found.rule! });
           candidates.find((candidate) => candidate.appId === entry.appId)!.status = entry.status;
           report.applied.push({ appId: entry.appId, class: found.class, status: entry.status, outcome });
         } catch {
@@ -112,19 +133,22 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
         }
       } else {
         const reason = match.kind === 'unmatched' ? (match.reason === 'no-match' ? 'unmatched' : match.reason)
-          : match.kind === 'ambiguous' ? 'ambiguous-match' : 'ambiguous-class';
+          : match.kind === 'ambiguous' ? 'ambiguous-match'
+            : found.ambiguous ? 'ambiguous-class'
+              : !match.verified && NEEDS_VERIFIED.has(found.class) ? 'unverified-sender' : 'ambiguous-match';
         items.push({
-          id: inboxId(provider.id, message.ref), provider: provider.id, ref: message.ref.slice(0, 500),
+          id: inboxId(provider.id, key), provider: provider.id, ref: key,
           receivedAt: new Date(message.receivedAt).toISOString(), senderDomain: domainOf(address).slice(0, 253),
           subject: withoutLinks(subject).slice(0, SUBJECT_KEPT), class: found.class, rule: found.rule!, reason,
           candidates: match.kind === 'matched' ? [match.appId] : match.kind === 'ambiguous' ? match.candidates : [],
         });
       }
     }
-    handled.push(seenKey(provider.id, message.ref));
+    handled.push(seenKey(provider.id, key));
   }
   report.inboxed = items.length;
-  await store.record(handled, items);
+  // The window only moves on once a pass saw everything in it.
+  await store.record(handled, items, report.truncated || report.failed > 0 ? undefined : started);
   return report;
 }
 

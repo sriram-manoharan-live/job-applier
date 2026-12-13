@@ -87,5 +87,7 @@ export function withoutLinks(text: string): string {
   return text
     .replace(/\b(?:https?|ftp|mailto|javascript|data):\S*/gi, '[link]')
     .replace(/\bwww\.\S+/gi, '[link]')
-    .replace(/\S+@\S+/g, '[address]');
+    .replace(/\S+@\S+/g, '[address]')
+    // Bare hosts (`evil.example/x`) are links too once something renders them.
+    .replace(/(?<![\p{L}\p{N}-])(?:[\p{L}\p{N}-]+\.)+\p{L}{2,63}(?![\p{L}\p{N}-])(?:[/?#]\S*)?/gu, '[link]');
 }

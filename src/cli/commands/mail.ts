@@ -4,7 +4,7 @@ import { OutlookNotConnectedError, type OutlookAuth } from '../../email/outlook/
 import type { MailConfig } from '../../config/index.ts';
 import { ensureHome, homePaths, resolveHomeRoot, type HomePaths } from '../../home/layout.ts';
 import {
-  MonitorStore, resolveInboxItem, stopOnSignals, syncMail, watchMail,
+  MonitorStore, PASS_LIMIT, resolveInboxItem, stopOnSignals, syncMail, watchMail,
   type InboxAction, type InboxItem, type SyncReport,
 } from '../../monitor/index.ts';
 import { ApplicationStore } from '../../state/index.ts';
@@ -47,6 +47,7 @@ const summary = (report: SyncReport): string => {
     `  ${appId.slice(0, ID_WIDTH)}  ${kind}  -> ${status}${outcome === 'refused' ? ' (not applied: the status cannot move back)' : outcome === 'duplicate' ? ' (already recorded)' : ''}`);
   return [
     `Mail: ${report.scanned} new message(s), ${report.applied.length} applied, ${report.inboxed} waiting in \`apply mail inbox\`${report.failed ? `, ${report.failed} could not be read (retried next pass)` : ''}.`,
+    ...(report.truncated ? [`  More matching mail than one pass reads (${PASS_LIMIT}); older messages may have been skipped.`] : []),
     ...lines,
   ].join('\n');
 };
@@ -84,7 +85,7 @@ export function createMailCommand({
 
   const pass = async (root: string, signal?: AbortSignal) => {
     const { settings, deps } = await monitorDeps(root);
-    return syncMail({ ...deps, settings, ...(signal ? { signal } : {}) });
+    return syncMail({ ...deps, settings, ...(now ? { now } : {}), ...(signal ? { signal } : {}) });
   };
 
   const monitorDeps = async (root: string) => {
@@ -123,6 +124,7 @@ export function createMailCommand({
       applied: reports.flatMap((report) => report.applied),
       inboxed: reports.reduce((sum, report) => sum + report.inboxed, 0),
       failed: reports.reduce((sum, report) => sum + report.failed, 0),
+      truncated: reports.some((report) => report.truncated),
     };
     return { kind: 'review', step: 'mail', mailSync: total, message: `Stopped watching mail after ${reports.length} pass(es).` };
   };

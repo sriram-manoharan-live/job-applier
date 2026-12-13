@@ -115,3 +115,13 @@ event `source: 'mail'`, `ref` = message id). Scope R36, R41.
 - **Regex DoS from hostile mail**: all patterns linear and input capped at 2 KB + subject 998 chars.
 - **Portal scope**: toggle and inbox UI deferred to a follow-up ticket; the CLI covers the acceptance criteria
   ("appears for the candidate to assign or confirm") until then.
+
+## Advisor review (applied)
+- Conditional phrases ("if we decide not to move forward", "if selected, we will schedule an interview") never count; a rejection next to a thank-you must say it was decided ("unfortunately", "regret", "decided"), otherwise ambiguous.
+- A one-stage subject no longer hides a rejection or offer in the body: that mix is ambiguous.
+- Rejected/offer are only applied when the provider verified the sender; unverified mail still moves forward (confirmed, assessment, interview) and otherwise waits as `unverified-sender`.
+- Broad subject rules (`interview.subject`, `assessment.subject`) need the subject to name the application; on a domain-only match they wait as `ambiguous-match`.
+- Messages are keyed by ref + receivedAt, so replies that share a thread ref are not lost.
+- `syncedThrough` cursor: after a complete pass the search starts a day before the last pass; a pass that hits `PASS_LIMIT` or fails keeps the cursor and says so (`truncated`).
+- Stored subjects also lose bare hosts; an unknown company that fell back to the ATS name is not used for matching; a damaged job URL no longer aborts the pass.
+- Declined: hidden text via stylesheet classes or colours (only watched domains reach the classifier and the outcome is still gated); title-based matching stays (dead until titles are stored, but safe); seen-eviction re-listing (needs >5000 handled messages in the window); instruction-like subjects are kept clipped for recognition, the portal (SRI-104) must render them as untrusted text.

@@ -54,10 +54,26 @@ export interface Classification {
   ambiguous: boolean;
 }
 
+/** A phrase under a condition ("if we decide not to move forward…", "if selected, we will schedule an interview") is boilerplate, not news. */
+const CONDITIONAL = /\b(?:if|should|unless|in case|in the event|whether|until)\b/;
+const CONDITION_WINDOW = 60;
+/** Words a real rejection carries next to its phrase, so one that also thanks you for applying still counts. */
+const DECIDED = /\b(?:unfortunately|regret|sorry|decided|decision|after (?:careful )?(?:review|consideration))\b/;
+
+function unconditional(rule: Rule, input: string): boolean {
+  const every = new RegExp(rule.pattern.source, 'g');
+  for (const found of input.matchAll(every)) {
+    const before = input.slice(Math.max(0, found.index - CONDITION_WINDOW), found.index);
+    const clause = before.slice(Math.max(before.lastIndexOf('.'), before.lastIndexOf(';')) + 1);
+    if (!CONDITIONAL.test(clause)) return true;
+  }
+  return false;
+}
+
 function hits(input: string, where: 'subject' | 'text'): Map<StageClass, string> {
   const found = new Map<StageClass, string>();
   for (const rule of RULES) {
-    if ((rule.in === where || rule.in === 'both') && !found.has(rule.class) && rule.pattern.test(input)) {
+    if ((rule.in === where || rule.in === 'both') && !found.has(rule.class) && unconditional(rule, input)) {
       found.set(rule.class, rule.id);
     }
   }
@@ -68,20 +84,28 @@ const only = (found: Map<StageClass, string>): [StageClass, string] | undefined 
   found.size === 1 ? [...found][0] : undefined;
 
 /**
- * The class of a message. The subject decides when it names exactly one class; otherwise the body does. A rejection
- * anywhere wins over a confirmation (rejections thank you for applying). Anything else that names several classes,
- * and an offer only the body mentions, is ambiguous: proposed to the candidate, never applied.
+ * The class of a message. The subject decides when it names exactly one class and the body neither rejects nor
+ * offers something else; otherwise every class found is weighed together. A
+ * rejection that says it was decided wins over a confirmation (rejections thank you for applying); one that does
+ * not is ambiguous. Anything else that names several classes, and an offer only the body mentions, is ambiguous:
+ * proposed to the candidate, never applied. Conditional rejection phrases ("if we do not move forward") never count.
  */
 export function classify(subject: string, text: string): Classification {
-  const inSubject = hits(subject.toLowerCase(), 'subject');
-  const inText = hits(text.toLowerCase(), 'text');
+  const lowerSubject = subject.toLowerCase();
+  const lowerText = text.toLowerCase();
+  const inSubject = hits(lowerSubject, 'subject');
+  const inText = hits(lowerText, 'text');
   const rejection = inSubject.get('rejected') ?? inText.get('rejected');
-  if (rejection) {
+  const confirmation = inSubject.has('confirmed') || inText.has('confirmed');
+  const decided = rejection !== undefined && DECIDED.test(`${lowerSubject} ${lowerText}`);
+  if (rejection && (decided || !confirmation)) {
     inSubject.delete('confirmed');
     inText.delete('confirmed');
   }
   const fromSubject = only(inSubject);
-  if (fromSubject) return { class: fromSubject[0], rule: fromSubject[1], ambiguous: false };
+  // A body that rejects or offers overrules nothing silently: "Your interview with Acme… we will not be moving forward".
+  const otherStages = [...inText.keys()].filter((found) => (found === 'rejected' || found === 'offer') && found !== fromSubject?.[0]);
+  if (fromSubject && otherStages.length === 0) return { class: fromSubject[0], rule: fromSubject[1], ambiguous: false };
   const all = new Map([...inText, ...inSubject]);
   if (all.size === 0) return { class: 'other', ambiguous: false };
   const proposed = PRIORITY.find((candidate) => all.has(candidate))!;

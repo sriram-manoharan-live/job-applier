@@ -141,7 +141,7 @@ describe('mail monitor end to end', () => {
       mail(WORKDAY, 'Globex update', text('We are pleased to offer you the position.'), '2026-12-13T08:30:00.000Z'),
     ]);
     const sync = await cli(['mail', 'sync'], box);
-    expect(sync.result.mailSync).toEqual({ scanned: 2, applied: [], inboxed: 2, failed: 0 });
+    expect(sync.result.mailSync).toEqual({ scanned: 2, applied: [], inboxed: 2, failed: 0, truncated: false });
     expect(await statuses()).toEqual({ acme: 'submitted', initech: 'submitted', globex: 'submitted' });
 
     const { result: listed } = await cli(['mail', 'inbox'], box);

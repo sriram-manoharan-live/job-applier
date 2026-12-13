@@ -39,6 +39,8 @@ const monitorFileSchema = z.strictObject({
   seen: z.array(z.string().min(1).max(520)).max(MAX_SEEN),
   inbox: z.array(inboxItemSchema).max(MAX_INBOX),
   lastSyncAt: timestamp.optional(),
+  /** When the last complete pass started: later passes only search from shortly before it. */
+  syncedThrough: timestamp.optional(),
 });
 
 export type InboxItem = z.infer<typeof inboxItemSchema>;
@@ -83,8 +85,12 @@ export class MonitorStore {
     return (await this.read()).lastSyncAt;
   }
 
-  /** One pass's result: handled keys, new inbox items, and when the pass ran. */
-  async record(seen: readonly string[], items: readonly InboxItem[]): Promise<void> {
+  async syncedThrough(): Promise<string | undefined> {
+    return (await this.read()).syncedThrough;
+  }
+
+  /** One pass's result: handled keys, new inbox items, when the pass ran, and (when it was complete) when it began. */
+  async record(seen: readonly string[], items: readonly InboxItem[], syncedThrough?: string): Promise<void> {
     await this.update((file) => {
       const known = new Set(file.seen);
       file.seen.push(...seen.filter((key) => !known.has(key)));
@@ -93,6 +99,7 @@ export class MonitorStore {
       file.inbox.push(...items.filter((item) => !listed.has(item.id)));
       file.inbox = file.inbox.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt)).slice(-MAX_INBOX);
       file.lastSyncAt = this.now().toISOString();
+      if (syncedThrough !== undefined) file.syncedThrough = syncedThrough;
     });
   }
 

@@ -1,3 +1,4 @@
+import { PASS_LIMIT } from '../../../src/monitor/index.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -155,6 +156,13 @@ describe('apply mail sync, watch and the inbox', () => {
     delete process.env['HOME_BEFORE_MAIL_TEST'];
   });
 
+  it('says when a pass found more mail than it reads', async () => {
+    const box = fakeMailbox(Array.from({ length: PASS_LIMIT }, (_, index) =>
+      mail(GH, 'Acme newsletter', '', new Date(Date.parse('2026-12-13T08:00:00.000Z') + index * 1000).toISOString())));
+    const outcome = await createMailCommand({ home: async () => home, provider: async () => box, now })(context(['sync']).context);
+    expect(outcome.message).toBe(`Mail: ${PASS_LIMIT} new message(s), 0 applied, 0 waiting in \`apply mail inbox\`.\n  More matching mail than one pass reads (${PASS_LIMIT}); older messages may have been skipped.`);
+  });
+
   it('syncs once, applying clear mail and listing the rest', async () => {
     const box = fakeMailbox([
       mail(GH, 'Thank you for applying to Acme', '', '2026-12-13T08:00:00.000Z'),
@@ -264,7 +272,7 @@ describe('apply mail sync, watch and the inbox', () => {
     await makeDir(broken, { mode: 0o700 });
     await writeFile(path.join(broken, 'state.json'), 'not json', { mode: 0o600 });
     expect((await createMailCommand({ home: async () => home, provider: async () => box })(context(['sync']).context)).mailSync)
-      .toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0 });
+      .toEqual({ scanned: 0, applied: [], inboxed: 0, failed: 0, truncated: false });
     // With nothing waiting on an employer, the default Gmail provider is built but never searched.
     const tracker = new Tracker(homePaths(home));
     await tracker.mark(appId, 'withdrawn');

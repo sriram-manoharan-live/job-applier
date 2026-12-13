@@ -82,6 +82,30 @@ describe('classify', () => {
     expect(classify('Offer letter', '')).toEqual({ class: 'offer', rule: 'offer.letter', ambiguous: false });
   });
 
+  it('does not read a conditional rejection in a confirmation as a rejection', () => {
+    expect(classify('Thank you for applying to Acme', 'If we decide not to move forward, we will let you know.'))
+      .toEqual({ class: 'confirmed', rule: 'confirmed.thanks-for-applying', ambiguous: false });
+    expect(classify('Thank you for applying to Acme', 'If you have not been selected within 4 weeks, the role has moved on.'))
+      .toEqual({ class: 'confirmed', rule: 'confirmed.thanks-for-applying', ambiguous: false });
+    expect(classify('Your application', 'Should we not move forward, we will keep your details.')).toEqual({ class: 'other', ambiguous: false });
+    // A condition in an earlier sentence does not excuse a later decision.
+    expect(classify('Your application', 'If you have questions, reply. We will not be moving forward.').class).toBe('rejected');
+  });
+
+  it('asks about a rejection phrase next to a thank-you that says nothing was decided', () => {
+    expect(classify('Thank you for applying to Acme', 'Our team will not be proceeding with interviews this week.'))
+      .toEqual({ class: 'rejected', rule: 'rejected.not-moving-forward', ambiguous: true });
+  });
+
+  it('does not let a one-stage subject hide a rejection or an offer in the body', () => {
+    expect(classify('Your interview with Acme', 'After the interview, we will not be moving forward.'))
+      .toEqual({ class: 'rejected', rule: 'rejected.not-moving-forward', ambiguous: true });
+    expect(classify('Update on your assessment', 'We regret to inform you we are pursuing other candidates.'))
+      .toEqual({ class: 'rejected', rule: 'rejected.other-candidates', ambiguous: true });
+    expect(classify('Final interview feedback', 'We are pleased to offer you the role.'))
+      .toEqual({ class: 'offer', rule: 'offer.pleased', ambiguous: true });
+  });
+
   it('ignores case', () => {
     expect(classify('INTERVIEW INVITATION', '').class).toBe('interview');
   });

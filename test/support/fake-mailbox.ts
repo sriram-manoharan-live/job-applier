@@ -36,8 +36,14 @@ export function fakeMailbox(initial: MailMessage[] = [], id: 'gmail' | 'outlook'
 }
 
 let counter = 0;
-/** A message; `body` defaults to plain text. */
-export function mail(sender: string, subject: string, body: string, receivedAt: string, extra: Partial<MailMessage> = {}): MailMessage {
+/**
+ * A message; `body` defaults to plain text. The provider verified the sender (as Gmail and Outlook report on mail
+ * that passes DMARC) unless `unverified` is set.
+ */
+export function mail(
+  sender: string, subject: string, body: string, receivedAt: string, extra: Partial<MailMessage> & { unverified?: boolean } = {},
+): MailMessage {
   counter += 1;
-  return { ref: `msg-${counter}`, sender, subject, body, receivedAt, complete: true, ...extra };
+  const { unverified, ...rest } = extra;
+  return { ref: `msg-${counter}`, sender, subject, body, receivedAt, complete: true, ...(unverified ? {} : { authenticatedSender: sender }), ...rest };
 }
