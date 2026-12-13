@@ -173,6 +173,46 @@ describe('Outlook mail client against a fake Graph server', () => {
     expect(read.query.get('$select')).toBe('id,subject,from,receivedDateTime,body,internetMessageHeaders');
   });
 
+  it('adds links from the HTML body with a second, body-only request, and never keeps the markup', async () => {
+    const html = '<html><body><p>Hi</p><a href="https://ats.example/verify?token=Synthetic1">Continue here:</a></body></html>';
+    ms.messages = [synthetic({ body: 'Continue here: (link)', html })];
+    const [message] = await client().read('outlook:msg:AAMk-synthetic/1+=');
+    expect(message!.links).toEqual([{ url: 'https://ats.example/verify?token=Synthetic1', text: 'Continue here:' }]);
+    expect(message!.body).toBe('Continue here: (link)');
+    expect(JSON.stringify(message)).not.toContain('<');
+    const [textRead, htmlRead] = ms.graphRequests();
+    expect(textRead!.headers.prefer).toBe('outlook.body-content-type="text"');
+    expect(htmlRead!.path).toBe(textRead!.path);
+    expect(htmlRead!.headers.prefer).toBeUndefined();
+    expect(htmlRead!.query.get('$select')).toBe('body');
+  });
+
+  it('adds no links when the HTML has none, is not HTML, or is oversized', async () => {
+    const outlook = client();
+    ms.messages = [synthetic({ html: '<p>No links here</p>' })];
+    expect((await outlook.read('outlook:msg:AAMk-synthetic/1+='))[0]).not.toHaveProperty('links');
+    ms.messages = [synthetic({ html: `<a href="https://ats.example/x">x</a>${' '.repeat(1_000_001)}` })];
+    expect((await outlook.read('outlook:msg:AAMk-synthetic/1+='))[0]).not.toHaveProperty('links');
+    ms.messages = [synthetic()];
+    expect((await outlook.read('outlook:msg:AAMk-synthetic/1+='))[0]).not.toHaveProperty('links');
+  });
+
+  it('treats a non-HTML or missing second body as having no links, and a failed one as a failed read', async () => {
+    ms.messages = [synthetic()];
+    const fetchSecondAs = (second: Response | Error) => {
+      let calls = 0;
+      return createOutlookMailClient({
+        getAccessToken: async () => 'fake-access-token-1',
+        fetch: (input, init) => (++calls === 2 ? (second instanceof Error ? Promise.reject(second) : Promise.resolve(second)) : ms.fetch(input, init)),
+      });
+    };
+    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
+    expect((await fetchSecondAs(json({ body: { contentType: 'text', content: '<a href="https://ats.example/x">x</a>' } })).read('outlook:msg:AAMk-synthetic/1+='))[0]).not.toHaveProperty('links');
+    expect((await fetchSecondAs(json({})).read('outlook:msg:AAMk-synthetic/1+='))[0]).not.toHaveProperty('links');
+    await expect(fetchSecondAs(new Response('{}', { status: 500 })).read('outlook:msg:AAMk-synthetic/1+=')).rejects.toThrow(/^Outlook mail request failed$/);
+    await expect(fetchSecondAs(new Error('network secret')).read('outlook:msg:AAMk-synthetic/1+=')).rejects.toThrow(/^Outlook mail request failed$/);
+  });
+
   it('accepts the fractional time budgets the reader passes', async () => {
     ms.messages = [synthetic()];
     expect(await client().search({ senders: [sender] }, 1882.91)).toEqual(['outlook:msg:AAMk-synthetic/1+=']);

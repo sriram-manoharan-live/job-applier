@@ -16,6 +16,8 @@ interface SyntheticMail {
   subject: string;
   receivedAt: string;
   body: string;
+  /** HTML rendering; `body` is then its plain-text rendering. Orca returns links from it, Graph the markup itself. */
+  html?: string;
   /** Whether the provider verified the sender (Orca's authenticatedSender, Exchange's DMARC pass). */
   authenticated?: boolean;
 }
@@ -36,6 +38,22 @@ const mail = (overrides: Partial<SyntheticMail> = {}): SyntheticMail => ({
   authenticated: true,
   ...overrides,
 });
+
+/** What Orca's Gmail metadata carries for an HTML body: each anchor's href and text. */
+const htmlLinks = (html: string) =>
+  [...html.matchAll(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].map((match) => ({
+    url: match[1]!, text: match[2]!.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(),
+  }));
+
+const verificationHtml = `<!DOCTYPE html><html><body style="margin:0">
+  <table width="100%" cellpadding="0"><tr><td align="center">
+    <h1 style="font-family:Arial">Verify your email</h1>
+    <p>Thanks for applying. Confirm this address to continue.</p>
+    <a href="https://ats.example/verify?token=Synthetic1" style="background:#0a66c2;color:#fff;padding:12px"><span>Continue here:</span></a>
+    <p style="font-size:11px"><a href="https://ats.example/privacy">Privacy policy</a> |
+      <a href="https://ats.example/unsubscribe?u=1">Unsubscribe</a></p>
+  </td></tr></table></body></html>`;
+const verificationText = 'Verify your email\nThanks for applying. Confirm this address to continue.\nContinue here: [button]\nPrivacy policy | Unsubscribe';
 
 /** A fake `orca` serving `gmail search/read --json` from a synthetic mailbox. */
 function fakeOrca(mailbox: () => readonly SyntheticMail[]): typeof execFile {
@@ -58,6 +76,7 @@ function fakeOrca(mailbox: () => readonly SyntheticMail[]): typeof execFile {
         subject: item.subject,
         messages: [{
           from: `Synthetic ATS <${item.from}>`, subject: item.subject, at: item.receivedAt, body: item.body,
+          ...(item.html ? { links: htmlLinks(item.html) } : {}),
           ...(item.authenticated ? { authenticatedSender: item.from } : {}),
         }],
       },
@@ -76,6 +95,7 @@ const adapters: Record<'gmail' | 'outlook', () => Promise<MailProvider>> = {
   outlook: async () => {
     ms.messages = mailbox.map((item) => ({
       id: item.id, from: item.from, subject: item.subject, receivedDateTime: item.receivedAt, body: item.body,
+      ...(item.html ? { html: item.html } : {}),
       ...(item.authenticated ? {} : { authenticationResults: `spf=fail; dmarc=fail action=none header.from=${item.from.split('@')[1]}` }),
     }));
     const saved = new Map<string, string>();
@@ -129,6 +149,27 @@ describe.each(['gmail', 'outlook'] as const)('code reader on the %s adapter', (n
     const result = await read([mail({ subject: 'Verify your email', body: 'Continue here: https://ats.example/verify?token=Synthetic1' })]);
     expect(result).toEqual({ kind: 'link', sender, subject: 'Verify your email' });
     expect(JSON.stringify(result)).not.toContain('token=');
+  });
+
+  describe('an HTML verification mail whose body is more than the link', () => {
+    const html = (overrides: Partial<SyntheticMail> = {}) =>
+      mail({ subject: 'Verify your email', body: verificationText, html: verificationHtml, ...overrides });
+
+    it('returns sender and subject only, from the link in the HTML', async () => {
+      const result = await read([html()]);
+      expect(result).toEqual({ kind: 'link', sender, subject: 'Verify your email' });
+      expect(JSON.stringify(result)).not.toContain('token=');
+    });
+
+    it('does not accept it from a sender outside the allowlist or one the provider did not authenticate', async () => {
+      expect(await read([html({ from: 'verify@evil.example' })], { pollWindowMs: 50 })).toEqual({ kind: 'ask-candidate' });
+      expect(await read([html({ authenticated: false })], { pollWindowMs: 50 })).toEqual({ kind: 'ask-candidate' });
+    });
+
+    it('does not accept it when the link does not match the configured wording', async () => {
+      const other = verificationHtml.replace('https://ats.example/verify?token=Synthetic1', 'https://evil.example/verify?token=Synthetic1');
+      expect(await read([html({ html: other })], { pollWindowMs: 50 })).toEqual({ kind: 'ask-candidate' });
+    });
   });
 
   it('asks the candidate when no mail arrives', async () => {
