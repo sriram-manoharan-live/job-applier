@@ -182,9 +182,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['GET', '/api/profile', async () => ({ json: { profile: (await readProfile()).raw } })],
     ['PUT', '/api/profile', async ({ body }) => {
       const profile = asObject(asObject(await body())['profile']);
-      answered.clear();
       return serial(async () => {
         await saveProfile(await realpath(profilePath), profile);
+        answered.clear();
         return { json: { profile } };
       });
     }],
@@ -201,10 +201,10 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         bank.set(key, parsed.data);
       }
       const answers = Object.fromEntries(bank);
-      answered.clear();
       return serial(async () => {
         const { file, raw } = await readProfile();
         await saveProfile(file, { ...raw, answers });
+        answered.clear();
         return { json: { answers } };
       });
     }],
