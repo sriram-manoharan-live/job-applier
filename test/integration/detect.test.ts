@@ -35,6 +35,14 @@ describe('detect', () => {
     for (const other of allAts) expect(await confirmAts(page, other)).toBe(other === ats);
   });
 
+  // SRI-96: live tenants land on "Start Your Application" before any form, and the link is a Workday URL.
+  it('detects the Workday start page ("Start Your Application") as Workday', async () => {
+    const page = await openAs(urls.workday, 'workday-start');
+
+    expect(await detect(page)).toEqual({ kind: 'detected', ats: 'workday', via: 'page', frame: page.mainFrame() });
+    expect(await confirmAts(page, 'workday')).toBe(true);
+  });
+
   it.each([
     ['third-party-greenhouse', 'greenhouse'],
     ['third-party-jobvite', 'jobvite'],

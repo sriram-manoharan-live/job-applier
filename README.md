@@ -14,8 +14,10 @@ Test links provided by the author:
 2. https://opentrons.com/about/jobs?p=job/ohFaBfwr/apply (Jobvite)
 3. https://www.ordergroove.com/jobs/?gh_jid=8752556002 (Greenhouse)
 4. https://hackajob.com/job/ab0fc12a-e8b8-11f1-b4a8-0a05e249917d-staff-software-engineer-forward-deployed
-5. https://workday.wd5.myworkdayjobs.com/en-US/Workday/job/IND.Pune/XMLNAME--GW--Associate-Accounts-Payable-Analyst_JR-0111903/apply/autofillWithResume
-6. https://workday.wd5.myworkdayjobs.com/Workday/job/USA-NY-Remote/Principal-Software-Development-Engineer_JR-0112177
+5. https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite/job/US-CA-Santa-Clara/Senior-Software-Engineer--Agentic-Engineering_JR2018162 (Workday, NVIDIA; account required)
+6. https://salesforce.wd12.myworkdayjobs.com/en-US/External_Career_Site/job/California---Palo-Alto/Senior-Member-of-Technical-Staff---AI-Research--SMTS-_JR371465 (Workday, Salesforce; account required)
+
+Links 5 and 6 replace the author's two Workday postings (Pune AP Analyst JR-0111903, NY Remote Principal SDE JR-0112177), which closed. They were chosen in SRI-96 on 2026-12-13 from the employers' public careers pages. Postings close, so a dead link is expected sooner or later: replace it the same way.
 
 Hard rules (non-negotiable):
 - Testing uses DUMMY data only: ~/.job-applier/dummy/profile.json (has "dummy": true) and ~/.job-applier/dummy/resume.pdf. With a dummy profile the tool runs in dry-run: it fills everything up to the final submit/review step, screenshots each step, and NEVER clicks submit and NEVER creates an account or triggers a verification email. These are real employers' live postings.
