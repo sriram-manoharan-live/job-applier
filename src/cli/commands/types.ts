@@ -65,6 +65,16 @@ export interface ImportSummary {
   copy?: string;
 }
 
+/** One draft as `--json` reports it: never the answer or the quotes, which stay on the terminal and in the portal. */
+export interface DraftSummary {
+  key: string;
+  status: 'drafted' | 'needs-candidate' | 'never-draft' | 'accepted' | 'edited' | 'rejected';
+  confidence?: 'low' | 'medium' | 'high';
+  category?: string;
+  /** How many verified quotes back it. */
+  sources: number;
+}
+
 export interface CommandOutcome {
   kind: Outcome;
   appId?: string;
@@ -89,6 +99,8 @@ export interface CommandOutcome {
   roles?: RoleSummary[];
   /** `import linkedin`: the result of the import. */
   imported?: ImportSummary;
+  /** `apply draft`: each pending question's draft state (R46). */
+  drafts?: DraftSummary[];
   /** Applications whose stored progress `prune` removed. */
   pruned?: string[];
   /** Settles when the browser left open at review is done with; the process stays alive until then. */

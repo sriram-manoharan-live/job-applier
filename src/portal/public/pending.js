@@ -1,10 +1,14 @@
 // An application's pending questions (answered here, saved to the answers bank), the Re-fill control shown after a
 // profile change, and the live status of the one job that may run at a time (R19).
 import { el, request, say } from './api.js';
+import { draftPanel } from './drafts.js';
 
 const POLL_MS = 1000;
 
-/** One input per pending question, by its type; `read()` gives the answer, or undefined when left empty. */
+/**
+ * One input per pending question, by its type; `read()` gives the answer, or undefined when left empty, and
+ * `write(value)` puts an approved draft in it.
+ */
 function questionInput(question, index) {
   const id = `question-${index}`;
   const label = el('label', { for: id, text: `${question.label}${question.required ? ' *' : ''}` });
@@ -20,7 +24,11 @@ function questionInput(question, index) {
       const chosen = boxes.filter((box) => box.checked).map((box) => box.value);
       return chosen.length ? chosen : undefined;
     };
-    return { node: control, read };
+    const write = (value) => {
+      const wanted = Array.isArray(value) ? value : [value];
+      for (const box of boxes) box.checked = wanted.includes(box.value);
+    };
+    return { node: control, read, write };
   }
   let control;
   if (options.length) {
@@ -34,7 +42,10 @@ function questionInput(question, index) {
     if (question.type === 'file') control.setAttribute('placeholder', 'Absolute path to the file');
   }
   const read = () => (control.value.trim() ? control.value : undefined);
-  return { node: el('div', { class: 'field' }, label, control), read };
+  const write = (value) => {
+    control.value = typeof value === 'boolean' ? (value ? 'yes' : 'no') : Array.isArray(value) ? value.join(', ') : String(value);
+  };
+  return { node: el('div', { class: 'field' }, label, control), read, write };
 }
 
 /**
@@ -43,10 +54,14 @@ function questionInput(question, index) {
  */
 export function questionsForm(appId, questions, resume) {
   const inputs = questions.map(questionInput);
+  // Each question's AI draft, if any, shows under its input (R46).
+  const slots = questions.map((question, index) => el('div', { class: 'draft', id: `draft-${index}` }));
   const status = el('p', { id: 'answers-result', role: 'status' });
   const save = el('button', { type: 'button', id: 'save-answers', text: 'Save answers' });
   const saveAndResume = el('button', { type: 'submit', id: 'answers-resume', text: 'Save answers and resume' });
-  const form = el('form', { id: 'pending-questions' }, ...inputs.map(({ node }) => node), save, saveAndResume, status);
+  const form = el('form', { id: 'pending-questions' },
+    draftPanel(appId, questions, inputs, slots),
+    ...inputs.flatMap(({ node }, index) => [node, slots[index]]), save, saveAndResume, status);
   const saveAnswers = async () => {
     const given = Object.fromEntries(questions
       .map((question, index) => [question.key, inputs[index].read()])

@@ -52,8 +52,9 @@ function date(question: PendingQuestion, raw: unknown): string {
 
 async function file(question: PendingQuestion, raw: unknown): Promise<string> {
   const value = text(question, raw);
+  // Any failure (missing, unreadable, removed between the two checks) is "not readable": this only ever throws AnswerError.
   const readable = path.isAbsolute(value) &&
-    await access(value, constants.R_OK).then(async () => (await stat(value)).isFile(), () => false);
+    await access(value, constants.R_OK).then(() => stat(value)).then((info) => info.isFile(), () => false);
   return readable ? value : fail(question, 'must be the absolute path of a readable file');
 }
 

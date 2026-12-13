@@ -28,6 +28,8 @@ export function answersBank(root, hooks) {
   let usedBy = {};
   /** With role profiles: which layer holds each answer, the role's own or the shared base (R55). */
   let scopes = {};
+  /** Answers approved from AI drafts (R46): labelled so the candidate knows where they came from. */
+  let approved = [];
   const picker = rolePicker('answers-role', 'Role profile', () => void load());
   const search = el('input', { id: 'answers-search', type: 'search', placeholder: 'Find a question or answer', 'aria-label': 'Find in answers' });
   const status = el('p', { id: 'answers-status', role: 'status' });
@@ -62,6 +64,7 @@ export function answersBank(root, hooks) {
     const editButton = el('button', { type: 'button', class: 'edit', text: 'Edit' });
     const remove = el('button', { type: 'button', class: 'delete', text: 'Delete' });
     item.append(el('strong', { class: 'key', text: key }), el('span', { class: 'value', text: display(value) }), editButton, remove);
+    if (approved.includes(key)) item.append(el('span', { class: 'ai-approved', text: 'AI draft, approved by you' }));
     if (Object.hasOwn(scopes, key)) {
       item.append(el('span', { class: 'scope', text: scopes[key] === 'base' ? 'Shared by every role' : 'This role only' }));
       const others = picker.others();
@@ -110,7 +113,9 @@ export function answersBank(root, hooks) {
   async function load() {
     try {
       await picker.load();
-      ({ answers, usedBy, scopes = {} } = await request('GET', withRole('/api/answers', picker.value)));
+      const bank = await request('GET', withRole('/api/answers', picker.value));
+      ({ answers, usedBy, scopes = {} } = bank);
+      approved = bank['ai-draft-approved'] ?? [];
       render();
     } catch (error) {
       say(status, error.message, true);

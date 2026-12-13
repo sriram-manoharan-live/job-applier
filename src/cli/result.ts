@@ -1,5 +1,5 @@
 import type { BlockedReason, ExitCode, Outcome, PendingQuestion, RunMode } from '../types.ts';
-import type { ApplicationDetail, ApplicationSummary, ImportSummary } from './commands/types.ts';
+import type { ApplicationDetail, ApplicationSummary, DraftSummary, ImportSummary } from './commands/types.ts';
 import type { TrackerEntry } from '../tracker/index.ts';
 import type { InboxItem, SyncReport } from '../monitor/index.ts';
 import { createRedactor } from '../log/index.ts';
@@ -23,6 +23,8 @@ export interface CliResult {
   roles?: { slug: string; title: string; default: boolean }[];
   mailSync?: SyncReport;
   inbox?: InboxItem[];
+  /** `apply draft`: the state of each draft, never its answer or quotes. */
+  drafts?: DraftSummary[];
 }
 
 export const OUTCOME_EXIT_CODE = {

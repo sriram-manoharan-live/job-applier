@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are asserted on loosely */
 import { readFile, rm, writeFile } from 'node:fs/promises';
+import { resumeOnly } from '../../support/llm.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -301,7 +302,7 @@ describe('a LinkedIn import per role [R55]', () => {
 });
 
 describe('a resume import per role [R45]', () => {
-  const model = (): LlmProvider => ({ label: 'fake', extractResume: async () => fakeExtraction() });
+  const model = (): LlmProvider => ({ label: 'fake', ...resumeOnly, extractResume: async () => fakeExtraction() });
 
   it('proposes against the role the editor shows, and accept writes only that role', async () => {
     const { session } = await open({ llm: model });

@@ -2,7 +2,7 @@ import { createAnthropicProvider } from './anthropic.ts';
 import { createClaudeCodeProvider, type ClaudeRunner } from './claude-code.ts';
 import type { LlmProvider } from './provider.ts';
 
-export { LlmError, type LlmProvider } from './provider.ts';
+export { LlmError, type DraftInput, type DraftOutput, type LlmProvider, type LlmUsage } from './provider.ts';
 
 export const LLM_PROVIDERS = ['anthropic', 'claude-code'] as const;
 export type LlmProviderName = (typeof LLM_PROVIDERS)[number];

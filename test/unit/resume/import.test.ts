@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the profile is asserted on loosely */
 import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { resumeOnly } from '../../support/llm.ts';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -26,7 +27,7 @@ afterEach(async () => { await rm(home.root, { recursive: true, force: true }); }
 
 const provider = (answer: unknown = fakeExtraction()): LlmProvider & { seen: unknown[] } => {
   const seen: unknown[] = [];
-  return { label: 'fake', seen, extractResume: async (given) => { seen.push(given); return answer; } };
+  return { label: 'fake', ...resumeOnly, seen, extractResume: async (given) => { seen.push(given); return answer; } };
 };
 const run = (model: LlmProvider, file = defaultResumePath(home)) => importResume({ home, profile: store, path: file, provider: model, now: () => new Date('2026-12-13T10:00:00Z') });
 
@@ -93,7 +94,7 @@ describe('[R45] importResume', () => {
   });
 
   it('passes a provider failure through, and a PDF failure before the model is called', async () => {
-    const failing: LlmProvider = { label: 'fake', extractResume: async () => { throw new LlmError('rate-limit'); } };
+    const failing: LlmProvider = { label: 'fake', ...resumeOnly, extractResume: async () => { throw new LlmError('rate-limit'); } };
     await expect(run(failing)).rejects.toThrow('rate limiting');
     await writeFile(defaultResumePath(home), 'not a pdf');
     const model = provider();
