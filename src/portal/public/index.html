@@ -5,16 +5,41 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Job Applier</title>
   <link rel="stylesheet" href="/app.css">
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="/app.ts"></script>
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
   <header>
     <h1>Job Applier</h1>
     <p id="mode" role="status"></p>
   </header>
-  <main>
+  <main id="main">
+    <p id="error" role="alert" hidden></p>
+    <div id="controls" class="controls">
+      <form id="filters" role="search" aria-label="Filter applications">
+        <fieldset id="status-filters"><legend>Status</legend></fieldset>
+        <label for="ats-filter">ATS</label>
+        <select id="ats-filter"><option value="">All</option></select>
+        <label for="text-filter">Search</label>
+        <input id="text-filter" type="search" placeholder="Company, title or ATS" autocomplete="off">
+        <button id="clear-filters" type="button">Clear filters</button>
+      </form>
+      <div role="group" aria-label="View">
+        <button id="show-board" type="button" aria-pressed="true">Board</button>
+        <button id="show-table" type="button" aria-pressed="false">Table</button>
+      </div>
+    </div>
     <p id="summary" aria-live="polite">Loading…</p>
-    <ul id="applications"></ul>
+    <div id="board" class="board" aria-label="Applications by status"></div>
+    <div id="table" class="table" hidden></div>
+    <article id="detail" class="detail" hidden></article>
   </main>
+  <dialog id="viewer" aria-labelledby="viewer-caption">
+    <figure>
+      <img id="viewer-image" alt="">
+      <figcaption id="viewer-caption"></figcaption>
+    </figure>
+    <button id="viewer-close" type="button">Close</button>
+  </dialog>
 </body>
 </html>

@@ -6,7 +6,7 @@ import { createLogger, memorySink, stringLeaves } from '../../../src/log/index.t
 import { CSP, JobRunner, startPortal, type Portal } from '../../../src/portal/index.ts';
 import { HttpError } from '../../../src/portal/http.ts';
 import type { Spawner } from '../../../src/portal/jobs.ts';
-import { Tracker } from '../../../src/tracker/index.ts';
+import { STATUSES, Tracker, TRANSITIONS } from '../../../src/tracker/index.ts';
 import type { RunMode } from '../../../src/types.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
 import { call, fakeChild, PNG, QUESTIONS, seedHome, send, signIn, type Seeded } from './helpers.ts';
@@ -62,7 +62,7 @@ describe('the portal server', () => {
 
   it('refuses every request without the session cookie, assets included', async () => {
     const { portal, session } = await open();
-    for (const target of ['/', '/app.js', '/api/session', '/api/applications', `/api/applications/${seeded.appId}/screenshots/1`]) {
+    for (const target of ['/', '/app.ts', '/api/session', '/api/applications', `/api/applications/${seeded.appId}/screenshots/1`]) {
       const reply = await send(portal.port, { path: target });
       expect(reply.status, target).toBe(401);
       expect(reply.json()).toEqual({ error: 'Not signed in; open the address `apply portal` printed' });
@@ -120,9 +120,11 @@ describe('the portal server', () => {
     const { session } = await open();
     const page = await call(session, 'GET', '/');
     expect(page.headers['content-type']).toBe('text/html; charset=utf-8');
-    expect(page.body.toString()).toContain('<script type="module" src="/app.js">');
-    expect((await call(session, 'GET', '/app.js')).headers['content-type']).toBe('text/javascript; charset=utf-8');
-    expect((await call(session, 'GET', '/api/session')).json()).toEqual({ csrf: session.csrf, mode: 'dry-run', dryRun: true });
+    expect(page.body.toString()).toContain('<script type="module" src="/app.ts">');
+    expect((await call(session, 'GET', '/app.ts')).headers['content-type']).toBe('text/javascript; charset=utf-8');
+    expect((await call(session, 'GET', '/api/session')).json()).toEqual({
+      csrf: session.csrf, mode: 'dry-run', dryRun: true, statuses: [...STATUSES], transitions: TRANSITIONS,
+    });
   });
 
   it('answers 404 and 405, and bounds request bodies', async () => {

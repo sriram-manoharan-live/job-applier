@@ -1,0 +1,330 @@
+/**
+ * The portal board in a real Chromium, against a real portal on a seeded temp home (R38). Nothing reaches an ATS:
+ * resume goes to a fake job runner, and every application is synthetic.
+ */
+import { rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { Page } from 'playwright';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { writeFileAtomic } from '../../src/home/atomic.ts';
+import { JobRunner, startPortal, type Portal } from '../../src/portal/index.ts';
+import type { Spawner } from '../../src/portal/jobs.ts';
+import { Tracker, type TrackerEntry } from '../../src/tracker/index.ts';
+import { useFixtureBrowser } from '../support/browser.ts';
+import { fakeChild, QUESTIONS, seedHome, type Seeded } from '../unit/portal/helpers.ts';
+
+/** A real 1×1 PNG, so the gallery's image actually decodes. */
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+const HOSTILE = '<img src=x onerror="document.title=\'pwned\'">';
+
+const { newPage } = useFixtureBrowser();
+
+interface Board {
+  seeded: Seeded;
+  portal: Portal;
+  page: Page;
+  /** The application with stored progress, pending questions and two screenshots. */
+  questions: string;
+  /** The application with stored progress and nothing pending: it can resume. */
+  ready: string;
+  submitted: string;
+  rejected: string;
+  hostile: string;
+}
+
+const opened: Board[] = [];
+/** Each function in app.ts (by its start offset) and whether any page ran it. */
+const functions = new Map<number, { name: string; ran: boolean }>();
+
+afterEach(async () => {
+  for (const { page, portal, seeded } of opened.splice(0)) {
+    if (!page.isClosed()) {
+      for (const entry of await page.coverage.stopJSCoverage()) {
+        if (!entry.url.endsWith('/app.ts')) continue;
+        for (const fn of entry.functions) {
+          const start = fn.ranges[0]!.startOffset;
+          const known = functions.get(start) ?? { name: fn.functionName || `anonymous@${start}`, ran: false };
+          known.ran ||= fn.ranges[0]!.count > 0;
+          functions.set(start, known);
+        }
+      }
+    }
+    await portal.close();
+    await rm(seeded.home.root, { recursive: true, force: true });
+  }
+});
+
+const event = (type: string, at: string, source: TrackerEntry['events'][number]['source'], status: TrackerEntry['status'], note?: string) =>
+  ({ type, at, source, status, ...(note && { note }) });
+
+const entry = (appId: string, fields: Partial<TrackerEntry>): TrackerEntry => ({
+  appId, ats: 'greenhouse', company: 'Acme', title: 'Engineer', jobUrl: null, status: 'draft',
+  createdAt: '2026-12-01T09:00:00.000Z', updatedAt: '2026-12-01T09:00:00.000Z', events: [], ...fields,
+});
+
+/** A temp home with five applications across statuses, ATSes and event sources, a portal over it, and a page signed in. */
+async function openBoard(options: { runner?: JobRunner; before?: (page: Page) => Promise<void> } = {}): Promise<Board> {
+  const seeded = await seedHome(QUESTIONS);
+  const shots = seeded.store.paths(seeded.appId).screenshots;
+  await writeFile(path.join(shots, '01-start.png'), PIXEL, { mode: 0o600 });
+  await writeFile(path.join(shots, '02-review.png'), PIXEL, { mode: 0o600 });
+  const ready = await seeded.store.create({
+    target: { ats: 'ashby', jobId: '7', boardToken: 'globex', applyUrl: 'https://jobs.ashby.test/globex/7' },
+    mode: 'dry-run', profileFingerprint: `p2:${'1'.repeat(64)}`, currentStep: 'fill',
+  });
+  const ids = { questions: seeded.appId, ready: ready.appId, submitted: 'b'.repeat(64), rejected: 'c'.repeat(64), hostile: 'd'.repeat(64) };
+  const applications: TrackerEntry[] = [
+    entry(ids.questions, {
+      company: 'Acme Robotics', title: 'Platform Engineer', status: 'needs-input', jobUrl: 'https://boards.jobhost.test/acme/jobs/42',
+      updatedAt: '2026-12-05T10:00:00.000Z',
+      events: [
+        event('created', '2026-12-01T09:00:00.000Z', 'cli', 'draft'),
+        event('needs-input', '2026-12-05T10:00:00.000Z', 'cli', 'needs-input'),
+      ],
+    }),
+    entry(ids.ready, { ats: 'ashby', company: 'Globex', title: 'Data Engineer', status: 'at-review', updatedAt: '2026-12-04T10:00:00.000Z' }),
+    entry(ids.submitted, {
+      ats: 'workday', company: 'Initech', title: null, status: 'submitted', jobUrl: 'https://initech.wd1.test/job/9',
+      updatedAt: '2026-12-06T10:00:00.000Z',
+      events: [
+        event('imported', '2026-11-20T08:00:00.000Z', 'import', 'draft'),
+        event('submitted', '2026-12-02T08:00:00.000Z', 'cli', 'submitted'),
+        event('mail', '2026-12-03T08:00:00.000Z', 'mail', 'submitted', 'confirmation received'),
+        event('mark', '2026-12-06T10:00:00.000Z', 'portal', 'submitted', 'followed up'),
+      ],
+    }),
+    entry(ids.rejected, { company: 'Umbrella', title: 'SRE', status: 'rejected', updatedAt: '2026-12-02T10:00:00.000Z' }),
+    entry(ids.hostile, { company: HOSTILE, title: 'Tester', status: 'draft', updatedAt: '2026-12-03T10:00:00.000Z', jobUrl: null }),
+  ];
+  await writeFileAtomic(path.join(seeded.home.root, 'tracker.json'), JSON.stringify({ schemaVersion: 1, applications }));
+  const portal = await startPortal({
+    home: seeded.home, profilePath: seeded.profilePath, mode: 'dry-run', ...(options.runner && { runner: options.runner }),
+    logger: { info: () => undefined } as never,
+  });
+  const page = await newPage();
+  await page.coverage.startJSCoverage({ resetOnNavigation: false });
+  await options.before?.(page);
+  const board = { seeded, portal, page, ...ids };
+  opened.push(board);
+  await page.goto(portal.url);
+  return board;
+}
+
+const column = (page: Page, status: string) => page.locator(`section.column[data-status="${status}"]`);
+// Strings, so they run in the page: this file is type-checked without the DOM types.
+const focusedCompany = (page: Page) => page.evaluate<string | undefined>("document.activeElement?.querySelector('.company')?.textContent");
+const focusedId = (page: Page) => page.evaluate<string | undefined>('document.activeElement?.id');
+/** The decoded width of an image, once it has loaded (0 before). Runs in the page. */
+const decoded = (img: unknown) => {
+  const image = img as { complete: boolean; naturalWidth: number };
+  return image.complete ? image.naturalWidth : 0;
+};
+const tracked = async (board: Board, appId: string) => new Tracker(board.seeded.home).get(appId);
+
+describe('portal board', () => {
+  it('shows every application in its status column, with counts, badges and every column present', async () => {
+    const { page } = await openBoard();
+    await expect.poll(() => page.locator('#summary').textContent()).toBe('5 tracked applications');
+    expect(await page.locator('section.column').count()).toBe(12);
+    expect(await page.locator('section.column h2').first().textContent()).toBe('Draft 1');
+    for (const [status, companies] of Object.entries({
+      'needs-input': ['Acme Robotics'], 'at-review': ['Globex'], submitted: ['Initech'], rejected: ['Umbrella'], draft: [HOSTILE], offer: [],
+    })) {
+      expect(await column(page, status).locator('.company').allTextContents(), status).toEqual(companies);
+      expect(await column(page, status).locator('.count').textContent(), status).toBe(String(companies.length));
+    }
+    const card = column(page, 'needs-input').locator('.card');
+    expect(await card.locator('.badge').textContent()).toBe('Needs input');
+    expect(await card.locator('.title').textContent()).toBe('Platform Engineer');
+    expect(await card.locator('.meta').textContent()).toBe('greenhouse · 2026-12-05 10:00');
+    expect(await column(page, 'submitted').locator('.title').textContent()).toBe('Untitled role');
+    // The hostile company is text, not markup.
+    expect(await page.locator('#board img').count()).toBe(0);
+    expect(await page.title()).toBe('Job Applier');
+    expect(await page.locator('#mode').textContent()).toBe('DRY RUN: nothing will be submitted');
+  });
+
+  it('filters by status, ATS and text, with counts, and shows the same rows as a table', async () => {
+    const { page } = await openBoard();
+    await page.locator('.card').first().waitFor();
+    expect(await page.locator('#status-filters label').allTextContents()).toContain(' Needs input (1)');
+    await page.getByLabel('ATS').selectOption('greenhouse');
+    expect(await page.locator('.card .company').allTextContents()).toEqual([HOSTILE, 'Acme Robotics', 'Umbrella']);
+    expect(await page.locator('#summary').textContent()).toBe('3 of 5 tracked applications shown');
+    await page.getByRole('checkbox', { name: /Rejected/ }).check();
+    expect(await page.locator('.card .company').allTextContents()).toEqual(['Umbrella']);
+    expect(await column(page, 'rejected').locator('.count').textContent()).toBe('1');
+    expect(await column(page, 'draft').locator('.count').textContent()).toBe('0');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await page.getByLabel('Search').fill('ENGINEER');
+    expect(await page.locator('.card .company').allTextContents()).toEqual(['Acme Robotics', 'Globex']);
+
+    await page.getByRole('button', { name: 'Table' }).click();
+    await page.waitForURL(/#\/table$/);
+    await expect.poll(() => page.getByRole('button', { name: 'Table' }).getAttribute('aria-pressed')).toBe('true');
+    expect(await page.locator('#board').isHidden()).toBe(true);
+    const rows = page.locator('#table tbody tr');
+    expect(await rows.count()).toBe(2);
+    expect(await rows.first().locator('th').textContent()).toBe('Acme Robotics');
+    expect(await rows.first().locator('td').allTextContents()).toEqual(['Platform Engineer', 'greenhouse', 'Needs inputNeeds input', '2026-12-05 10:00']);
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    expect(await rows.count()).toBe(5);
+    expect(await page.locator('#table tbody tr th').allTextContents()).toContain(HOSTILE);
+    await page.getByRole('button', { name: 'Board' }).click();
+    await page.waitForURL(/#\/$/);
+    await expect.poll(() => page.locator('#board').isVisible()).toBe(true);
+  });
+
+  it('is usable from the keyboard, with landmarks and roles', async () => {
+    const { page } = await openBoard();
+    await page.locator('.card').first().waitFor();
+    expect(await page.getByRole('region', { name: /Needs input/ }).count()).toBe(1);
+    expect(await page.getByRole('search').count()).toBe(1);
+    expect(await page.getByRole('listitem').count()).toBe(5);
+    const first = column(page, 'draft').locator('.card');
+    await first.focus();
+    await page.keyboard.press('ArrowRight');
+    expect(await focusedCompany(page)).toBe('Acme Robotics');
+    await page.keyboard.press('ArrowDown'); // the column has one card: focus stays
+    await page.keyboard.press('x'); // not a navigation key
+    expect(await focusedCompany(page)).toBe('Acme Robotics');
+    await page.keyboard.press('ArrowLeft');
+    expect(await focusedCompany(page)).toBe(HOSTILE);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(/#\/applications\/[0-9a-f]{64}$/);
+    await expect.poll(() => focusedId(page)).toBe('detail-heading');
+  });
+
+  it('opens a card into its detail: timeline, pending questions, job link and screenshots', async () => {
+    const board = await openBoard();
+    const { page } = board;
+    await column(page, 'needs-input').locator('.card').click();
+    await page.waitForURL(new RegExp(`#/applications/${board.questions}$`));
+    await page.locator('#questions').waitFor();
+    expect(await page.locator('#detail-heading').textContent()).toBe('Acme Robotics — Platform Engineer');
+    expect(await page.locator('#questions li').allTextContents()).toEqual([
+      'Years of experience (required · text)', 'Willing to relocate? (optional · select · options: Yes, No)',
+    ]);
+    const link = page.locator('#job-link');
+    expect(await link.getAttribute('href')).toBe('https://boards.jobhost.test/acme/jobs/42');
+    expect(await link.getAttribute('target')).toBe('_blank');
+    expect(await link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(await page.locator('#timeline li').allTextContents()).toEqual([
+      '2026-12-05 10:00 · CLI · Needs input · needs-input', '2026-12-01 09:00 · CLI · Draft · created',
+    ]);
+    const images = page.locator('.gallery img');
+    expect(await images.count()).toBe(2);
+    expect(await images.first().getAttribute('alt')).toBe('Step 1: start');
+    await expect.poll(() => images.first().evaluate(decoded)).toBe(1);
+    await page.getByRole('button', { name: 'Enlarge Step 2: review' }).click();
+    const viewer = page.locator('#viewer');
+    expect(await viewer.getAttribute('open')).toBe('');
+    expect(await page.locator('#viewer-caption').textContent()).toBe('Step 2: review');
+    await expect.poll(() => page.locator('#viewer-image').evaluate(decoded)).toBe(1);
+    await page.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => viewer.getAttribute('open')).toBeNull();
+
+    // Every event source shows on the timeline; an application without screenshots or link says so.
+    await page.goto(`${board.portal.origin}/#/applications/${board.submitted}`);
+    await expect.poll(() => page.locator('#timeline li').allTextContents()).toEqual([
+      '2026-12-06 10:00 · Portal · Submitted · mark: followed up',
+      '2026-12-03 08:00 · Mail · Submitted · mail: confirmation received',
+      '2026-12-02 08:00 · CLI · Submitted · submitted',
+      '2026-11-20 08:00 · Import · Draft · imported',
+    ]);
+    expect(await page.getByText('No screenshots yet.').count()).toBe(1);
+    expect(await page.getByText('No questions are pending.').count()).toBe(1);
+    expect(await page.locator('#resume').count()).toBe(0); // no stored progress
+    await page.goto(`${board.portal.origin}/#/applications/${board.hostile}`);
+    await expect.poll(() => page.locator('#detail-heading').textContent()).toBe(`${HOSTILE} — Tester`);
+    expect(await page.getByText('No job page link.').count()).toBe(1);
+    expect(await page.locator('#detail img').count()).toBe(0);
+    await page.locator('#back').click();
+    await page.waitForURL(/#\/$/);
+    await expect.poll(() => page.locator('#detail').isHidden()).toBe(true);
+  });
+
+  it('marking a status moves the card and is recorded as a portal event', async () => {
+    const board = await openBoard();
+    const { page } = board;
+    await column(page, 'submitted').locator('.card').click();
+    await page.locator('#mark-status').waitFor();
+    expect(await page.locator('#mark-status option').allTextContents()).toEqual(['Confirmed', 'Assessment', 'Interview', 'Offer', 'Rejected']);
+    await page.getByLabel('Mark as').selectOption('interview');
+    await page.getByLabel('Note (optional)').fill('phone screen booked');
+    await page.getByRole('button', { name: 'Mark status' }).click();
+    await expect.poll(() => page.locator('#action-status').textContent()).toBe('Marked as Interview');
+    expect(await page.locator('#timeline li').first().textContent()).toMatch(/· Portal · Interview · mark: phone screen booked$/);
+    const stored = await tracked(board, board.submitted);
+    expect(stored.status).toBe('interview');
+    expect(stored.events.at(-1)).toMatchObject({ source: 'portal', status: 'interview', note: 'phone screen booked' });
+    await page.locator('#back').click();
+    await expect.poll(() => column(page, 'interview').locator('.company').allTextContents()).toEqual(['Initech']);
+    expect(await column(page, 'submitted').locator('.card').count()).toBe(0);
+    expect(await page.locator('#status-filters label').allTextContents()).toContain(' Interview (1)');
+
+    // A closed application offers no moves at all.
+    await column(page, 'rejected').locator('.card').click();
+    await expect.poll(() => page.getByText('No actions: this application is closed.').count()).toBe(1);
+    expect(await page.locator('#mark-form, #withdraw, #resume').count()).toBe(0);
+  });
+
+  it('withdraws only after a confirm step', async () => {
+    const board = await openBoard();
+    const { page } = board;
+    await page.goto(`${board.portal.origin}/#/applications/${board.submitted}`);
+    await page.getByRole('button', { name: 'Withdraw…' }).click();
+    await expect.poll(() => focusedId(page)).toBe('withdraw-confirm');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    expect(await page.locator('#withdraw-confirm').isHidden()).toBe(true);
+    expect((await tracked(board, board.submitted)).status).toBe('submitted');
+    await page.getByRole('button', { name: 'Withdraw…' }).click();
+    await page.getByRole('button', { name: 'Confirm withdraw' }).click();
+    await expect.poll(() => page.locator('#action-status').textContent()).toBe('Withdrawn');
+    expect((await tracked(board, board.submitted)).events.at(-1)).toMatchObject({ source: 'portal', status: 'withdrawn' });
+    await page.locator('#back').click();
+    await expect.poll(() => column(page, 'withdrawn').locator('.company').allTextContents()).toEqual(['Initech']);
+  });
+
+  it('resumes through the job runner, and says why when it cannot', async () => {
+    const child = fakeChild();
+    const spawn = vi.fn<Spawner>(() => child.child as never);
+    const board = await openBoard({ runner: new JobRunner({ spawn }) });
+    const { page } = board;
+    await page.goto(`${board.portal.origin}/#/applications/${board.questions}`);
+    await page.getByRole('button', { name: 'Resume application' }).click();
+    await expect.poll(() => page.locator('#action-status').textContent()).toBe('Answer the pending questions first');
+    expect(spawn).not.toHaveBeenCalled();
+
+    await page.goto(`${board.portal.origin}/#/applications/${board.ready}`);
+    await page.getByRole('button', { name: 'Resume application' }).click();
+    await expect.poll(() => page.locator('#action-status').textContent()).toBe('Resume started');
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn.mock.calls[0]![1]).toEqual(expect.arrayContaining(['resume', board.ready, '--json']));
+    await page.getByRole('button', { name: 'Resume application' }).click();
+    await expect.poll(() => page.locator('#action-status').textContent()).toBe('Another application is already running');
+    child.finish(0, '{"status":"review","step":"review"}\n');
+  });
+
+  it('reports a missing application and a failed load', async () => {
+    const board = await openBoard();
+    await board.page.goto(`${board.portal.origin}/#/applications/${'e'.repeat(64)}`);
+    await expect.poll(() => board.page.locator('#error').textContent()).toMatch(/^No tracked application/);
+    expect(await board.page.locator('#error').isVisible()).toBe(true);
+
+    const broken = await openBoard({
+      before: async (page) => {
+        await page.route('**/api/applications', (route) => route.fulfill({ status: 502, body: 'upstream down' }));
+      },
+    });
+    await expect.poll(() => broken.page.locator('#error').textContent()).toBe('Request failed (502)');
+  });
+});
+
+afterAll(() => {
+  // Every function in the page's DOM code ran in some test above (v8 Node coverage cannot see browser code).
+  const missed = [...functions.values()].filter(({ ran }) => !ran).map(({ name }) => name);
+  expect(functions.size).toBeGreaterThan(20);
+  expect(missed).toEqual([]);
+});

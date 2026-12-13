@@ -1,0 +1,10 @@
+{
+  // The portal page: browser code, so the DOM types and none of Node's.
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["*.ts"],
+  "exclude": []
+}
