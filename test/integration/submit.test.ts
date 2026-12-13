@@ -9,7 +9,7 @@ import { launchBrowser } from '../../src/browser/launcher.ts';
 import { commandRegistry } from '../../src/cli/commands/index.ts';
 import { createRunCommand } from '../../src/cli/commands/run.ts';
 import { main } from '../../src/cli/main.ts';
-import { createOrcaGmailClient } from '../../src/email/index.ts';
+import { createGmailProvider, createOrcaGmailClient } from '../../src/email/index.ts';
 import type { EngineDeps } from '../../src/engine/run.ts';
 import { applicationId } from '../../src/state/index.ts';
 import { socketPath } from '../../src/submission/channel.ts';
@@ -19,7 +19,9 @@ import { syntheticProfile } from '../unit/profile/fixture.ts';
 import { useFixtureServer } from '../support/use-fixture-server.ts';
 
 const server = useFixtureServer();
-const orca = (name: string) => createOrcaGmailClient(path.resolve('test/fixtures/orca', name));
+/** The Gmail provider over a fake Orca, its wall clock at the synthetic trigger. */
+const orca = (name: string) => async () =>
+  createGmailProvider(createOrcaGmailClient(path.resolve('test/fixtures/orca', name)), () => Date.parse('2026-12-09T11:59:00.000Z'));
 const target = (): AtsTarget => ({
   ats: 'greenhouse', boardToken: 'acme', jobId: '1', applyUrl: `${server().origin}/generic/submit.html`,
 });
@@ -143,11 +145,29 @@ describe('a real profile', () => {
       appId, ats: 'greenhouse', jobId: '1', timestamp: '2026-12-09T11:59:00.000Z', outcome: 'submitted',
     }]);
     expect(await state()).toMatchObject({ finished: true, lastResult: { status: 'submitted', step: 'submit' } });
+    // The tracker agrees: submitted, with the event that says how.
+    const tracker = JSON.parse(await readFile(path.join(home, 'tracker.json'), 'utf8')) as { applications: { events: Record<string, unknown>[] }[] };
+    expect(tracker.applications).toMatchObject([{ appId, status: 'submitted', company: 'acme' }]);
+    expect(tracker.applications[0]!.events.at(-1)).toMatchObject({ type: 'submitted', status: 'submitted', ref: 'submit', source: 'cli' });
 
     // A second request cannot click again.
     expect((await applySubmit(...confirm())).code).toBe(20);
     expect(submitClicks()).toBe(1);
     expect((await audit()).filter((entry) => entry['outcome'] === 'submitted')).toHaveLength(1);
+    expect(await held.close()).toBe(0);
+  });
+
+  it('still submits when the tracker refuses the update, and says why in the step log', async () => {
+    const held = await holding({ behavior: 'done' });
+    // A tracker file from a newer version is refused, never rebuilt over.
+    await writeFile(path.join(home, 'tracker.json'), JSON.stringify({ schemaVersion: 2, applications: [] }), { mode: 0o600 });
+    const submitted = await applySubmit(...confirm());
+    expect(submitted.code).toBe(0);
+    expect(submitClicks()).toBe(1);
+    expect(await state()).toMatchObject({ finished: true });
+    const log = await readFile(path.join(home, 'applications', appId, 'steps.log'), 'utf8');
+    expect(log.split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>).at(-1))
+      .toMatchObject({ step: 'tracker', status: 'failed', level: 'warn' });
     expect(await held.close()).toBe(0);
   });
 
@@ -205,6 +225,17 @@ describe('a real profile', () => {
     const held = await holding({ behavior: 'no-code-config' });
     const asked = await applySubmit(...confirm());
     expect(asked.code).toBe(10);
+    expect(codes).toEqual([]);
+    expect(await held.close()).toBe(0);
+  });
+
+  it('asks the candidate for the code, without polling, when the mail provider cannot be set up', async () => {
+    const emailClient = vi.fn(async () => { throw new Error('config.json is invalid at mail.provider'); });
+    const held = await holding({ behavior: 'verification', engine: { emailClient } });
+    const asked = await applySubmit(...confirm());
+    expect(emailClient).toHaveBeenCalledOnce();
+    expect(asked.code).toBe(10);
+    expect(asked.result).toMatchObject({ status: 'needs-input', step: 'verification' });
     expect(codes).toEqual([]);
     expect(await held.close()).toBe(0);
   });
