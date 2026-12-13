@@ -15,6 +15,24 @@ const MAX_NOTE = MAX_TEXT;
 
 class NewerTracker extends Error {}
 
+/** A message's evidence about an application: never its content. */
+export interface MailEvidence {
+  /** The provider's message ref. */
+  ref: string;
+  /** When the message was received. */
+  at: string;
+  /** The status the message points to. */
+  class: string;
+  /** The classifier rule that matched, or who decided (`candidate`). */
+  rule: string;
+}
+
+export interface MailApplied {
+  entry: TrackerEntry;
+  /** moved: status changed; same: event only; refused: the lifecycle forbids the move; duplicate: already recorded. */
+  outcome: 'moved' | 'same' | 'refused' | 'duplicate';
+}
+
 export interface TrackerOptions {
   now?: () => Date;
   atomic?: Partial<AtomicDeps>;
@@ -136,6 +154,32 @@ export class Tracker {
         ...(note !== undefined && { note }),
       });
       return entry;
+    });
+  }
+
+  /**
+   * What a classified message says about an application (R41). The status only moves along the lifecycle
+   * table: the same status adds an event (a second interview); a move the table refuses keeps the status and
+   * records why, unless `strict` (the candidate's own choice), which refuses it like `mark`. A message already on
+   * the timeline is not recorded twice. Only the message ref, its date, the class and the rule are kept.
+   */
+  async applyMail(id: string, mail: MailEvidence, options: { strict?: boolean; source?: Source } = {}): Promise<MailApplied> {
+    if (!isStatus(mail.class)) throw new Error(`Unknown status "${mail.class}"; use one of: ${STATUSES.join(', ')}`);
+    const next = mail.class;
+    const at = new Date(mail.at).toISOString();
+    const ref = mail.ref.slice(0, MAX_TEXT);
+    return this.run((file) => {
+      const entry = find(file, id);
+      if (entry.events.some((event) => event.type === 'mail' && event.ref === ref)) return { entry, outcome: 'duplicate' };
+      // Mail arrives out of order: an assessment invitation delivered after the interview one is old news.
+      const allowed = next === entry.status || (canTransition(entry.status, next) && (options.strict || !(entry.status === 'interview' && next === 'assessment')));
+      if (!allowed && options.strict) assertTransition(entry.appId, entry.status, next);
+      const outcome = !allowed ? 'refused' : next === entry.status ? 'same' : 'moved';
+      if (allowed) entry.status = next;
+      const why = `${next} by ${mail.rule}`;
+      const note = allowed ? why : `${why}; not applied: ${entry.status} cannot move to ${next}`;
+      addEvent(entry, { type: 'mail', at, source: options.source ?? 'mail', status: entry.status, ref, note: note.slice(0, MAX_NOTE) });
+      return { entry, outcome };
     });
   }
 

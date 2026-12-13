@@ -1,6 +1,7 @@
 import type { BlockedReason, ExitCode, Outcome, PendingQuestion, RunMode } from '../types.ts';
 import type { ApplicationDetail, ApplicationSummary } from './commands/types.ts';
 import type { TrackerEntry } from '../tracker/index.ts';
+import type { InboxItem, SyncReport } from '../monitor/index.ts';
 import { createRedactor } from '../log/index.ts';
 
 export interface CliResult {
@@ -18,6 +19,8 @@ export interface CliResult {
   mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
   tracked?: Omit<TrackerEntry, 'events'>[];
   trackedApplication?: TrackerEntry;
+  mailSync?: SyncReport;
+  inbox?: InboxItem[];
 }
 
 export const OUTCOME_EXIT_CODE = {
@@ -29,7 +32,7 @@ export const OUTCOME_EXIT_CODE = {
 } as const satisfies Record<Outcome, ExitCode>;
 
 /** Scrub every result string using the exact values registered with the run logger. */
-const CONTRACT_FIELDS = new Set(['status', 'mode', 'type', 'reason']);
+const CONTRACT_FIELDS = new Set(['status', 'mode', 'type', 'reason', 'class', 'outcome']);
 const patterns = createRedactor();
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

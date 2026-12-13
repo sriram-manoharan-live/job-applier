@@ -7,13 +7,14 @@ import { formatVersion } from '../version.ts';
 import { startHome } from '../home/startup.ts';
 import { commandRegistry } from './commands/index.ts';
 import { parseOlderThan } from './commands/prune.ts';
-import { validMailArgs } from './commands/mail.ts';
+import { MAIL_USAGE, validMailArgs } from './commands/mail.ts';
 import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from './commands/types.ts';
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands\n  show <appId>           One application with its timeline\n  portal [--no-open]     Open the local portal (loopback only) until Ctrl-C\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n  mail status            Show which mailbox verification codes are read from\n  mail connect gmail|outlook  Read codes from Gmail (Orca) or Outlook (device-code sign-in, read-only)\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands\n  show <appId>           One application with its timeline\n  portal [--no-open]     Open the local portal (loopback only) until Ctrl-C\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n  mail status            Show which mailbox verification codes are read from\n  mail connect gmail|outlook  Read codes from Gmail (Orca) or Outlook (device-code sign-in, read-only)\n  mail sync | mail watch Update tracked applications from ATS and employer mail (once / every 10 minutes)\n  mail inbox             Messages the monitor could not place; then mail confirm <id>,\n                         mail assign <id> <appId> [status] or mail dismiss <id>\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
 const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'list', 'mark', 'show', 'mail', 'portal']);
+
 const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture', 'show']);
 
 export interface MainDependencies {
@@ -81,7 +82,7 @@ function validateCommand(
   if (name === 'portal' && args.length) throw new Error('portal does not accept positional arguments');
   if (name === 'mark' && args.length !== 2) throw new Error('mark requires an appId and a status');
   if (name === 'status' && args.length > 1) throw new Error('status accepts at most one appId');
-  if (name === 'mail' && !validMailArgs(args)) throw new Error('mail requires `status` or `connect gmail|outlook`');
+  if (name === 'mail' && !validMailArgs(args)) throw new Error(MAIL_USAGE);
   if (name === 'prune') {
     if (args.length) throw new Error('prune does not accept positional arguments');
     if (parseOlderThan(olderThan) === undefined)
@@ -106,6 +107,8 @@ function resultFor(outcome: CommandOutcome, mode: CommandContext['mode']): CliRe
   if (outcome.mail !== undefined) result.mail = outcome.mail;
   if (outcome.tracked !== undefined) result.tracked = outcome.tracked;
   if (outcome.trackedApplication !== undefined) result.trackedApplication = outcome.trackedApplication;
+  if (outcome.mailSync !== undefined) result.mailSync = outcome.mailSync;
+  if (outcome.inbox !== undefined) result.inbox = outcome.inbox;
   return result;
 }
 

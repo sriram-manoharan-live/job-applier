@@ -8,3 +8,10 @@
 .sf/replan-*.json:email
 .sf/review/SRI-31.md:street-address
 .sf/review/SRI-31.md:email
+
+# Mail monitor tests and plan use real ATS sending addresses (no-reply@...greenhouse-mail.io, <tenant>@myworkday.com):
+# the matcher scores those domains, so reserved test domains cannot stand in for them.
+.sf/tickets/SRI-70.md:email
+test/integration/mail-monitor.test.ts:email
+test/unit/monitor/*.test.ts:email
+test/unit/cli/mail.test.ts:email

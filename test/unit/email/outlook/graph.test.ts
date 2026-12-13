@@ -31,6 +31,12 @@ describe('Outlook query translation', () => {
       " and contains(subject,'sign-in code') and contains(subject,'Verify')",
     );
     expect(outlookFilter({ senders: [sender] }, false)).toBe('');
+    expect(outlookFilter({ senders: [sender], since, before: since + 60_000 })).toBe(
+      "receivedDateTime ge 2026-12-09T11:59:00.000Z and receivedDateTime lt 2026-12-09T12:00:00.000Z and from/emailAddress/address eq 'verify@ats.example'",
+    );
+    expect(outlookSearchParams({ senders: [sender], before: since }).get('$orderby')).toBe('receivedDateTime desc');
+    // Domains are never sent to Graph: they are checked locally.
+    expect(outlookFilter({ senders: [], senderDomains: ['ats.example'], since })).toBe('receivedDateTime ge 2026-12-09T11:59:00.000Z');
   });
 
   it('orders newest first only when it filters by time, and caps $top', () => {
@@ -38,9 +44,9 @@ describe('Outlook query translation', () => {
       $filter: "receivedDateTime ge 2026-12-09T11:59:00.000Z and from/emailAddress/address eq 'verify@ats.example'",
       $orderby: 'receivedDateTime desc',
       $top: '5',
-      $select: 'id,from',
+      $select: 'id,from,receivedDateTime',
     });
-    expect(Object.fromEntries(outlookSearchParams({ senders: [sender] }, false))).toEqual({ $top: '50', $select: 'id,from' });
+    expect(Object.fromEntries(outlookSearchParams({ senders: [sender] }, false))).toEqual({ $top: '50', $select: 'id,from,receivedDateTime' });
   });
 
   it('rejects queries it could not translate safely', () => {
@@ -155,7 +161,7 @@ describe('Outlook mail client against a fake Graph server', () => {
     const [request] = ms.graphRequests();
     expect(request!.path).toBe('/graph/v1.0/me/messages');
     expect(request!.headers.authorization).toBe('Bearer fake-access-token-1');
-    expect(request!.query.get('$select')).toBe('id,from');
+    expect(request!.query.get('$select')).toBe('id,from,receivedDateTime');
 
     expect(await outlook.read(refs[1]!)).toEqual([{
       ref: 'outlook:msg:AAMk-synthetic/1+=', sender, subject: 'Your sign-in code', receivedAt: '2026-12-09T12:00:00.000Z',
@@ -185,6 +191,19 @@ describe('Outlook mail client against a fake Graph server', () => {
     expect(ms.graphRequests()[1]!.query.get('$filter')).toBe('receivedDateTime ge 2026-12-09T11:59:00.000Z');
   });
 
+  it('searches sender domains by time only and keeps mail from the domain or its subdomains', async () => {
+    ms.messages = [
+      synthetic({ id: 'sub', from: 'no-reply@us.ats.example' }),
+      synthetic({ id: 'exact', from: 'jobs@ats.example', receivedDateTime: '2026-12-09T12:01:00Z' }),
+      synthetic({ id: 'lookalike', from: 'x@notats.example' }),
+      synthetic({ id: 'listed', from: 'person@other.example' }),
+    ];
+    expect(await client().search({ senders: ['person@other.example'], senderDomains: ['ATS.example'], since }))
+      .toEqual(['outlook:msg:exact', 'outlook:msg:sub', 'outlook:msg:listed']);
+    const [request] = ms.graphRequests();
+    expect(request!.query.get('$filter')).toBe('receivedDateTime ge 2026-12-09T11:59:00.000Z');
+  });
+
   it('follows Graph paging in the fallback so unrelated newer mail cannot hide a code', async () => {
     ms.options.rejectSenderFilter = true;
     ms.options.pageSize = 2;
@@ -197,7 +216,23 @@ describe('Outlook mail client against a fake Graph server', () => {
     expect(await client().search({ senders: [sender], since })).toEqual(['outlook:msg:code']);
     // A limit stops the paging once enough matches are found.
     ms.messages = [synthetic({ id: 'a' }), synthetic({ id: 'b' }), synthetic({ id: 'c' })];
-    expect(await client().search({ senders: [sender], since, limit: 1 })).toEqual(['outlook:msg:a']);
+    const limited = await client().search({ senders: [sender], since, limit: 1 });
+    expect([...limited]).toEqual(['outlook:msg:a']);
+    expect(limited.more).toBe(true);
+  });
+
+  it('says the search was cut short when the page cap ends the fallback with pages left', async () => {
+    ms.options.pageSize = 1;
+    ms.messages = [
+      ...Array.from({ length: 6 }, (_, n) => synthetic({ id: `n${n}`, from: 'news@other.example', receivedDateTime: `2026-12-09T12:0${9 - n}:00Z` })),
+      synthetic({ id: 'old', from: 'jobs@ats.example', receivedDateTime: '2026-12-09T12:00:00Z' }),
+    ];
+    const refs = await client().search({ senders: [], senderDomains: ['ats.example'], since });
+    expect([...refs]).toEqual([]);
+    expect(refs.more).toBe(true);
+    // Paging that reaches the end is complete.
+    ms.messages = [synthetic({ id: 'only', from: 'jobs@ats.example' })];
+    expect((await client().search({ senders: [], senderDomains: ['ats.example'], since })).more).toBeUndefined();
   });
 
   it('never follows a paging link to another host', async () => {
@@ -285,5 +320,17 @@ describe('Outlook mail client against a fake Graph server', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('says how far back a cut-short search got, even when it found nothing', async () => {
+    ms.options.pageSize = 1;
+    ms.messages = Array.from({ length: 7 }, (_, n) => synthetic({ id: `n${n}`, from: 'news@other.example', receivedDateTime: `2026-12-09T12:0${9 - n}:00Z` }));
+    const refs = await client().search({ senders: [], senderDomains: ['ats.example'], since });
+    expect([...refs]).toEqual([]);
+    expect(refs.oldest).toBe(Date.parse('2026-12-09T12:05:00Z'));
+    // Past the limit the refs themselves say where it stopped.
+    ms.options.pageSize = 10;
+    ms.messages = Array.from({ length: 4 }, (_, n) => synthetic({ id: `a${n}`, from: 'jobs@ats.example', receivedDateTime: `2026-12-09T12:0${9 - n}:00Z` }));
+    expect((await client().search({ senders: [], senderDomains: ['ats.example'], since, limit: 2 })).oldest).toBeUndefined();
   });
 });

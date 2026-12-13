@@ -1,6 +1,8 @@
 export {
   checkedQuery,
   MailReadError,
+  SAFE_DOMAIN,
+  senderInDomain,
   type MailLink,
   type MailMessage,
   type MailProvider,
