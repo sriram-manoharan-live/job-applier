@@ -405,6 +405,29 @@ describe('the Jobvite driver', () => {
     expect(await run.page.getByTestId('resume-name').textContent()).toBe('resume.pdf');
   });
 
+  // SRI-94 coverage: the upload section's edges (no cover-letter section or input, no resume heading text).
+  it('reads the resume alone when the page has no cover-letter section or no input for it', async () => {
+    const noSection = await stepsOn('/jobvite/no-cover.html', (html) => html.replace('class="jv-additional-files jv-apply-section"', 'class="other"'), profileData());
+    expect(keysOf(noSection.results[0])).toContain('resume: filled');
+    expect(keysOf(noSection.results[0]).some((key) => key.startsWith('cover letter'))).toBe(false);
+    const noInput = await stepsOn('/jobvite/no-cover-input.html', (html) => html.replace('id="file-input-1" class="jv-file-input" type="file"', 'id="file-input-1" type="text"'), profileData());
+    expect(keysOf(noInput.results[0])).toContain('resume: filled');
+    expect(keysOf(noInput.results[0]).some((key) => key.startsWith('cover letter'))).toBe(false);
+  });
+
+  it('leaves an upload with no name alone', async () => {
+    const nameless = (html: string) => html.replace('>Add Resume<span class="jv-required-label">*</span>', '><span></span>');
+    const run = await stepsOn('/jobvite/nameless.html', nameless, profileData());
+    expect(keysOf(run.results[0]).some((key) => key.startsWith('resume'))).toBe(false);
+  });
+
+  it('fills a resume question inside the form from its own file input', async () => {
+    const inline = (html: string) => html.replace('<h2>Personal Information</h2>', `<h2>Personal Information</h2>
+      <div class="jv-form-field"><label class="jv-form-field-label">Upload your CV</label><input id="inline-cv" type="file"><ul class="jv-file-list"></ul></div>`);
+    const run = await stepsOn('/jobvite/inline-cv.html', inline, profileData());
+    expect(keysOf(run.results[0]).some((key) => key.startsWith('upload your cv'))).toBe(true);
+  });
+
   it('asks for an unknown question marked required on its wrapper', async () => {
     const marked = (html: string) => html.replace('<div class="jv-form-field" id="jv-notes" hidden>', '<div class="jv-form-field jv-required" id="jv-notes">');
     const run = await stepsOn('/jobvite/marked.html', marked, profileData());
