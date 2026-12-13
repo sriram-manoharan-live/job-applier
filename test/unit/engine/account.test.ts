@@ -12,7 +12,8 @@ const driver = (extra: Partial<AtsDriver> = {}): AtsDriver => ({
   dangerousActions: [], verificationSenders: ['no-reply@tenant.test'], ...extra,
 });
 const logger = { addSecret: vi.fn() };
-const emailClient = { search: vi.fn(), read: vi.fn() };
+const mailProvider = { id: 'gmail' as const, search: vi.fn(), read: vi.fn() };
+const emailClient = async () => mailProvider;
 
 function terminal(lines: string, isTTY = true) {
   const input = new PassThrough();
@@ -57,8 +58,17 @@ describe('the account services of a live run', () => {
     const services = createAccountServices({ driver: driver({ verificationEmail }), logger, emailClient });
     expect(await services.verificationEmail(since)).toEqual({ kind: 'link', sender: 'no-reply@tenant.test', subject: 'Verify' });
     expect(mocks.read).toHaveBeenCalledWith(
-      { senders: ['no-reply@tenant.test'], ...verificationEmail }, since, { client: emailClient },
+      { senders: ['no-reply@tenant.test'], ...verificationEmail }, since, { client: mailProvider },
     );
+  });
+
+  it('asks the candidate when the mail provider cannot be set up', async () => {
+    const verificationEmail = { codePattern: /^code (\d{6})$/, linkPattern: /^verify$/ };
+    const services = createAccountServices({
+      driver: driver({ verificationEmail }), logger, emailClient: async () => { throw new Error('Outlook is not connected'); },
+    });
+    expect(await services.verificationEmail(new Date())).toEqual({ kind: 'ask-candidate' });
+    expect(mocks.read).not.toHaveBeenCalled();
   });
 
   it('asks the candidate when the driver has no wording for its mail', async () => {

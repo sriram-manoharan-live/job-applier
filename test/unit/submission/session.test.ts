@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import type { Locator } from 'playwright';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GuardStop } from '../../../src/browser/guard.ts';
-import { createOrcaGmailClient } from '../../../src/email/index.ts';
+import { createGmailProvider, createOrcaGmailClient } from '../../../src/email/index.ts';
 import { ensureHome, type HomePaths } from '../../../src/home/layout.ts';
 import { ApplicationStore } from '../../../src/state/index.ts';
 import { attemptSubmit, promptSubmit, type LiveSession } from '../../../src/submission/session.ts';
@@ -31,7 +31,8 @@ afterEach(async () => {
   await rm(home.root, { recursive: true, force: true });
 });
 
-const emailFrom = (name: 'fake-orca' | 'fake-orca-link') => createOrcaGmailClient(path.resolve('test/fixtures/orca', name));
+const emailFrom = (name: 'fake-orca' | 'fake-orca-link') =>
+  createGmailProvider(createOrcaGmailClient(path.resolve('test/fixtures/orca', name)), () => Date.parse('2026-12-09T11:59:00.000Z'));
 const verifying = (enter: Extract<SubmitResult, { kind: 'verification' }>['enter']): SubmitResult => ({ kind: 'verification', enter });
 const codeEmail = {
   codePattern: /^Your verification code is: (\d{6})$/,

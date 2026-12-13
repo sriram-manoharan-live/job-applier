@@ -1,4 +1,4 @@
-import { OrcaReadError, type OrcaGmailClient, type OrcaMessage } from "./orca.ts";
+import { MailReadError, SAFE_SENDER, type MailMessage, type MailProvider } from "./provider.ts";
 import { performance } from "node:perf_hooks";
 
 export type EmailCodeResult =
@@ -10,12 +10,12 @@ export interface VerificationEmailConfig {
   senders: readonly string[];
   /** Must capture the code in group 1 and anchor the expected wording to a full line. */
   codePattern: RegExp;
-  /** Anchored wording, optionally followed by a link from Orca's structured link metadata. */
+  /** Anchored wording, optionally followed by a link from the provider's structured link metadata. */
   linkPattern?: RegExp;
 }
 
 export interface ReaderOptions {
-  client: OrcaGmailClient;
+  client: MailProvider;
   now?: () => number;
   sleep?: (milliseconds: number) => Promise<void>;
   pollWindowMs?: number;
@@ -35,7 +35,6 @@ const MAX_READ_MS = 5_000;
 const MAX_REFS_PER_SENDER_PER_PASS = 4;
 const FINAL_PASS_RESERVE_MS = MAX_SEARCH_MS + MAX_READ_MS;
 const FINAL_POLL_INTERVAL_MS = 2_500;
-const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
 const withDeadline = async <T>(
   timeoutMs: number,
@@ -91,7 +90,7 @@ export const isVerificationCodePattern = (pattern: RegExp | string): boolean => 
   return captures.length === 1 && /[A-Za-z]{3}/.test(withoutCapture);
 };
 
-const hasVerificationLink = (message: OrcaMessage, pattern: RegExp): boolean =>
+const hasVerificationLink = (message: MailMessage, pattern: RegExp): boolean =>
   (message.complete !== false && LINK_PATTERN.test(message.body) && matchesWholeInput(message.body.trim(), pattern)) ||
   (message.links ?? []).some((link) => {
     const candidate = link.text ? `${link.text} ${link.url}` : link.url;
@@ -112,12 +111,12 @@ const matchesWholeInput = (value: string, pattern: RegExp): boolean => {
   return pattern.exec(value)?.[0] === value;
 };
 
-const isAfterTrigger = (message: OrcaMessage, triggerMs: number): boolean => {
+const isAfterTrigger = (message: MailMessage, triggerMs: number): boolean => {
   const received = Date.parse(message.receivedAt);
   return Number.isFinite(received) && received > triggerMs;
 };
 
-const hasExactSubject = (message: OrcaMessage): boolean =>
+const hasExactSubject = (message: MailMessage): boolean =>
   message.subjectIsExact !== false && (message.subject.trim().length > 0 || message.subjectIsExact === true);
 
 /** Polls only configured senders, and returns no message content besides the extracted code. */
@@ -157,7 +156,7 @@ export async function readVerificationCode(
   const batchesSinceSearchBySender = new Map<string, number>();
   const refCursorBySender = new Map<string, number>();
   const codeCandidates: Array<{ code: string; receivedAt: string }> = [];
-  const linkCandidates: OrcaMessage[] = [];
+  const linkCandidates: MailMessage[] = [];
   let linkCursor = 0;
   let finalPassStarted = false;
 
@@ -194,7 +193,7 @@ export async function readVerificationCode(
       } else {
         try {
           const result = await withDeadline(Math.min(deadline - now(), searchTimeout + 250), (signal) => client.search(
-            `from:(${sender}) newer_than:1d`, searchTimeout, signal,
+            { senders: [sender], since: triggerMs }, searchTimeout, signal,
           ));
           const freshRefs = result ?? [];
           const queuedRefs = cachedRefs?.filter((ref) => !seenRefs.has(ref)) ?? [];
@@ -249,12 +248,12 @@ export async function readVerificationCode(
             (deadline - now()) / senderSlots,
             Math.max(1, Math.min(options.readTimeoutMs ?? MAX_READ_MS, MAX_READ_MS)),
           );
-          if (readBudget <= 0) return { ref, controller, result: Promise.resolve({ messages: [] as readonly OrcaMessage[], failed: true }) };
+          if (readBudget <= 0) return { ref, controller, result: Promise.resolve({ messages: [] as readonly MailMessage[], failed: true }) };
           const readTimeout = Math.max(1, readBudget - Math.min(100, readBudget / 4));
           const result = withDeadline(readBudget, (signal) => client.read(
             ref, readTimeout, AbortSignal.any([signal, controller.signal]),
           )).then((messages) => ({ messages: messages ?? [], failed: messages === undefined })).catch((error: unknown) => ({
-            messages: error instanceof OrcaReadError ? client.partialMessagesFor?.(error.ref) ?? [] : [] as readonly OrcaMessage[],
+            messages: error instanceof MailReadError ? client.partialMessagesFor?.(error.ref) ?? [] : [] as readonly MailMessage[],
             failed: true,
           }));
           return { ref, controller, result };
@@ -316,7 +315,7 @@ export async function readVerificationCode(
       return { kind: "link", sender: exactLink.sender, subject: exactLink.subject.replace(/https?:\/\/\S+/gi, "[link]") };
     }
     if (linkCandidates.length > 0) {
-      let candidate: OrcaMessage | undefined;
+      let candidate: MailMessage | undefined;
       for (let offset = 0; offset < linkCandidates.length; offset += 1) {
         const index = (linkCursor + offset) % linkCandidates.length;
         const possible = linkCandidates[index];
@@ -351,7 +350,7 @@ export async function readVerificationCode(
             }
           }
         } catch {
-          // Try the next validated message when Orca cannot retrieve this subject.
+          // Try the next validated message when the provider cannot retrieve this subject.
         }
       }
     }

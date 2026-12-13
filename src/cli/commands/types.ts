@@ -58,6 +58,8 @@ export interface CommandOutcome {
   message?: string;
   applications?: ApplicationSummary[];
   application?: ApplicationDetail;
+  /** `apply mail`: the configured provider and whether it can read mail. */
+  mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
   /** `list`: the tracked applications, without their timelines. */
   tracked?: Omit<TrackerEntry, 'events'>[];
   /** `show` and `mark`: one tracked application with its timeline. */
