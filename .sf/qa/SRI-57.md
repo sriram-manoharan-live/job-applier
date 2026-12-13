@@ -15,13 +15,15 @@ Evidence stays under `~/.job-applier/applications/<appId>/` (`screenshots/`, `st
 ## Challenge record (link 1)
 
 Link 1 was stopped by the challenge detector with exit 20. It was not retried and nothing was done to get past it.
-The screenshot shows an ordinary Ashby form with the resume attached and no visible challenge; the detector
-counts any reCAPTCHA iframe whether or not it is visible, and Ashby loads one on its normal form. Whether to
+Before the detector fired, the resume field logged `mismatch` (upload not verified). The screenshot shows a file
+chip on an ordinary Ashby form and no visible challenge. The selector that fired is in `src/browser/challenge.ts`
+(`iframe[title*="recaptcha" i], iframe[src*="/recaptcha/"], .g-recaptcha`), with no visibility check, and Ashby
+loads an invisible reCAPTCHA on its normal form. Whether to
 narrow the detector is a decision for a person, so it is a follow-up ticket. The detector was not changed here.
 
 ## Safety evidence (no submit, create-account or verification action)
 
-Command: `grep -ciE 'submit|create-account|createaccount|verif|sign-in|sent' <appId>/steps.log` over each log.
+Command: `grep -ciE 'submit|create[-_ ]?account|sign[-_ ]?(in|up)|verif|send|sent|password' <appId>/steps.log` over each log.
 
 | # | steps.log lines | matches |
 |---|-----------------|---------|
@@ -31,7 +33,12 @@ Command: `grep -ciE 'submit|create-account|createaccount|verif|sign-in|sent' <ap
 | 5 | 2 | 0 |
 | 6 | 2 | 0 |
 
-Link 4 has no log: it stopped at `resolve`, before any browser run.
+Link 4 has no log: it stopped at `resolve`, before any browser run, so no application folder was created.
+
+The grep is supporting evidence only. Three stronger facts:
+- No run reached the submission gate. Each steps.log is `start` followed by `resume`, `fill` or `detect` lines only.
+- `~/.job-applier/audit.log`, where submission outcomes are written, does not exist.
+- The profile has `dummy: true`, so dry-run was forced for every run.
 
 ## Gaps and follow-ups
 
@@ -40,4 +47,25 @@ Link 4 has no log: it stopped at `resolve`, before any browser run.
 - Link 3: Greenhouse driver does not recognise the `job-boards.greenhouse.io` page. Follow-up: SRI-95.
 - Links 5 and 6: both Workday postings return "The page you are looking for doesn't exist". The Workday account
   gate cannot be checked live until the author supplies live Workday links. Follow-up: SRI-96.
-- No selector maps were changed in this ticket, so no fixtures changed.
+- `apply capture` was not run for links 2 and 3. Both fail before any field is filled, which means the driver
+  needs to recognise the page itself, not a selector tweak. That is beyond the small-drift threshold (plan
+  decision 4), so the work went to SRI-94 and SRI-95 and no selector maps or fixtures changed here.
+- The Ashby resume `mismatch` (upload not verified) is recorded under SRI-93 with the detector question.
+
+## Acceptance criteria status
+
+- AC1 (each link at its expected status, or a challenge recorded as exit 20 with a follow-up): partially met.
+  Link 4 passes. Link 1 meets the challenge clause (exit 20, SRI-93), though it is a suspected false positive.
+  Links 2 and 3 are not met (SRI-94, SRI-95). Links 5 and 6 could not be tested because the postings are gone (SRI-96).
+- AC2 (no submit, create-account or verification actions): met. See the safety evidence above.
+- AC3 (no PII in this record): met. The hygiene test runs the PII scanner on it, `npm run pii-scan` is clean, and
+  a manual check found none of the dummy profile's name, email, phone or address here.
+- AC4 (selector-map changes ship with fixtures and coverage; gaps filed): met trivially. No maps changed, and the
+  gaps are filed.
+
+This ticket closes with AC1 unmet for links 2, 3, 5 and 6. Each one is tracked by its follow-up ticket.
+
+## Checks
+
+`npm run check`: two timeouts in `test/integration/workday-account.test.ts` under full-suite load. Both pass when
+that file runs alone (36/36). This ticket does not touch that file. `npm run pii-scan`: clean.
