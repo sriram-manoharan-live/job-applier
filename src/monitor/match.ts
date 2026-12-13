@@ -145,7 +145,8 @@ function score(candidate: MatchCandidate, address: string, subject: readonly str
 /**
  * The application a message belongs to: one clear best score of at least `MATCH_SCORE`, ahead of the next by
  * `MATCH_MARGIN`. Close calls are ambiguous; a sender the provider verified as someone else is never matched. A
- * match says whether the sender was verified at all, so the caller can hold back final moves on unverified mail.
+ * match is verified only when the provider verified the sender and the sender's domain belongs to the matched
+ * application, so the caller can hold back final moves on anything else.
  */
 export function matchApplication(message: MatchMessage, candidates: readonly MatchCandidate[], settings: MatchSettings): MatchResult {
   const address = senderAddress(message.sender);
@@ -156,7 +157,8 @@ export function matchApplication(message: MatchMessage, candidates: readonly Mat
   const ranked = candidates
     .map((candidate) => {
       const { total, named } = score(candidate, address, subject, message.subject, settings);
-      return { appId: candidate.appId, score: total, named: named > 0 };
+      // `own`: the sender's domain belongs to this application (its employer or the ATS it was made through).
+      return { appId: candidate.appId, score: total, named: named > 0, own: total > named };
     })
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score);
@@ -164,7 +166,8 @@ export function matchApplication(message: MatchMessage, candidates: readonly Mat
   if (best && best.score >= MATCH_SCORE && (!next || best.score - next.score >= MATCH_MARGIN)) {
     return {
       kind: 'matched', appId: best.appId, named: best.named,
-      verified: message.authenticatedSender !== undefined,
+      // A verified sender on a shared ATS domain proves only the ATS; any of its customers could have written.
+      verified: message.authenticatedSender !== undefined && best.own,
     };
   }
   const close = ranked.filter((entry) => entry.score >= MATCH_SCORE - 1).slice(0, MAX_CANDIDATES);

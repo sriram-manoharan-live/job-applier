@@ -96,6 +96,14 @@ describe('matchApplication', () => {
       .toEqual({ kind: 'matched', appId: initech.appId, verified: false, named: true });
   });
 
+  it('does not call a verified sender on another ATS verified for an application it only names', () => {
+    const subject = 'Acme-Corp Backend Engineer: we regret to inform you';
+    expect(matchApplication({ sender: 'x@myworkday.com', authenticatedSender: 'x@myworkday.com', subject }, all, settings))
+      .toEqual({ kind: 'matched', appId: acme.appId, verified: false, named: true });
+    expect(matchApplication({ sender: 'no-reply@greenhouse-mail.io', authenticatedSender: 'no-reply@greenhouse-mail.io', subject }, all, settings))
+      .toEqual({ kind: 'matched', appId: acme.appId, verified: true, named: true });
+  });
+
   it('does not count a company name that is only the ATS standing in for an unknown employer', () => {
     const unknown = { ...acme, appId: id(6), company: 'greenhouse', title: null, jobId: undefined };
     expect(matchApplication({ sender: 'no-reply@greenhouse-mail.io', subject: 'Greenhouse: thank you for applying' }, [unknown], settings))
