@@ -91,11 +91,18 @@ describe('[R47] waiting for the page to answer Next', () => {
     expect(fake.reads()).toBe(3);
   });
 
-  it('answers with fresh errors as soon as they show', async () => {
+  it('answers with fresh errors once two reads in a row show them', async () => {
     const fake = page(snapshot(), snapshot({ errors: [{ key: 'email', message: 'Required', stale: false }] }));
     expect(await waitForChange(fake.read, snapshot(), fake.options)).toEqual({
       kind: 'errors', errors: [{ key: 'email', message: 'Required' }],
     });
+    expect(fake.reads()).toBe(3);
+  });
+
+  it('takes an alert shown just before the page changes as no error', async () => {
+    const after = snapshot({ heading: 'Experience' });
+    const fake = page(snapshot({ errors: [{ key: 'validation', message: 'Progress saved', stale: false }] }), after);
+    expect(await waitForChange(fake.read, snapshot(), fake.options)).toEqual({ kind: 'changed', after });
   });
 
   it('takes errors the page settled on at the deadline, stale or not', async () => {

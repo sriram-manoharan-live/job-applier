@@ -126,14 +126,14 @@ describe('[R47] the walker', () => {
 
   it("asks which button goes forward when it is ambiguous, and passes on the candidate's answer", async () => {
     const { adapter, calls } = app(pages('a'), { advance: { a: [{ kind: 'ambiguous', options: ['Next', 'Continue'] }] } });
-    const { results } = await walk(adapter, { answers: { [normalizeQuestionKey(advanceQuestion('a'))]: 'Continue' } });
+    const { results } = await walk(adapter, { answers: { [normalizeQuestionKey(advanceQuestion(1))]: 'Continue' } });
     expect(results.at(-1)).toEqual({
       kind: 'needs-input', step: 'a',
-      questions: [{ key: advanceQuestion('a'), label: advanceQuestion('a'), type: 'select', options: ['Next', 'Continue'], required: true }],
+      questions: [{ key: advanceQuestion(1), label: advanceQuestion(1), type: 'select', options: ['Next', 'Continue'], required: true }],
     });
     expect(calls.advances).toEqual(['Continue']);
     const other = app(pages('a'), { advance: { a: [{ kind: 'final' }] } });
-    await walk(other.adapter, { answers: { [normalizeQuestionKey(advanceQuestion('a'))]: true } });
+    await walk(other.adapter, { answers: { [normalizeQuestionKey(advanceQuestion(1))]: true } });
     expect(other.calls.advances).toEqual([undefined]);
   });
 
@@ -285,6 +285,49 @@ describe('[R47] the walker', () => {
     // An ATS that lost the draft starts over at page 1: walked again, from the start.
     const fresh = app(pages('a', 'b'), { advance: { b: [{ kind: 'final' }] } });
     expect(kinds((await walk(fresh.adapter, { resume })).results)).toEqual(['filled:a', 'filled:b', 'review:review']);
+  });
+});
+
+describe('[R47] the walker, when the page moves on by itself or has nothing to fill', () => {
+  it('does not click Next again when a page that seemed stuck moved on meanwhile', async () => {
+    const { adapter, calls, jump } = app(pages('a', 'b'), { advance: { b: [{ kind: 'final' }] } });
+    adapter.advance = async (page, chosen) => {
+      calls.advances.push(chosen);
+      if (page.key === 'b') return { kind: 'final' };
+      jump(1);
+      return { kind: 'stuck' };
+    };
+    expect(kinds((await walk(adapter)).results)).toEqual(['filled:a', 'filled:b', 'review:review']);
+    expect(calls.advances).toHaveLength(2);
+  });
+
+  it('does not refill when the page moved on after showing errors', async () => {
+    const { adapter, calls, jump } = app(pages('a', 'b'));
+    adapter.advance = async (page) => {
+      calls.advances.push(page.key);
+      if (page.key === 'b') return { kind: 'final' };
+      jump(1);
+      return { kind: 'errors', errors: [{ key: 'saved', message: 'Progress saved' }] };
+    };
+    expect(kinds((await walk(adapter)).results)).toEqual(['filled:a', 'filled:b', 'review:review']);
+    expect(calls.fills).toEqual(['a', 'b']);
+  });
+
+  it('yields a page with nothing to fill as a step of its own, and names it in its errors', async () => {
+    const { adapter } = app(pages('consent'), { advance: { consent: [{ kind: 'errors', errors: [{ key: 'terms', message: 'Accept the terms' }] }] } });
+    adapter.fill = async () => ({ kind: 'filled', steps: [] });
+    const { results, error } = await walk(adapter);
+    expect(error).toBeUndefined();
+    expect(kinds(results)).toEqual(['filled:consent', 'filled:consent', 'filled:consent', 'needs-input:consent']);
+    expect(results[0]).toEqual({ kind: 'filled', step: 'consent', fields: [], page: { index: 1, pages: ['consent'] } });
+  });
+
+  it("keeps a resumed page's prefixed section names, so an earlier page's section is not replaced", async () => {
+    const { adapter, jump } = app(pages('one', 'two', 'three'), { advance: { three: [{ kind: 'final' }] } });
+    adapter.fill = async () => ({ kind: 'filled', steps: [{ step: 'questions', fields: [] }] });
+    jump(2);
+    const resume = { step: 'three-questions', completedSteps: ['questions', 'two-questions', 'three-questions'], pages: ['one', 'two', 'three'] };
+    expect(kinds((await walk(adapter, { resume })).results)).toEqual(['filled:three-questions', 'review:review']);
   });
 });
 

@@ -149,7 +149,7 @@ describe('[R47] the generic four-page SPA, driven directly', () => {
     const { results } = await drive(driver, context(page, driver));
     expect(results.at(-1)).toEqual({
       kind: 'needs-input', step: contact, questions: [{
-        key: advanceQuestion(contact), label: advanceQuestion(contact), type: 'select',
+        key: advanceQuestion(1), label: advanceQuestion(1), type: 'select',
         options: ['Next', 'Continue to partner site'], required: true,
       }],
     });
@@ -159,7 +159,7 @@ describe('[R47] the generic four-page SPA, driven directly', () => {
   it("goes on with the candidate's pick of the button once it is answered", async () => {
     const page = await spa('?ambiguous=1');
     const driver = multipageDriver();
-    const answers = { [normalizeQuestionKey(advanceQuestion(contact))]: 'Next', 'current visa type': 'H-1B' };
+    const answers = { [normalizeQuestionKey(advanceQuestion(1))]: 'Next', 'current visa type': 'H-1B' };
     const { results } = await drive(driver, context(page, driver, spaProfile({ answers })));
     expect(results.at(-1)).toEqual({ kind: 'review', step: review });
     expect(await clicks(page)).not.toContain('partner');
@@ -329,6 +329,8 @@ describe('[R47] through the engine', { timeout: 180_000 }, () => {
     expect(state.walker?.pages).toEqual(visited.map((page) => `apply-example-role-${titles[page]}`));
     expect(state.fields.find((field) => field.key === 'which visa do you hold')?.status ?? 'absent')
       .toBe(visited.includes('sponsor') ? 'filled' : 'absent');
+    // At least one screenshot per page walked, and the review's.
+    expect((await shots()).length).toBeGreaterThanOrEqual(visited.length + 1);
     expect(posts()).toEqual([]);
   });
 

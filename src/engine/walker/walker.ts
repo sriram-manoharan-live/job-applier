@@ -69,8 +69,11 @@ export class WalkStop extends Error {
   }
 }
 
-/** The question asked when a page has no clear way forward. */
-export const advanceQuestion = (page: string): string => `Which button continues the application on page ${page}?`;
+/**
+ * The question asked when a page has no clear way forward, by the page's place in the flow: its
+ * heading can hold the candidate's details, and the question is stored and shown as is.
+ */
+export const advanceQuestion = (page: number): string => `Which button continues the application on page ${page}?`;
 
 /** The fields as the page's validation left them: each error marks its field a mismatch. */
 export function withErrors(fields: readonly FieldStatus[], errors: readonly ValidationError[], step: string): FieldStatus[] {
@@ -88,7 +91,9 @@ export function withErrors(fields: readonly FieldStatus[], errors: readonly Vali
  * Errors the walker could not fix: the page's steps again with each failing field marked, then a
  * question per failing field for the candidate. Nothing is clicked again (no blind retries).
  */
-function* unfixed(steps: readonly PageStep[], errors: readonly ValidationError[]): Generator<StepResult> {
+function* unfixed(filled: readonly PageStep[], errors: readonly ValidationError[], page: string): Generator<StepResult> {
+  // A page with nothing to fill (a consent page) still names the step its errors belong to.
+  const steps = filled.length > 0 ? filled : [{ step: page, fields: [] }];
   const known = new Set(steps.flatMap(({ fields }) => fields.map(({ key }) => key)));
   for (const [at, { step, fields }] of steps.entries()) {
     const own = errors.filter(({ key }) => fields.some((field) => field.key === key) ||
@@ -131,13 +136,17 @@ export async function* walkPages<P extends WalkPage>(adapter: PageAdapter<P>, op
   let previous: P | undefined;
 
   /** A section name an earlier page already used is this page's own, prefixed with the page. */
+  const done = new Set(resume?.completedSteps ?? []);
   const own = (page: string, steps: PageStep[]): PageStep[] => steps.map(({ step, fields }) => {
-    const name = (owner.get(step) ?? page) === page ? step : `${page}-${step}`;
+    // On resume the earlier pages are not filled again in this run: a section saved under this
+    // page's prefixed name the first time keeps that name, so it does not replace the earlier page's.
+    const taken = owner.get(step) ?? (done.has(`${page}-${step}`) ? '' : page);
+    const name = taken === page ? step : `${page}-${step}`;
     owner.set(name, page);
     return { step: name, fields: fields.map((field) => ({ ...field, step: name })) };
   });
 
-  const chosen = (page: string): string | undefined => {
+  const chosen = (page: number): string | undefined => {
     const answer = answers[normalizeQuestionKey(advanceQuestion(page))];
     return typeof answer === 'string' ? answer : undefined;
   };
@@ -164,7 +173,7 @@ export async function* walkPages<P extends WalkPage>(adapter: PageAdapter<P>, op
       // clicked again. With errors showing (a server-side check failed), it is reported like errors after Next.
       const errors = await adapter.errors?.(page) ?? [];
       if (errors.length === 0) throw new WalkStop(`${label} returned to page ${page.key} after ${previous!.key} advanced`);
-      yield* unfixed(page.key === previous?.key ? filledOf.get(page.key)! : [{ step: page.key, fields: [] }], errors);
+      yield* unfixed(page.key === previous?.key ? filledOf.get(page.key)! : [], errors, page.key);
       return;
     }
     revisits.delete(page.key);
@@ -180,10 +189,17 @@ export async function* walkPages<P extends WalkPage>(adapter: PageAdapter<P>, op
     let outcome: Advance = { kind: 'stuck' };
     let steps: PageStep[] = [];
     let earlier: number | undefined;
+    /** Whether the page moved on by itself while the walker waited (slow backend, a toast before the change). */
+    const movedOn = async () => (await adapter.identify(page)).key !== page.key;
     // Errors after Next on this page get one refill (fills are idempotent) and one more Next.
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0 && await movedOn()) {
+        outcome = { kind: 'advanced' };
+        break;
+      }
       const filled = await adapter.fill(page, visit);
-      steps = own(page.key, filled.steps);
+      // A page with nothing to fill is still a page: it gets its screenshot and its place in the saved pages.
+      steps = own(page.key, filled.steps.length > 0 || filled.kind === 'stop' || filled.advanced ? filled.steps : [{ step: page.key, fields: [] }]);
       filledOf.set(page.key, steps);
       for (const { step, fields } of steps) {
         yield { kind: 'filled', step, fields, page: { index: visit + 1, pages: [...order] } };
@@ -196,8 +212,8 @@ export async function* walkPages<P extends WalkPage>(adapter: PageAdapter<P>, op
         outcome = { kind: 'advanced' };
         break;
       }
-      outcome = await adapter.advance(page, chosen(page.key));
-      if (outcome.kind === 'stuck') outcome = await adapter.advance(page, chosen(page.key));
+      outcome = await adapter.advance(page, chosen(visit + 1));
+      if (outcome.kind === 'stuck') outcome = await movedOn() ? { kind: 'advanced' } : await adapter.advance(page, chosen(visit + 1));
       if (outcome.kind === 'stuck') {
         throw new WalkStop(`${label} stayed on page ${page.key} after Next twice, with no error shown${outcome.detail ? `: ${outcome.detail}` : ''}`);
       }
@@ -217,7 +233,7 @@ export async function* walkPages<P extends WalkPage>(adapter: PageAdapter<P>, op
     if (outcome.kind === 'ambiguous') {
       yield {
         kind: 'needs-input', step: page.key,
-        questions: [{ key: advanceQuestion(page.key), label: advanceQuestion(page.key), type: 'select', options: outcome.options, required: true }],
+        questions: [{ key: advanceQuestion(visit + 1), label: advanceQuestion(visit + 1), type: 'select', options: outcome.options, required: true }],
       };
       return;
     }
@@ -228,7 +244,7 @@ export async function* walkPages<P extends WalkPage>(adapter: PageAdapter<P>, op
       previous = page;
       continue;
     }
-    yield* unfixed(steps, errors);
+    yield* unfixed(steps, errors, page.key);
     return;
   }
 }

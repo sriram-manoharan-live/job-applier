@@ -127,3 +127,15 @@ and the single-page Greenhouse / Ashby / Jobvite drivers. Scope: R10, R13, R14, 
   profile value. Redacted keys only cost a resume its draft shortcut (it re-walks from page 1).
 - Drivers that still yield `review` themselves are read up to it by `pageFill`; a page's fill ends with its
   question (Ashby restructured so nothing follows the `needs-input` yield).
+
+## Advisor review (Opus)
+
+Applied: the walker checks the page again before retrying a stuck Next or refilling after errors (a page
+that moved on is not filled or clicked twice); errors count only when two reads in a row show them (an
+alert just before a page change is no error); a page with nothing to fill is yielded as its own step
+(screenshot, saved pages) and names its errors; resumed pages keep their prefixed section names; the
+"which button continues" question names the page by number, not its heading (no profile data in state).
+
+Declined, for SRI-80: native `type=submit` Next buttons (guard advance intent), pages that share headings
+with no step indicator (field fingerprint in the key), re-checking a button's name at click time, the
+body-text step indicator. Ashby has no multi-page form to fixture today.
