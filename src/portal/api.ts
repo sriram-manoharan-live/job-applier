@@ -2,9 +2,11 @@ import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { AnswerError, checkAnswers, type Answer } from '../engine/answers.ts';
 import { writeFileAtomic } from '../home/atomic.ts';
+import type { HomePaths } from '../home/layout.ts';
+import { acceptChanges, readProposal, settleChanges } from '../importer/index.ts';
 import {
   answerLayer, AnswerValueSchema, answersQuestion, deepMerge, DUMMY_PROFILE, isRoleSlug, listRoles, normalizeQuestionKey,
-  ProfileError, readRoleFiles, roleExists, roleSource, splitProfile, writeProfile, writeRoleFiles, type AnswerBank,
+  ProfileError, profileStore, readRoleFiles, roleExists, roleSource, splitForRole, writeProfile, writeRoleFiles, type AnswerBank,
   type ProfileSource,
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
@@ -16,6 +18,8 @@ import type { Route } from './router.ts';
 import { listScreenshots, readScreenshot } from './screenshots.ts';
 
 export interface ApiContext {
+  /** Where an import's proposal waits (`imports/`). */
+  home: HomePaths;
   tracker: Tracker;
   store: ApplicationStore;
   /** The portal's profile: one file, or role profiles with the role the portal was started with (R55). */
@@ -229,6 +233,13 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     return Object.fromEntries(usage);
   }
 
+  /** The change ids a request names. */
+  const changeIds = (request: Record<string, unknown>): Set<string> => {
+    const ids = request['ids'];
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) throw new HttpError(400, 'ids must be a list of change ids');
+    return new Set(ids as string[]);
+  };
+
   const routes: [string, string, Handler][] = [
     ['GET', '/api/applications', async ({ query }) => {
       const status = query.get('status') ?? undefined;
@@ -366,11 +377,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       if (layered) {
         const role = await requestedRole(query.get('role'));
         return serial(async () => {
-          const { base: stored, role: own } = await roleFiles(role);
-          // What the role already sets stays the role's (an override, so the base keeps its own value for the other
-          // roles); a shared key goes to the base, for every role.
-          const { base, role: next } = splitProfile(given, new Set(Object.keys(own)));
-          for (const key of Object.keys(own)) if (Object.hasOwn(stored, key)) base[key] = stored[key];
+          const { base, role: next } = splitForRole(await roleFiles(role), given);
           await validated(() => writeRoleFiles(home!, role, { base, role: next }));
           answered.clear();
           return { json: { profile: deepMerge(base, next), role } };
@@ -444,6 +451,24 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         answered.clear();
         return { json: { copied: key, to } };
       });
+    }],
+    // The profile changes an import of the candidate's LinkedIn export proposed: applied only when accepted here.
+    ['GET', '/api/import/linkedin', async () => ({ json: { proposal: await readProposal(context.home) ?? null } })],
+    ['POST', '/api/import/linkedin/accept', async ({ body }) => {
+      const request = asObject(await body());
+      const ids = changeIds(request);
+      // With role profiles the changes go to the role the editor shows, over the shared base.
+      const target = source.kind === 'role' ? roleSource(source.home, await requestedRole(request['role'])) : source;
+      return serial(async () => {
+        if (target.kind === 'file') await readProfile();
+        const result = await validated(() => acceptChanges(context.home, profileStore(target), ids));
+        answered.clear();
+        return { json: { applied: result.applied.map(({ id }) => id), stale: result.stale.map(({ id }) => id), proposal: await readProposal(context.home) ?? null } };
+      });
+    }],
+    ['POST', '/api/import/linkedin/dismiss', async ({ body }) => {
+      const ids = changeIds(asObject(await body()));
+      return serial(async () => ({ json: { proposal: await settleChanges(context.home, ids) ?? null } }));
     }],
     ['PUT', '/api/answers', async ({ body }) => {
       const request = asObject(await body());

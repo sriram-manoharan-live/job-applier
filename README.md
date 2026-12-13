@@ -51,6 +51,23 @@ person. If either layer has `"dummy": true`, the whole run is dry-run.
 - A single `~/.job-applier/profile.json` from before roles is migrated on first use into `base` + the role `default`
   (validated first; the old file is kept as `profile.json.migrated`). `--profile <file>` still runs with one file.
 
+## Importing your LinkedIn data export
+
+LinkedIn is never logged into or scraped. Instead, request your own export (LinkedIn → Settings → Data privacy → Get a
+copy of your data), keep it **outside this repo**, and run:
+
+    apply import linkedin ~/Downloads/Basic_LinkedInDataExport.zip   # or the unzipped folder
+
+- It reads `Profile`, `Positions`, `Education`, `Skills`, `Email Addresses`, `PhoneNumbers` and, if included,
+  `Job Applications` and `Saved Jobs` (every file is optional; column names may vary). The export is read in place;
+  `--copy` keeps a private (0700) copy under `~/.job-applier/imports/`, `apply import prune` deletes everything there.
+- Your applied jobs are added to the board as **applied elsewhere** (skipping ones already tracked, by job link or
+  company and title). `--no-applications` skips them. Saved jobs are only counted.
+- Profile changes (new or changed experience, education, skills, links, name and contact) are only *proposed*: the CLI
+  asks about each one (or `--accept all|<ids>`), and the portal's Profile page lists the rest to accept or dismiss.
+  Accepted changes go through the normal profile save (validated, previous version kept as `profile.json.bak`).
+- LinkedIn job links in the tracker are still resolved only through the public page (`apply resolve`).
+
 ## Authoring fixtures
 
 Driver fixtures are built from rendered pages, because Workday and Ashby forms do not exist in the server's HTML.

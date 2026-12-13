@@ -411,6 +411,47 @@ describe('rebuilding', () => {
   });
 });
 
+describe('applyMail', () => {
+  const evidence = (ref: string, kind: string, at = '2026-01-02T00:00:00+01:00') => ({ ref, at, class: kind, rule: `${kind}.rule` });
+
+  it('moves forward, adds a same-status event and keeps only ref, date, class and rule', async () => {
+    const state = await application();
+    await tracker.upsert(state);
+    await tracker.mark(state.appId, 'submitted');
+    expect((await tracker.applyMail(state.appId, evidence('m1', 'interview'))).outcome).toBe('moved');
+    const { entry, outcome } = await tracker.applyMail(state.appId, evidence('m2', 'interview'));
+    expect(outcome).toBe('same');
+    expect(entry.status).toBe('interview');
+    expect(entry.events.slice(-2)).toEqual([
+      { type: 'mail', at: '2026-01-01T23:00:00.000Z', source: 'mail', status: 'interview', ref: 'm1', note: 'interview by interview.rule' },
+      { type: 'mail', at: '2026-01-01T23:00:00.000Z', source: 'mail', status: 'interview', ref: 'm2', note: 'interview by interview.rule' },
+    ]);
+  });
+
+  it('keeps the status on a move the lifecycle forbids, says why, and never records a message twice', async () => {
+    const state = await application();
+    await tracker.upsert(state);
+    await tracker.mark(state.appId, 'submitted');
+    await tracker.applyMail(state.appId, evidence('m1', 'rejected'));
+    const refused = await tracker.applyMail(state.appId, evidence('m2', 'interview'));
+    expect(refused.outcome).toBe('refused');
+    expect(refused.entry.status).toBe('rejected');
+    expect(refused.entry.events.at(-1)).toMatchObject({ status: 'rejected', note: 'interview by interview.rule; not applied: rejected cannot move to interview' });
+    const events = refused.entry.events.length;
+    const again = await tracker.applyMail(state.appId, evidence('m2', 'interview'));
+    expect(again.outcome).toBe('duplicate');
+    expect(again.entry.events).toHaveLength(events);
+  });
+
+  it('refuses a forbidden move outright when strict, and an unknown class', async () => {
+    const state = await application();
+    await tracker.upsert(state);
+    await expect(tracker.applyMail(state.appId, evidence('m1', 'offer'), { strict: true, source: 'cli' })).rejects.toThrow(InvalidTransition);
+    await expect(tracker.applyMail(state.appId, evidence('m1', 'other'))).rejects.toThrow('Unknown status "other"');
+    expect((await tracker.get(state.appId)).events).toHaveLength(1);
+  });
+});
+
 describe('quietly', () => {
   it('reports nothing on success and the reason on failure', async () => {
     expect(await tracker.quietly(async (target) => { await target.list(); })).toBeUndefined();
@@ -427,5 +468,74 @@ describe('defaults', () => {
     expect(entry!.appId).toBe(state.appId);
     const marked = await plain.mark(state.appId, 'submitted');
     expect(Date.parse(marked.events.at(-1)!.at)).toBeGreaterThan(Date.parse('2026-01-01'));
+  });
+
+  it('does not let a late assessment mail move an interviewed application back, unless the candidate says so', async () => {
+    const evidence = (ref: string, kind: string) => ({ ref, at: '2026-01-02T00:00:00Z', class: kind, rule: `${kind}.rule` });
+    const state = await application();
+    await tracker.upsert(state);
+    await tracker.mark(state.appId, 'submitted');
+    await tracker.applyMail(state.appId, evidence('m1', 'interview'));
+    const late = await tracker.applyMail(state.appId, evidence('m2', 'assessment'));
+    expect(late.outcome).toBe('refused');
+    expect(late.entry.status).toBe('interview');
+    expect((await tracker.applyMail(state.appId, evidence('m3', 'assessment'), { strict: true })).entry.status).toBe('assessment');
+  });
+});
+
+describe('importing applications made elsewhere', () => {
+  const item = (company: string, title: string | null, jobUrl: string | null = null, appliedAt?: string) => ({ company, title, jobUrl, appliedAt });
+
+  it('adds applied-elsewhere entries from the import source, dated when they were made', async () => {
+    const result = await tracker.importApplied([item('Hooli Example', 'Backend Engineer', 'https://www.linkedin.example.test/jobs/view/1/', '2021-03-15T10:05:00.000Z'), item('Pied Piper', null)]);
+    expect(result).toEqual({ added: 2, duplicates: 0 });
+    const [dated, undated] = (await tracker.list()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    expect(dated).toMatchObject({
+      ats: 'linkedin', company: 'Hooli Example', title: 'Backend Engineer', status: 'applied-elsewhere', createdAt: '2021-03-15T10:05:00.000Z',
+      events: [{ type: 'imported', source: 'import', status: 'applied-elsewhere', ref: 'linkedin', at: '2021-03-15T10:05:00.000Z' }],
+    });
+    expect(undated).toMatchObject({ company: 'Pied Piper', title: null, jobUrl: null, createdAt: clock.toISOString() });
+    expect((await stored()).applications).toHaveLength(2);
+  });
+
+  it('skips what the tracker already has, by job link or by company and title, and what the list repeats', async () => {
+    const state = await application('301');
+    await tracker.upsert(state);
+    await tracker.mark(state.appId, 'submitted');
+    const [mine] = await tracker.list();
+    const existing = await tracker.importApplied([item('Acme Corp', 'Dev', 'https://jobs.example.test/dev')]);
+    expect(existing.added).toBe(1);
+    const result = await tracker.importApplied([
+      item('ACME, Inc.', 'dev'),                          // same company and title as the import above
+      item('Other', 'Dev', 'https://jobs.example.test/dev'), // same link
+      item('Acme', null),                                // no title: only a link could match
+      item('Acme', null),                                // ... and the same record again
+      item('Globex', 'Ops'), item('globex LLC', 'OPS'),   // twice in one list
+    ]);
+    expect(result).toEqual({ added: 2, duplicates: 4 });
+    expect(await tracker.list()).toHaveLength(4);
+    // The tracker's own entry is untouched.
+    expect((await tracker.get(mine!.appId)).status).toBe('submitted');
+  });
+
+  it('does not match an application the tool made by company alone, and importing again adds nothing', async () => {
+    await tracker.upsert(await application('302'));
+    const first = await tracker.importApplied([item('Acme-Corp', 'Dev')]);
+    const second = await tracker.importApplied([item('Acme-Corp', 'Dev')]);
+    expect([first.added, second.added, second.duplicates]).toEqual([1, 0, 1]);
+  });
+
+  it('lets an imported application move on like any other, and keeps the entry valid on disk', async () => {
+    await tracker.importApplied([item('Hooli', 'Dev')]);
+    const [entry] = await tracker.list();
+    expect((await tracker.mark(entry!.appId, 'interview', { note: 'phone screen' })).status).toBe('interview');
+    await expect(tracker.mark(entry!.appId, 'draft')).rejects.toBeInstanceOf(InvalidTransition);
+    expect((await new Tracker(home, { now, applications }).list())[0]!.ats).toBe('linkedin');
+  });
+
+  it('keeps over-long names within the schema', async () => {
+    await tracker.importApplied([item(' ' + 'c'.repeat(600), 't'.repeat(600))]);
+    const [entry] = await tracker.list();
+    expect([entry!.company.length, entry!.title!.length]).toEqual([500, 500]);
   });
 });

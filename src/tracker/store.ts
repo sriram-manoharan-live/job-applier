@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic, type AtomicDeps } from '../home/atomic.ts';
@@ -7,6 +8,7 @@ import { ApplicationStore, readAudit, type ApplicationState } from '../state/ind
 import { parseJson, validate } from '../state/schema.ts';
 import { readPrivateFile, withFileLock } from '../state/files.ts';
 import { assertTransition, canTransition, isStatus, statusForOutcome, STATUSES, type Status } from './lifecycle.ts';
+import { normalizeCompany, normalizeTitle } from './company.ts';
 import { trackerFileSchema, type Source, type TrackerEntry, type TrackerEvent, type TrackerFile } from './schema.ts';
 
 const MIN_ID_PREFIX = 8;
@@ -14,6 +16,35 @@ const MAX_TEXT = 500;
 const MAX_NOTE = MAX_TEXT;
 
 class NewerTracker extends Error {}
+
+/** A message's evidence about an application: never its content. */
+export interface MailEvidence {
+  /** The provider's message ref. */
+  ref: string;
+  /** When the message was received. */
+  at: string;
+  /** The status the message points to. */
+  class: string;
+  /** The classifier rule that matched, or who decided (`candidate`). */
+  rule: string;
+}
+
+export interface MailApplied {
+  entry: TrackerEntry;
+  /** moved: status changed; same: event only; refused: the lifecycle forbids the move; duplicate: already recorded. */
+  outcome: 'moved' | 'same' | 'refused' | 'duplicate';
+}
+
+/** An application made elsewhere (LinkedIn's own record of it): job data only. */
+export interface AppliedElsewhere {
+  company: string;
+  title: string | null;
+  jobUrl: string | null;
+  /** When it was made (ISO); the import time when the export does not say. */
+  appliedAt?: string | undefined;
+}
+
+export interface ImportedApplied { added: number; duplicates: number }
 
 export interface TrackerOptions {
   now?: () => Date;
@@ -140,6 +171,61 @@ export class Tracker {
         ...(note !== undefined && { note }),
       });
       return entry;
+    });
+  }
+
+  /**
+   * What a classified message says about an application (R41). The status only moves along the lifecycle
+   * table: the same status adds an event (a second interview); a move the table refuses keeps the status and
+   * records why, unless `strict` (the candidate's own choice), which refuses it like `mark`. A message already on
+   * the timeline is not recorded twice. Only the message ref, its date, the class and the rule are kept.
+   */
+  async applyMail(id: string, mail: MailEvidence, options: { strict?: boolean; source?: Source } = {}): Promise<MailApplied> {
+    if (!isStatus(mail.class)) throw new Error(`Unknown status "${mail.class}"; use one of: ${STATUSES.join(', ')}`);
+    const next = mail.class;
+    const at = new Date(mail.at).toISOString();
+    const ref = mail.ref.slice(0, MAX_TEXT);
+    return this.run((file) => {
+      const entry = find(file, id);
+      if (entry.events.some((event) => event.type === 'mail' && event.ref === ref)) return { entry, outcome: 'duplicate' };
+      // Mail arrives out of order: an assessment invitation delivered after the interview one is old news.
+      const allowed = next === entry.status || (canTransition(entry.status, next) && (options.strict || !(entry.status === 'interview' && next === 'assessment')));
+      if (!allowed && options.strict) assertTransition(entry.appId, entry.status, next);
+      const outcome = !allowed ? 'refused' : next === entry.status ? 'same' : 'moved';
+      if (allowed) entry.status = next;
+      const why = `${next} by ${mail.rule}`;
+      const note = allowed ? why : `${why}; not applied: ${entry.status} cannot move to ${next}`;
+      addEvent(entry, { type: 'mail', at, source: options.source ?? 'mail', status: entry.status, ref, note: note.slice(0, MAX_NOTE) });
+      return { entry, outcome };
+    });
+  }
+
+  /**
+   * Adds applications made elsewhere as `applied-elsewhere` entries (source `import`), skipping any the tracker already
+   * has: the same job link, or the same company and title (case, accents, punctuation and legal suffixes ignored).
+   * An entry without a title is matched by its link only. Importing the same list again adds nothing.
+   */
+  async importApplied(items: readonly AppliedElsewhere[]): Promise<ImportedApplied> {
+    return this.run((file) => {
+      const result = { added: 0, duplicates: 0 };
+      for (const item of items) {
+        const company = item.company.trim().slice(0, MAX_TEXT);
+        const title = item.title?.trim().slice(0, MAX_TEXT) || null;
+        const identity = JSON.stringify(['import', 'linkedin', normalizeCompany(company), title && normalizeTitle(title), item.jobUrl]);
+        const appId = createHash('sha256').update(identity).digest('hex');
+        const known = file.applications.some((entry) => entry.appId === appId || (item.jobUrl !== null && entry.jobUrl === item.jobUrl)
+          || (title !== null && entry.title !== null && normalizeCompany(entry.company) === normalizeCompany(company)
+            && normalizeTitle(entry.title) === normalizeTitle(title)));
+        if (known) { result.duplicates++; continue; }
+        const at = item.appliedAt ?? this.stamp();
+        file.applications.push({
+          appId, ats: 'linkedin', company, title, jobUrl: item.jobUrl,
+          status: 'applied-elsewhere', createdAt: at, updatedAt: at,
+          events: [{ type: 'imported', at, source: 'import', status: 'applied-elsewhere', ref: 'linkedin' }],
+        });
+        result.added++;
+      }
+      return result;
     });
   }
 

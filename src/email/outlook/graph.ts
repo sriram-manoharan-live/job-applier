@@ -1,4 +1,4 @@
-import { checkedQuery, DEFAULT_LIMIT, type MailMessage, type MailProvider, type MailQuery } from "../provider.ts";
+import { checkedQuery, DEFAULT_LIMIT, searchRefs, senderInDomain, type MailMessage, type MailProvider, type MailQuery } from "../provider.ts";
 import { authenticatedSender, type InternetMessageHeader } from "./headers.ts";
 import type { Fetch } from "./network.ts";
 
@@ -35,10 +35,11 @@ class GraphStatusError extends Error {
 
 /** `$filter` for a query: receipt time, senders and subject words, all server-side. */
 export function outlookFilter(query: MailQuery, withSenders = true): string {
-  const { senders, subjectTerms, since } = checkedQuery(query);
+  const { senders, subjectTerms, since, before } = checkedQuery(query);
   const clauses: string[] = [];
   if (since !== undefined) clauses.push(`receivedDateTime ge ${new Date(since).toISOString()}`);
-  if (withSenders) {
+  if (before !== undefined) clauses.push(`receivedDateTime lt ${new Date(before).toISOString()}`);
+  if (withSenders && senders.length > 0) {
     const from = senders.map((sender) => `from/emailAddress/address eq ${literal(sender.toLowerCase())}`);
     clauses.push(from.length === 1 ? (from[0] as string) : `(${from.join(" or ")})`);
   }
@@ -48,14 +49,14 @@ export function outlookFilter(query: MailQuery, withSenders = true): string {
 
 /** Query string for `GET /me/messages`: newest first, ids and senders only. */
 export function outlookSearchParams(query: MailQuery, withSenders = true): URLSearchParams {
-  const { since, limit } = checkedQuery(query);
+  const { since, before, limit } = checkedQuery(query);
   const params = new URLSearchParams();
   const filter = outlookFilter(query, withSenders);
   if (filter) params.set("$filter", filter);
   // Graph requires $orderby properties to lead the $filter, so order only when time filters.
-  if (since !== undefined) params.set("$orderby", "receivedDateTime desc");
+  if (since !== undefined || before !== undefined) params.set("$orderby", "receivedDateTime desc");
   params.set("$top", String(limit ?? DEFAULT_LIMIT));
-  params.set("$select", "id,from");
+  params.set("$select", "id,from,receivedDateTime");
   return params;
 }
 
@@ -119,39 +120,58 @@ export function createOutlookMailClient(options: OutlookMailOptions): MailProvid
     throw new Error("Outlook mail request failed");
   };
 
-  const ids = (result: Json, senders?: readonly string[]): string[] => {
-    const allowed = senders && new Set(senders.map((sender) => sender.toLowerCase()));
-    const rows = Array.isArray(result.value) ? result.value : [];
-    return rows.flatMap((row) => {
+  const rowsOf = (result: Json): unknown[] => (Array.isArray(result.value) ? result.value : []);
+  const ids = (result: Json, accept?: (sender: string) => boolean): string[] => {
+    return rowsOf(result).flatMap((row) => {
       const item = object(row);
       const id = text(item?.id);
       if (!id) return [];
-      if (allowed && !allowed.has(senderOf(item)?.toLowerCase() ?? "")) return [];
+      if (accept && !accept(senderOf(item)?.toLowerCase() ?? "")) return [];
       return [`${REF_PREFIX}${id}`];
     });
+  };
+
+  /**
+   * Senders filtered here rather than by Graph, following Graph's own paging links (same host only) so
+   * unrelated newer mail cannot bury what is wanted. Bounded to a few pages: when the cap ends the walk with
+   * pages left, the refs say so (`more`), so a caller does not take the window as fully searched.
+   */
+  const filteredLocally = async (query: MailQuery, timeoutMs: number | undefined, signal: AbortSignal | undefined) => {
+    const { senders, senderDomains } = checkedQuery(query);
+    const exact = new Set(senders.map((sender) => sender.toLowerCase()));
+    const domains = senderDomains.map((domain) => domain.toLowerCase());
+    const accept = (sender: string) => exact.has(sender) || domains.some((domain) => senderInDomain(sender, domain));
+    const wanted = query.limit ?? DEFAULT_LIMIT;
+    const found: string[] = [];
+    let oldest = Number.POSITIVE_INFINITY;
+    let next: string | undefined = `/me/messages?${outlookSearchParams(query, false)}`;
+    for (let page = 0; next && page < MAX_FALLBACK_PAGES && found.length < wanted; page += 1) {
+      const result = await get(next, timeoutMs, signal);
+      found.push(...ids(result, accept));
+      for (const row of rowsOf(result)) {
+        const at = Date.parse(text(object(row)?.receivedDateTime) ?? '');
+        if (Number.isFinite(at)) oldest = Math.min(oldest, at);
+      }
+      const link = text(result["@odata.nextLink"]);
+      next = link?.startsWith(`${base}/`) ? link.slice(base.length) : undefined;
+    }
+    return searchRefs(found.slice(0, wanted), found.length > wanted || next !== undefined,
+      // Past the limit, the refs kept stop short of what was scanned: they say how far back the search got.
+      found.length > wanted ? undefined : oldest);
   };
 
   const provider: MailProvider = {
     id: "outlook",
     createReadScope: () => provider,
     async search(query, timeoutMs, signal) {
-      const { senders } = checkedQuery(query);
+      // Graph has no reliable domain filter on the sender: domain queries are filtered here.
+      if (checkedQuery(query).senderDomains.length > 0) return filteredLocally(query, timeoutMs, signal);
       try {
         return ids(await get(`/me/messages?${outlookSearchParams(query)}`, timeoutMs, signal));
       } catch (error) {
-        // Graph rejects some sender filters as too complex: filter senders locally instead, following
-        // Graph's own paging links (same host only) so unrelated newer mail cannot bury a code.
+        // Graph rejects some sender filters as too complex: filter senders locally instead.
         if (!(error instanceof GraphStatusError) || error.status !== 400) throw error;
-        const wanted = query.limit ?? DEFAULT_LIMIT;
-        const found: string[] = [];
-        let next: string | undefined = `/me/messages?${outlookSearchParams(query, false)}`;
-        for (let page = 0; next && page < MAX_FALLBACK_PAGES && found.length < wanted; page += 1) {
-          const result = await get(next, timeoutMs, signal);
-          found.push(...ids(result, senders));
-          const link = text(result["@odata.nextLink"]);
-          next = link?.startsWith(`${base}/`) ? link.slice(base.length) : undefined;
-        }
-        return found.slice(0, wanted);
+        return filteredLocally(query, timeoutMs, signal);
       }
     },
     async read(ref, timeoutMs, signal) {

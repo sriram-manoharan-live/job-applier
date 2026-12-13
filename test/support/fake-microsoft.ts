@@ -237,7 +237,7 @@ export class FakeMicrosoft {
       .filter((message) => terms.every((term) => message.subject.toLowerCase().includes(term.toLowerCase())))
       .sort((a, b) => Date.parse(b.receivedDateTime) - Date.parse(a.receivedDateTime))
       .slice(skip);
-    const rows = all.slice(0, pageSize).map((message) => ({ id: message.id, from: { emailAddress: { address: message.from } } }));
+    const rows = all.slice(0, pageSize).map((message) => ({ id: message.id, from: { emailAddress: { address: message.from } }, receivedDateTime: message.receivedDateTime }));
     const more = all.length > pageSize;
     const next = new URLSearchParams(params);
     next.set('$skip', String(skip + pageSize));

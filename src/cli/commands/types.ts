@@ -1,4 +1,5 @@
 import type { LoadedProfile, ProfileSource, RoleSummary } from '../../profile/index.ts';
+import type { InboxItem, SyncReport } from '../../monitor/index.ts';
 import type { TrackerEntry } from '../../tracker/index.ts';
 import type { AtsName, BlockedReason, FieldStatus, Outcome, PendingQuestion, RunMode } from '../../types.ts';
 
@@ -51,6 +52,16 @@ export interface ApplicationDetail {
   updatedAt: string;
 }
 
+/** `import linkedin`: what was read, what was added to the board, and which profile changes still wait. */
+export interface ImportSummary {
+  files: { found: string[]; missing: string[] };
+  applications: { added: number; duplicates: number; savedJobs: number };
+  changes: { id: string; section: string; op: string; label: string }[];
+  applied: string[];
+  stale: string[];
+  copy?: string;
+}
+
 export interface CommandOutcome {
   kind: Outcome;
   appId?: string;
@@ -63,12 +74,18 @@ export interface CommandOutcome {
   application?: ApplicationDetail;
   /** `apply mail`: the configured provider and whether it can read mail. */
   mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
+  /** `mail sync` / `mail watch`: what the pass(es) did. */
+  mailSync?: SyncReport;
+  /** `mail inbox`: messages waiting for the candidate; `assign`/`confirm`/`dismiss`: the one decided. */
+  inbox?: InboxItem[];
   /** `list`: the tracked applications, without their timelines. */
   tracked?: Omit<TrackerEntry, 'events'>[];
   /** `show` and `mark`: one tracked application with its timeline. */
   trackedApplication?: TrackerEntry;
   /** `apply profile`: the role profiles, by slug and title. */
   roles?: RoleSummary[];
+  /** `import linkedin`: the result of the import. */
+  imported?: ImportSummary;
   /** Applications whose stored progress `prune` removed. */
   pruned?: string[];
   /** Settles when the browser left open at review is done with; the process stays alive until then. */

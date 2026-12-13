@@ -1,9 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- parsed CLI JSON is asserted on loosely */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commandRegistry } from '../../../src/cli/commands/index.ts';
+import { createImportCommand } from '../../../src/cli/commands/import.ts';
 import { createListCommand, createShowCommand } from '../../../src/cli/commands/tracker.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
 import { profileCommand, validProfileArgs } from '../../../src/cli/commands/profile.ts';
@@ -220,5 +222,23 @@ describe('choosing a role [R55]', () => {
       if (previous === undefined) delete process.env['JOB_APPLIER_HOME'];
       else process.env['JOB_APPLIER_HOME'] = previous;
     }
+  });
+});
+
+describe('apply import with role profiles [R55]', () => {
+  it('applies the accepted changes to the chosen role, over the shared base', async () => {
+    await seedRoles();
+    const out = { write: vi.fn() };
+    const code = await main(
+      ['import', 'linkedin', path.join(fileURLToPath(new URL('../../fixtures/linkedin/', import.meta.url)), 'full'), '--role', 'ic', '--accept', 'all', '--json'],
+      out, { write: vi.fn() }, {
+        start: async () => undefined, source: (request) => selectSource(request, home.root),
+        registry: { ...commandRegistry, import: createImportCommand({ home: async () => home }) },
+      },
+    );
+    expect(code).toBe(0);
+    const skills = JSON.parse(await readFile(path.join(profilesRoot(home.root), 'ic', 'profile.json'), 'utf8')) as Record<string, any>;
+    expect(skills['skills']).toEqual(['TypeScript', 'Distributed Systems', 'Testing']);
+    expect(JSON.parse(await readFile(path.join(profilesRoot(home.root), 'lead', 'profile.json'), 'utf8'))['skills']).toBeUndefined();
   });
 });

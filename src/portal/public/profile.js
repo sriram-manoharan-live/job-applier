@@ -1,6 +1,7 @@
 // The profile editor: one form for the profile schema v1, saved through PUT /api/profile (validated by the same
 // schema as the CLI). Invalid fields are marked with the server's reason; no value is ever shown in a message.
 import { el, request, rolePicker, say, withRole } from './api.js';
+import { importPanel } from './import.js';
 import { fromProfile, issueField, rowIndexes, SECTIONS, toProfile } from './profile-form.js';
 
 const inputId = (name) => `field-${name.replace(/\./g, '-')}`;
@@ -40,7 +41,8 @@ export function profileEditor(root, hooks) {
     id: 'profile-shared', class: 'note', hidden: true,
     text: 'Name, contact, address, links, work authorization, education and voluntary answers are shared by every role, unless this role overrides them.',
   });
-  root.replaceChildren(el('div', { class: 'toolbar' }, picker.node, dummy), shared, errors, form, status);
+  const imports = importPanel({ role: () => picker.value, onApplied: () => { hooks.onSaved(); return load(); } });
+  root.replaceChildren(imports.node, el('div', { class: 'toolbar' }, picker.node, dummy), shared, errors, form, status);
 
   /** The form as entries, so a re-render (adding a row) keeps what was typed. */
   function collect() {
@@ -152,6 +154,7 @@ export function profileEditor(root, hooks) {
       clearIssues();
       show(profile);
       say(status, '');
+      await imports.load();
     } catch (error) {
       say(status, error.message, true);
     }

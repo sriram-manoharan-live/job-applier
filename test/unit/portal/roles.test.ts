@@ -1,12 +1,14 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are asserted on loosely */
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { importLinkedIn } from '../../../src/importer/index.ts';
 import { createLogger, memorySink, stringLeaves } from '../../../src/log/index.ts';
 import { JobRunner, startPortal, type Portal } from '../../../src/portal/index.ts';
 import type { Spawner } from '../../../src/portal/jobs.ts';
 import {
-  applicationProfileFingerprint, fileSource, loadRole, profilesRoot, roleSource, setDefaultRole, splitProfile,
+  applicationProfileFingerprint, fileSource, loadRole, profileStore, profilesRoot, roleSource, setDefaultRole, splitProfile,
 } from '../../../src/profile/index.ts';
 import { writeNewLayer } from '../../../src/profile/roles.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
@@ -264,5 +266,31 @@ describe('applications and their roles [R55]', () => {
     expect(listed).toMatchObject({ role: 'ic', profileChanged: true });
     expect((await call(session, 'POST', `/api/applications/${seeded.appId}/refill`)).status).toBe(202);
     expect(spawn.mock.calls[0]![1].slice(-3)).toEqual(['--json', '--role', 'ic']);
+  });
+});
+
+describe('a LinkedIn import per role [R55]', () => {
+  const FULL = path.join(fileURLToPath(new URL('../../fixtures/linkedin/', import.meta.url)), 'full');
+
+  it('applies the accepted changes to the role the editor shows, over the shared base', async () => {
+    const { session } = await open();
+    await importLinkedIn({ home: seeded.home, profile: profileStore(roleSource(seeded.home.root, 'lead')), source: FULL });
+    const skills = ((await call(session, 'GET', '/api/import/linkedin')).json() as any).proposal.changes
+      .filter(({ section }: { section: string }) => section === 'skills').map(({ id }: { id: string }) => id);
+    const reply = await call(session, 'POST', '/api/import/linkedin/accept', { ids: skills, role: 'ic' });
+    expect(reply.status).toBe(200);
+    expect((await json(layer('ic')))['skills']).toEqual(['TypeScript', 'Distributed Systems', 'Testing']);
+    expect((await json(layer('lead')))['skills']).toBeUndefined();
+    expect((await json(layer('base')))['skills']).toBeUndefined();
+  });
+
+  it('uses the portal\'s role when none is given, and refuses a role that does not exist', async () => {
+    const { session } = await open();
+    await importLinkedIn({ home: seeded.home, profile: profileStore(roleSource(seeded.home.root, 'lead')), source: FULL });
+    const ids = ((await call(session, 'GET', '/api/import/linkedin')).json() as any).proposal.changes
+      .filter(({ section }: { section: string }) => section === 'skills').map(({ id }: { id: string }) => id);
+    expect((await call(session, 'POST', '/api/import/linkedin/accept', { ids, role: 'nobody' })).status).toBe(400);
+    expect((await call(session, 'POST', '/api/import/linkedin/accept', { ids })).status).toBe(200);
+    expect((await json(layer('lead')))['skills']).toEqual(['TypeScript', 'Distributed Systems', 'Testing']);
   });
 });

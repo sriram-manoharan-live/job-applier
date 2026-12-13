@@ -192,6 +192,17 @@ export function splitProfile(profile: Layer, roleKeys: ReadonlySet<string> = new
   return { base, role };
 }
 
+/**
+ * A whole profile (as an editor or an import hands it back) split for saving a role. What the role already sets stays
+ * the role's (an override), and the base keeps its own value for it, so the other roles are unchanged; every other
+ * shared key goes to the base, for every role.
+ */
+export function splitForRole(stored: Pick<RoleFiles, 'base' | 'role'>, given: Layer): { base: Layer; role: Layer } {
+  const { base, role } = splitProfile(given, new Set(Object.keys(stored.role)));
+  for (const key of Object.keys(stored.role)) if (Object.hasOwn(stored.base, key)) base[key] = stored.base[key];
+  return { base, role };
+}
+
 /** Where the previous version of a layer file is kept: next to it, one edit back. */
 export const layerBackup = (file: string): string => `${file}.bak`;
 

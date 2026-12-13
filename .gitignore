@@ -17,6 +17,10 @@ playwright-report/
 /resume.*
 resumes/
 *.pdf
+# A LinkedIn data export is personal data: keep it outside the repo (the importer reads it in place).
+Basic_LinkedInDataExport*
+Complete_LinkedInDataExport*
+*.zip
 *.docx
 
 # Runtime state, one-directory-per-purpose (anchored so src/browser etc. stay trackable)

@@ -5,6 +5,9 @@ import { STATUSES } from './lifecycle.ts';
 const text = z.string().min(1).max(500);
 
 export const statusSchema = z.enum(STATUSES);
+/** The ATS of an application made through this tool, or `linkedin` for one imported from the candidate's own export. */
+export const entryAts = z.union([atsName, z.literal('linkedin')]);
+
 export const sourceSchema = z.enum(['cli', 'portal', 'mail', 'import']);
 export type Source = z.infer<typeof sourceSchema>;
 
@@ -21,7 +24,7 @@ export const eventSchema = z.strictObject({
 /** Job data only: the company, the posting and where the application stands. Nothing about the candidate. */
 export const entrySchema = z.strictObject({
   appId: appIdSchema,
-  ats: atsName,
+  ats: entryAts,
   company: text,
   title: text.nullable(),
   jobUrl: z.url({ protocol: /^https?$/ }).nullable(),

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { writeFileAtomic } from '../home/atomic.ts';
 import { ifPresent } from '../state/files.ts';
 import { ROLE_SLUG } from '../profile/role-slug.ts';
+import { SAFE_DOMAIN } from '../email/provider.ts';
 
 /** `~/.job-applier/config.json`. Only `mail` and `defaultRole` are defined here; other keys are kept. */
 const outlookSchema = z.object({
@@ -17,14 +18,33 @@ const mailSchema = z.object({
   outlook: outlookSchema.optional(),
 });
 
+/** Sender domains the ATSes send candidate mail from (R41). */
+export const DEFAULT_ATS_SENDER_DOMAINS = [
+  'greenhouse-mail.io', 'greenhouse.io', 'ashbyhq.com', 'myworkday.com', 'workday.com', 'jobvite.com',
+  'lever.co', 'smartrecruiters.com', 'icims.com', 'workablemail.com',
+] as const;
+
+const domain = z.string().regex(SAFE_DOMAIN).transform((value) => value.toLowerCase());
+
+const monitorSchema = z.object({
+  /** Where ATS mail comes from. Replaces the default list when given. */
+  atsSenderDomains: z.array(domain).min(1).max(50).default([...DEFAULT_ATS_SENDER_DOMAINS]),
+  /** `apply mail watch`: minutes between passes. */
+  intervalMinutes: z.number().int().min(1).max(1440).default(10),
+  /** Company name (as `apply list` shows it) to the domains its recruiters write from. */
+  companyDomains: z.record(z.string().min(1).max(100), z.array(domain).max(10)).default({}),
+});
+
 const configSchema = z.looseObject({
   mail: mailSchema.default({ provider: 'gmail' }),
   /** The role profile a run uses when none is chosen (R55). */
   defaultRole: z.string().regex(ROLE_SLUG).optional(),
+  monitor: monitorSchema.prefault({}),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
 export type MailConfig = AppConfig['mail'];
+export type MonitorConfig = AppConfig['monitor'];
 
 export const configPath = (home: string): string => path.join(home, 'config.json');
 

@@ -18,6 +18,7 @@ export const ASSETS: Readonly<Record<string, { file: string; type: string; strip
   '/pending.js': { file: 'pending.js', type: 'text/javascript; charset=utf-8' },
   '/profile.js': { file: 'profile.js', type: 'text/javascript; charset=utf-8' },
   '/profile-form.js': { file: 'profile-form.js', type: 'text/javascript; charset=utf-8' },
+  '/import.js': { file: 'import.js', type: 'text/javascript; charset=utf-8' },
   '/answers.js': { file: 'answers.js', type: 'text/javascript; charset=utf-8' },
   '/apply.js': { file: 'apply.js', type: 'text/javascript; charset=utf-8' },
 };

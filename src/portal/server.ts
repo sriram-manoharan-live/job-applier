@@ -65,6 +65,7 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
   const runner = options.runner ?? new JobRunner();
   const store = new ApplicationStore(home);
   const routes = apiRoutes({
+    home,
     tracker: new Tracker(home, { applications: store }),
     store,
     source,
