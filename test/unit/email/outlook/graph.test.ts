@@ -130,7 +130,7 @@ describe('Outlook mail client against a fake Graph server', () => {
     ms = await startFakeMicrosoft();
     const saved = new Map<string, string>();
     const secret = createKeychainSecret('job-applier:mail:outlook', {
-      createEntry: (service) => ({ getPassword: () => saved.get(service) ?? null, setPassword: (value) => { saved.set(service, value); } }),
+      createEntry: (service) => ({ getPassword: () => saved.get(service) ?? null, setPassword: (value) => { saved.set(service, value); }, deletePassword: () => saved.delete(service) }),
     });
     const auth = createOutlookAuth({ clientId: FAKE_CLIENT_ID, secret, fetch: ms.fetch });
     await auth.connect(() => undefined);

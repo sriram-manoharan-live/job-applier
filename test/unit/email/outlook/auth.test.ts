@@ -10,7 +10,7 @@ function fakeKeychain() {
   const saved = new Map<string, string>();
   const createEntry = vi.fn((service: string) => ({
     getPassword: () => saved.get(service) ?? null,
-    setPassword: (value: string) => { saved.set(service, value); },
+    setPassword: (value: string) => { saved.set(service, value); }, deletePassword: () => saved.delete(service),
   }));
   return { saved, createEntry, secret: createKeychainSecret('job-applier:mail:outlook', { createEntry }) };
 }

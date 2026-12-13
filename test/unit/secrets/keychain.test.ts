@@ -136,7 +136,7 @@ describe('Keychain secret', () => {
     const saved = new Map<string, string>();
     const createEntry = vi.fn((...[service]: [string, string]) => ({
       getPassword: () => saved.get(service) ?? null,
-      setPassword: (value: string) => { saved.set(service, value); },
+      setPassword: (value: string) => { saved.set(service, value); }, deletePassword: () => saved.delete(service),
     }));
     const secret = createKeychainSecret('job-applier:mail:outlook', { createEntry });
     expect(await secret.get()).toBeNull();
@@ -150,6 +150,7 @@ describe('Keychain secret', () => {
       createEntry: () => ({
         getPassword: () => { throw new Error('backend echoed Fixture-value'); },
         setPassword: () => { throw new Error('backend echoed Fixture-value'); },
+        deletePassword: () => false,
       }),
     });
     await expect(secret.get()).rejects.toThrow(/^Could not read the secret from Keychain$/);

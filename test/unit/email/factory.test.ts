@@ -22,7 +22,7 @@ afterEach(async () => {
 const memorySecret = () => {
   const saved = new Map<string, string>();
   return createKeychainSecret('job-applier:mail:outlook', {
-    createEntry: (service) => ({ getPassword: () => saved.get(service) ?? null, setPassword: (value) => { saved.set(service, value); } }),
+    createEntry: (service) => ({ getPassword: () => saved.get(service) ?? null, setPassword: (value) => { saved.set(service, value); }, deletePassword: () => saved.delete(service) }),
   });
 };
 
