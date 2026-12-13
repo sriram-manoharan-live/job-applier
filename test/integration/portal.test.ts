@@ -51,6 +51,10 @@ describe('apply portal over HTTP', () => {
     expect((await call(session, 'POST', `${app()}/status`, { status: 'withdrawn' }, { 'x-csrf-token': 'bad' })).status).toBe(403);
     expect((await call(session, 'GET', '/api/applications', undefined, { host: `rebind.example:${session.port}` })).status).toBe(403);
     expect((await call(session, 'POST', `${app()}/status`, { status: 'withdrawn' }, { origin: 'http://evil.example' })).status).toBe(403);
+    // Another server on 127.0.0.1 shares the cookie (cookies ignore ports) but not the origin.
+    const otherPort = `http://127.0.0.1:${session.port === 65535 ? 1 : session.port + 1}`;
+    expect((await call(session, 'POST', `${app()}/status`, { status: 'withdrawn' }, { origin: otherPort })).status).toBe(403);
+    expect((await call(session, 'GET', '/api/applications', undefined, { 'sec-fetch-site': 'same-site' })).status).toBe(403);
     expect((await new Tracker(seeded.home).get(seeded.appId)).status).toBe('needs-input');
   });
 

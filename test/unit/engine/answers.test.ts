@@ -80,7 +80,7 @@ describe('readAnswersFile', () => {
     ['null', 'JSON object'],
     ['3', 'JSON object'],
     ['{"secret value":"x"}', 'not a pending question'],
-    ['{"notice period":"a","Notice period":"b"}', 'twice'],
+    ['{"notice period":"a","Notice period":"b"}', 'two answers to one question'],
     ['{}', 'is required'],
   ])('rejects %s', async (content, message) => {
     await expect(read(content)).rejects.toThrow(message);
@@ -101,6 +101,6 @@ describe('checkAnswers', () => {
   it('names its source in refusals', async () => {
     await expect(checkAnswers([], pending, 'The answers')).rejects.toThrow('The answers must be a JSON object');
     await expect(checkAnswers({ other: 'x' }, pending, 'The answers')).rejects.toThrow('The answers has a key that is not a pending question');
-    await expect(checkAnswers({ Years: '1', years: '2' }, pending)).rejects.toThrow('The answers file answers "years" twice');
+    await expect(checkAnswers({ Years: '1', years: '2' }, pending)).rejects.toThrow('The answers file: two answers to one question');
   });
 });

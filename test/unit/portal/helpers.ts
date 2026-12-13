@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
+import { vi } from 'vitest';
 import { ensureHome, type HomePaths } from '../../../src/home/layout.ts';
 import { ApplicationStore } from '../../../src/state/index.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
@@ -46,14 +47,16 @@ export const QUESTIONS: PendingQuestion[] = [
 
 /** A child process the test finishes by hand. */
 export function fakeChild() {
-  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough() });
-  return {
-    child,
-    finish(code: number | null, output = '') {
-      child.stdout.end(output);
-      child.emit('close', code);
-    },
+  const finish = (code: number | null, output = '') => {
+    child.stdout.end(output);
+    child.emit('close', code);
   };
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(),
+    /** A killed child ends at once, like one that exits on SIGTERM. */
+    kill: vi.fn(() => { setImmediate(() => finish(null)); return true; }),
+  });
+  return { child, finish };
 }
 
 export interface Reply {

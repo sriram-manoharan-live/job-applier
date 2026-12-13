@@ -111,7 +111,7 @@ export async function checkAnswers(
     const key = normalizeQuestionKey(name);
     // The name is not echoed: a mistyped file can have a value where a key belongs.
     if (!pending.has(key)) throw new AnswerError(`${label} has a key that is not a pending question`);
-    if (given.has(key)) throw new AnswerError(`${label} answers "${key}" twice`);
+    if (given.has(key)) throw new AnswerError(`${label}: two answers to one question`);
     given.set(key, raw);
   }
   const answers: Answer[] = [];

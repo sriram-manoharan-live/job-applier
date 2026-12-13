@@ -1,5 +1,4 @@
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AnswerError, checkAnswers, type Answer } from '../engine/answers.ts';
 import { writeFileAtomic } from '../home/atomic.ts';
@@ -20,8 +19,8 @@ export interface ApiContext {
   runner: JobRunner;
   /** Options every `apply resume` the portal starts gets: the profile, and `--live` only when the portal is live. */
   runArgs: string[];
-  /** Where a resume's answers file is written for the child to read; a new private directory each time. */
-  tempDir?: () => Promise<string>;
+  /** The private (0700) directory a resume's answers file is written under, in a new 0700 directory each time. */
+  tempRoot: string;
 }
 
 export interface ApiRequest {
@@ -62,7 +61,7 @@ const progress = (state: ApplicationState) => ({
 /** Every API route over the tracker, the stored applications and the profile. */
 export function apiRoutes(context: ApiContext): Route<Handler>[] {
   const { tracker, store, profilePath, runner } = context;
-  const tempDir = context.tempDir ?? (() => mkdtemp(path.join(tmpdir(), 'ja-portal-')));
+  const tempDir = () => mkdtemp(path.join(context.tempRoot, 'portal-answers-'));
   /** Answers checked by `POST …/answers`, kept for that application's next resume. */
   const answered = new Map<string, Answer[]>();
   // Profile writes from this process take turns, so two saves cannot lose one another's change.
@@ -149,20 +148,24 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['POST', '/api/applications/:id/resume', async ({ params }) => {
       const state = await openState(params['id']!);
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
-      const answers = answered.get(state.appId);
       const args = ['resume', state.appId, '--json', ...context.runArgs];
-      let cleanup: (() => Promise<void>) | undefined;
-      if (state.pendingQuestions.length) {
-        if (!answers) throw new HttpError(409, 'Answer the pending questions first');
-        // The resume asks every pending question again; a non-interactive child takes them from a file.
-        const directory = await tempDir();
+      if (!state.pendingQuestions.length) return { status: 202, json: { job: runner.start(state.appId, args) } };
+      const answers = answered.get(state.appId);
+      if (!answers) throw new HttpError(409, 'Answer the pending questions first');
+      // The resume asks every pending question again; a non-interactive child takes them from a file.
+      const directory = await tempDir();
+      const cleanup = () => rm(directory, { recursive: true, force: true });
+      try {
         const file = path.join(directory, 'answers.json');
         await writeFileAtomic(file, JSON.stringify(Object.fromEntries(answers.map(({ key, value }) => [key, value]))));
-        args.push('--answers', file);
-        cleanup = () => rm(directory, { recursive: true, force: true });
+        // Another resume may have started while the file was written: then this one is refused here.
+        const job = runner.start(state.appId, [...args, '--answers', file], cleanup);
+        answered.delete(state.appId);
+        return { status: 202, json: { job } };
+      } catch (error) {
+        await cleanup();
+        throw error;
       }
-      answered.delete(state.appId);
-      return { status: 202, json: { job: runner.start(state.appId, args, cleanup) } };
     }],
     ['GET', '/api/jobs/current', async () => ({ json: { job: runner.current ?? null } })],
     ['GET', '/api/profile', async () => ({ json: { profile: (await readProfile()).raw } })],
@@ -180,9 +183,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       for (const [name, value] of Object.entries(given)) {
         const key = normalizeQuestionKey(name);
         if (!key) throw new HttpError(400, 'An answer has an empty key');
-        if (bank.has(key)) throw new HttpError(400, `Two answers have the key "${key}"`);
+        if (bank.has(key)) throw new HttpError(400, 'Two answers are for the same question');
         const parsed = AnswerValueSchema.safeParse(value);
-        if (!parsed.success) throw new HttpError(400, `The answer for "${key}" is invalid`);
+        if (!parsed.success) throw new HttpError(400, 'An answer is invalid');
         bank.set(key, parsed.data);
       }
       const answers = Object.fromEntries(bank);

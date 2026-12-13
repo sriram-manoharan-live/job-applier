@@ -15,6 +15,7 @@ export interface ChildLike {
   stdout: NodeJS.ReadableStream | null;
   once(event: 'close', listener: (code: number | null) => void): unknown;
   once(event: 'error', listener: (error: Error) => void): unknown;
+  kill(signal: NodeJS.Signals): unknown;
 }
 
 export type Spawner = (command: string, args: string[]) => ChildLike;
@@ -46,6 +47,9 @@ export class JobRunner {
   private readonly command: string;
   private readonly prefix: string[];
   private readonly spawner: Spawner;
+  private child: ChildLike | undefined;
+  /** Settles once the latest job has ended and its cleanup has run. */
+  private ended: Promise<void> = Promise.resolve();
 
   constructor(options: { command?: string; prefix?: string[]; spawn?: Spawner } = {}) {
     this.command = options.command ?? process.execPath;
@@ -64,25 +68,34 @@ export class JobRunner {
     this.current = job;
     let output = '';
     let ended = false;
+    let settle!: () => void;
+    this.ended = new Promise((resolve) => { settle = resolve; });
     const finish = (exitCode: number) => {
       if (ended) return;
       ended = true;
+      this.child = undefined;
       job.state = 'finished';
       job.exitCode = exitCode;
       const status = resultStatus(output);
       if (status !== undefined) job.status = status;
-      void done().catch(() => undefined);
+      void done().catch(() => undefined).finally(settle);
     };
     try {
       const child = this.spawner(this.command, [...this.prefix, ...args]);
-      child.stdout?.on('data', (chunk: Buffer) => {
-        if (output.length < MAX_OUTPUT) output += chunk.toString('utf8');
-      });
+      this.child = child;
+      // The result is the last line: keep the tail of the output.
+      child.stdout?.on('data', (chunk: Buffer) => { output = (output + chunk.toString('utf8')).slice(-MAX_OUTPUT); });
       child.once('error', () => finish(1));
       child.once('close', (code) => finish(code ?? 1));
     } catch {
       finish(1);
     }
     return job;
+  }
+
+  /** Stops a running job and waits until it has ended and cleaned up; a portal never leaves a run behind. */
+  async stop(): Promise<void> {
+    this.child?.kill('SIGTERM');
+    await this.ended;
   }
 }

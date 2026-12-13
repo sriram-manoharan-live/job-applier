@@ -37,19 +37,32 @@ describe('JobRunner', () => {
     expect(runner.current).toEqual({ appId: 'a', state: 'finished', exitCode: 1 });
   });
 
-  it('ignores output past the cap', () => {
+  it('keeps the tail of a long output, where the result line is', () => {
     const { child, finish } = fakeChild();
     const runner = new JobRunner({ spawn: () => child });
     runner.start('a', []);
-    child.stdout.write('{"status":3}');
-    child.stdout.write('x'.repeat(70 * 1024));
-    child.stdout.write('{"status":"review"}');
-    finish(0);
-    expect(runner.current).toEqual({ appId: 'a', state: 'finished', exitCode: 0 });
+    child.stdout.write('{"status":"early"}\n');
+    child.stdout.write(`${'x'.repeat(70 * 1024)}\n`);
+    finish(0, '{"status":"review"}\n');
+    expect(runner.current).toEqual({ appId: 'a', state: 'finished', exitCode: 0, status: 'review' });
+  });
+
+  it('stops a running job and waits for its cleanup; stopping when idle does nothing', async () => {
+    const { child } = fakeChild();
+    const runner = new JobRunner({ spawn: () => child });
+    await runner.stop();
+    const done = vi.fn(async () => undefined);
+    runner.start('a', [], done);
+    await runner.stop();
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(done).toHaveBeenCalledOnce();
+    expect(runner.current).toEqual({ appId: 'a', state: 'finished', exitCode: 1 });
+    await runner.stop();
+    expect(child.kill).toHaveBeenCalledOnce();
   });
 
   it('finishes once when the process cannot start, and survives a failing cleanup', async () => {
-    const child = Object.assign(new EventEmitter(), { stdout: null });
+    const child = Object.assign(new EventEmitter(), { stdout: null, kill: () => true });
     const done = vi.fn(async () => { throw new Error('cleanup'); });
     const runner = new JobRunner({ spawn: () => child });
     runner.start('a', [], done);

@@ -67,14 +67,18 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
     store,
     profilePath,
     runner,
+    tempRoot: home.root,
     runArgs: ['--profile', profilePath, ...(mode === 'live' ? ['--live'] : []), ...(options.headless ? ['--headless'] : [])],
   });
   let origin = '';
 
   async function dispatch(request: IncomingMessage, response: ServerResponse, log: { route: string }): Promise<void> {
     const method = request.method!;
-    const [pathname = '', search = ''] = request.url!.split('?', 2);
-    const mutating = method !== 'GET';
+    const url = request.url!;
+    const mark = url.indexOf('?');
+    const pathname = mark < 0 ? url : url.slice(0, mark);
+    const search = mark < 0 ? '' : url.slice(mark + 1);
+    const mutating = method === 'POST' || method === 'PUT';
     const foreign = foreignRequest(request.headers, origin, mutating);
     if (foreign) throw new HttpError(403, foreign);
     const query = new URLSearchParams(search);
@@ -144,9 +148,13 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
     url: `${origin}/?token=${sessions.launchToken!}`,
     origin,
     port: address.port,
-    close: () => new Promise<void>((resolve) => {
-      server.close(() => resolve());
-      server.closeAllConnections();
-    }),
+    close: async () => {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+      // A resume still running is stopped, and its answers file removed, before the portal is gone.
+      await runner.stop();
+    },
   };
 }

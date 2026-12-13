@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are asserted on loosely */
-import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger, memorySink, stringLeaves } from '../../../src/log/index.ts';
 import { CSP, JobRunner, startPortal, type Portal } from '../../../src/portal/index.ts';
+import { HttpError } from '../../../src/portal/http.ts';
 import type { Spawner } from '../../../src/portal/jobs.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
 import type { RunMode } from '../../../src/types.ts';
@@ -25,13 +26,14 @@ async function open(options: { questions?: typeof QUESTIONS; mode?: RunMode; hea
   const log = memorySink();
   const child = fakeChild();
   const spawn = vi.fn<Spawner>(() => child.child);
+  const runner = new JobRunner({ spawn });
   portal = await startPortal({
     home: seeded.home, profilePath: seeded.profilePath, mode: options.mode ?? 'dry-run', token: TOKEN,
     headless: options.headless ?? false,
     logger: createLogger({ sink: log, sensitiveValues: stringLeaves(syntheticProfile()) }),
-    runner: new JobRunner({ spawn }),
+    runner,
   });
-  return { portal, log, child, spawn, session: await signIn(portal.url) };
+  return { portal, log, child, spawn, runner, session: await signIn(portal.url) };
 }
 
 const profileOnDisk = async () => JSON.parse(await readFile(seeded.profilePath, 'utf8')) as Record<string, any>;
@@ -128,6 +130,8 @@ describe('the portal server', () => {
     expect((await call(session, 'GET', '/api/nothing')).status).toBe(404);
     expect((await call(session, 'POST', '/api/applications', {})).status).toBe(405);
     expect((await call(session, 'DELETE', `/api/applications/${seeded.appId}`)).status).toBe(405);
+    // Only POST and PUT change anything: a HEAD without an Origin is not refused as cross-site.
+    expect((await send(session.port, { method: 'HEAD', path: '/api/applications', headers: { cookie: session.cookie } })).status).toBe(405);
     expect((await send(session.port, {
       method: 'PUT', path: '/api/answers', body: Buffer.alloc(1024 * 1024 + 1, 0x20),
       headers: { cookie: session.cookie, origin: `http://127.0.0.1:${session.port}`, 'x-csrf-token': session.csrf, 'content-type': 'application/json' },
@@ -176,6 +180,8 @@ describe('GET /api/applications', () => {
     expect(applications[0]).not.toHaveProperty('events');
     expect((await call(session, 'GET', '/api/applications?status=offer')).json()).toEqual({ applications: [] });
     expect((await call(session, 'GET', '/api/applications?status=bogus')).json()).toEqual({ error: 'Unknown status' });
+    // Everything after the first `?` is the query, a second `?` included.
+    expect((await call(session, 'GET', '/api/applications?x=?&status=offer')).json()).toEqual({ applications: [] });
   });
 });
 
@@ -334,6 +340,34 @@ describe('POST /api/applications/:id/resume and GET /api/jobs/current', () => {
   });
 });
 
+
+describe('resume clean-up', () => {
+  const answersDirs = async () => (await readdir(seeded.home.root)).filter((name) => name.startsWith('portal-answers-'));
+
+  it('removes the answers file and keeps the answers when another run started first', async () => {
+    const { session, runner, spawn } = await open({ questions: QUESTIONS });
+    await call(session, 'POST', `/api/applications/${seeded.appId}/answers`, { answers: { years_experience: '7' } });
+    // A second resume that won the race while this one wrote its file.
+    vi.spyOn(runner, 'start').mockImplementationOnce(() => { throw new HttpError(409, 'Another application is already running'); });
+    const target = `/api/applications/${seeded.appId}/resume`;
+    expect((await call(session, 'POST', target, {})).status).toBe(409);
+    expect(await answersDirs()).toEqual([]);
+    expect((await call(session, 'POST', target, {})).status).toBe(202);
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+
+  it('stops a running resume and removes its answers file when the portal closes', async () => {
+    const { session, child } = await open({ questions: QUESTIONS });
+    await call(session, 'POST', `/api/applications/${seeded.appId}/answers`, { answers: { years_experience: '7' } });
+    expect((await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {})).status).toBe(202);
+    expect(await answersDirs()).toHaveLength(1);
+    await portal!.close();
+    portal = undefined;
+    expect(child.child.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(await answersDirs()).toEqual([]);
+  });
+});
+
 describe('GET/PUT /api/profile', () => {
   it('returns the stored profile and saves a valid one atomically with mode 0600', async () => {
     const { session } = await open();
@@ -375,8 +409,8 @@ describe('GET/PUT /api/answers', () => {
 
   it.each([
     [{ answers: { '???': 'x' } }, 'An answer has an empty key'],
-    [{ answers: { 'a b': 'x', a_b: 'y' } }, 'Two answers have the key "a b"'],
-    [{ answers: { a: { nested: 1 } } }, 'The answer for "a" is invalid'],
+    [{ answers: { 'a b': 'x', a_b: 'y' } }, 'Two answers are for the same question'],
+    [{ answers: { a: { nested: 1 } } }, 'An answer is invalid'],
     [{ answers: 'x' }, 'Request body must be a JSON object'],
   ])('refuses %j', async (body, error) => {
     const { session } = await open();
