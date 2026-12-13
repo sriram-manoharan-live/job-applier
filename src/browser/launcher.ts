@@ -3,6 +3,7 @@ import path from 'node:path';
 import { chromium, type BrowserContext } from 'playwright';
 import { ensureHome, resolveHomeRoot } from '../home/layout.ts';
 import { assertSecureModes } from '../home/modes.ts';
+import { LOOPBACK_ONLY_PROXY } from './mock-ats.ts';
 
 export interface BrowserOptions {
   home?: string;
@@ -14,6 +15,8 @@ export interface BrowserOptions {
   temporaryProfile?: boolean;
   /** False leaves SIGINT, SIGTERM and SIGHUP to the caller instead of Playwright exiting the process. */
   handleSignals?: boolean;
+  /** R32: reach loopback only; everything else goes to a proxy that does not exist. */
+  loopbackOnly?: boolean;
 }
 
 export async function launchBrowser(options: BrowserOptions = {}) {
@@ -28,6 +31,7 @@ export async function launchBrowser(options: BrowserOptions = {}) {
     headless: options.headless ?? false,
     channel: options.channel,
     recordHar: harPath ? { path: harPath } : undefined,
+    ...(options.loopbackOnly && { proxy: { ...LOOPBACK_ONLY_PROXY } }),
     ...(options.handleSignals === false && { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false }),
   });
 

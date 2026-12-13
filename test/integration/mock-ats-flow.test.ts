@@ -1,0 +1,54 @@
+/**
+ * R32 in the regular suite: one mock ATS flow (Greenhouse) end to end through the CLI, so the engine's mock
+ * path is always tested; `npm run e2e:mock` runs all four. With the grant but a target that is not the mock,
+ * the dummy profile stays a dry run.
+ */
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { fakeMail, runFlow } from '../mock-ats/harness.ts';
+import { startMockAts, type MockAtsServer } from '../mock-ats/server.ts';
+
+const FAKE_ORCA = path.resolve('test/fixtures/orca/fake-orca-mail');
+let mock: MockAtsServer;
+let mailDir: string;
+let reportDir: string;
+beforeAll(async () => {
+  mailDir = await mkdtemp(path.join(tmpdir(), 'ja-mail-'));
+  reportDir = await mkdtemp(path.join(tmpdir(), 'ja-report-'));
+  process.env['FAKE_ORCA_DIR'] = mailDir;
+  mock = await startMockAts({ orca: FAKE_ORCA, mailbox: 'candidate@mock-mail.example' });
+});
+afterAll(async () => {
+  await mock.close();
+  delete process.env['FAKE_ORCA_DIR'];
+  await rm(mailDir, { recursive: true, force: true });
+  await rm(reportDir, { recursive: true, force: true });
+});
+
+it('greenhouse: questions, dummy answers, review, R17 confirmation, mailed code, one recorded submission', async () => {
+  const report = await runFlow(mock, 'greenhouse', { emailClient: fakeMail(FAKE_ORCA), reportDir });
+  expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);
+  expect(report.steps.at(-1)?.step).toBe('submitted');
+  expect(report.submissions).toBe(1);
+  expect(report.audit).toEqual(['submitted']);
+  expect(report.screenshots.at(-1)).toMatch(/-submitted\.png$/);
+  expect(mock.codesSent).toBe(1);
+}, 240_000);
+
+it('stays a dry run when the target is not the mock, even with the grant: review is reached, nothing is submitted', async () => {
+  const other = await startMockAts({ orca: FAKE_ORCA, mailbox: 'candidate@mock-mail.example' });
+  try {
+    // The page is served by another mock, whose origin this grant does not cover.
+    const report = await runFlow({ ...other, grant: mock.grant }, 'greenhouse', {
+      emailClient: fakeMail(FAKE_ORCA), reportDir, expectRefusal: true,
+    });
+    expect(report.steps.at(-1)).toMatchObject({ status: 'blocked', step: 'submit' });
+    expect(report.submissions).toBe(0);
+    expect(other.submissions).toEqual([]);
+    expect(report.audit).toEqual(['blocked']);
+  } finally {
+    await other.close();
+  }
+}, 240_000);

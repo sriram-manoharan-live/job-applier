@@ -16,6 +16,8 @@
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
+    "e2e:mock": "E2E_MOCK=1 vitest run --project e2e",
+    "e2e:mock:gmail": "E2E_MOCK=1 E2E_MOCK_GMAIL=1 vitest run --project e2e",
     "coverage": "vitest run --coverage",
     "pii-scan": "node --disable-warning=ExperimentalWarning bin/pii-scan.ts --tracked",
     "hooks:install": "git config core.hooksPath .githooks",

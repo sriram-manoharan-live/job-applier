@@ -1617,3 +1617,39 @@ describe("readVerificationCode", () => {
     })).toEqual({ kind: "ask-candidate" });
   });
 });
+
+describe("readVerificationCode with an exact subject (the mock ATS's entry, R32)", () => {
+  const subject = "[job-applier mock] Your verification code";
+  const mock = {
+    senders: [sender], subject, subjectTerms: ["job-applier mock"],
+    codePattern: /^Your job-applier mock verification code is: ([A-Z0-9]{6})$/,
+  };
+  const body = "Your job-applier mock verification code is: AB12CD";
+
+  it("narrows the search by the subject words and takes only mail with that exact subject", async () => {
+    const client = clientFor([
+      message(body, { ref: "gmail:msg:other", subject: "Re: [job-applier mock] Your verification code", receivedAt: "2026-12-09T12:00:05.000Z" }),
+      message(body, { ref: "gmail:msg:mock", subject: ` ${subject} ` }),
+    ]);
+    expect(await readVerificationCode(mock, trigger, { client, now: () => 0 })).toEqual({ kind: "code", code: "AB12CD" });
+    expect(client.search).toHaveBeenCalledWith(
+      { senders: [sender], since: trigger, subjectTerms: ["job-applier mock"] }, 5_000, expect.any(AbortSignal),
+    );
+  });
+
+  it("ignores the right wording under any other subject", async () => {
+    const client = clientFor([message(body, { subject: "Your verification code" })]);
+    expect(await readVerificationCode(mock, trigger, { client, pollWindowMs: 1 })).toEqual({ kind: "ask-candidate" });
+  });
+
+  it.each([
+    ["a subject with a control character", { subject: "a\nb" }],
+    ["a subject with surrounding spaces", { subject: " a " }],
+    ["an empty subject", { subject: "" }],
+    ["a search word that could escape the query", { subjectTerms: ['a") OR from:(x'] }],
+  ])("fails closed on %s", async (_name, change) => {
+    const client = clientFor([message(body, { subject })]);
+    expect(await readVerificationCode({ ...mock, ...change }, trigger, { client, pollWindowMs: 1 })).toEqual({ kind: "ask-candidate" });
+    expect(client.search).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,104 @@
+/**
+ * The drivers' shared `submitApplication` (R17, R32): it clicks submit only with the gate's token, then
+ * reads what the ATS shows: a confirmation, a verification-code step, an error, or nothing.
+ */
+import type { Page } from 'playwright';
+import { describe, expect, it, vi } from 'vitest';
+import { createSubmitAuthority } from '../../src/browser/authorization.ts';
+import { createActionGuard } from '../../src/browser/guard.ts';
+import { createSubmitter } from '../../src/drivers/submit.ts';
+import type { SubmitContext } from '../../src/types.ts';
+import { useFixtureBrowser } from '../support/browser.ts';
+import { useFixtureServer } from '../support/use-fixture-server.ts';
+
+const server = useFixtureServer();
+const { newPage } = useFixtureBrowser(server);
+
+/** A page whose Submit (and Verify) do what `script` says. */
+async function open(script: string, body = '<form><button type="submit" id="go">Submit application</button></form>'): Promise<Page> {
+  const page = await newPage();
+  await page.context().route(server().url('/apply.html'), (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><html><body>${body}<script>
+      const show = (html) => document.body.insertAdjacentHTML('beforeend', html);
+      document.addEventListener('submit', (event) => event.preventDefault());
+      ${script}
+    </script></body></html>`,
+  }));
+  await page.goto(server().url('/apply.html'));
+  return page;
+}
+
+function context(page: Page) {
+  const authority = createSubmitAuthority();
+  const guard = createActionGuard({ mode: 'live', logger: { warn: vi.fn() }, consumeAuthorization: authority.consume });
+  const issued: string[] = [];
+  const ctx = {
+    page, guard, authorize: async (target, operation = 'click') => {
+      issued.push(operation);
+      return authority.issue(target, operation);
+    },
+  } as SubmitContext;
+  return { ctx, issued, authorize: ctx.authorize };
+}
+
+const submitter = createSubmitter((root) => root.locator('#go'), { timeoutMs: 1_500, pollMs: 50 });
+const codeStep = `
+  document.getElementById('go').addEventListener('click', () => show(
+    '<label for="c">Verification code</label><input id="c"><button type="button" id="v">Verify</button>'));`;
+
+describe('the shared submitter', () => {
+  it('submits with the token and reads a confirmation', async () => {
+    const page = await open(`document.getElementById('go').addEventListener('click', () => show('<h1>Application submitted</h1>'));`);
+    const { ctx, issued } = context(page);
+    expect(await submitter(ctx)).toEqual({ kind: 'submitted' });
+    expect(issued).toEqual(['click']);
+  });
+
+  it('enters the code at a verification step, and reports a refused code', async () => {
+    const page = await open(`${codeStep}
+      document.addEventListener('click', (event) => {
+        if (event.target.id !== 'v') return;
+        show(document.getElementById('c').value === 'AB12CD' ? '<p>Thank you for applying</p>' : '<p role="alert">Wrong code</p>');
+      });`);
+    const { ctx, authorize } = context(page);
+    const result = await submitter(ctx);
+    if (result.kind !== 'verification') throw new Error(`expected a verification step, got ${result.kind}`);
+    expect(await result.enter('ZZZZZZ', authorize)).toEqual({ kind: 'failed', detail: 'The code was not accepted.' });
+    expect(await result.enter('AB12CD', authorize)).toEqual({ kind: 'submitted' });
+  });
+
+  it('reports a verification step that never answers, or that has no Verify button', async () => {
+    const silent = await open(codeStep);
+    const first = context(silent);
+    const result = await submitter(first.ctx);
+    if (result.kind !== 'verification') throw new Error('expected a verification step');
+    expect(await result.enter('AB12CD', first.authorize)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('nothing recognisable') });
+
+    const bare = await open(`document.getElementById('go').addEventListener('click', () => show('<label for="c">Security code</label><input id="c">'));`);
+    const second = context(bare);
+    const step = await submitter(second.ctx);
+    if (step.kind !== 'verification') throw new Error('expected a verification step');
+    expect(await step.enter('AB12CD', second.authorize)).toEqual({ kind: 'failed', detail: 'The verification step has no Verify button.' });
+  });
+
+  it('reports an error the page shows, and a page that shows nothing', async () => {
+    const rejected = await open(`document.getElementById('go').addEventListener('click', () => show('<p role="alert">Missing field</p>'));`);
+    expect(await submitter(context(rejected).ctx)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('showed an error') });
+    const silent = await open('');
+    expect(await submitter(context(silent).ctx)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('nothing recognisable') });
+  });
+
+  it('asks for no token when there is no submit button', async () => {
+    const page = await open('', '<p>Nothing to submit</p>');
+    const { ctx, issued } = context(page);
+    expect(await submitter(ctx)).toEqual({ kind: 'failed', detail: 'The submit button is not on the page.' });
+    expect(issued).toEqual([]);
+  });
+
+  it('works inside the application\'s own frame', async () => {
+    const page = await open(`document.getElementById('go').addEventListener('click', () => show('<h1>Application received</h1>'));`);
+    const { ctx } = context(page);
+    expect(await submitter({ ...ctx, frame: page.mainFrame() })).toEqual({ kind: 'submitted' });
+  });
+});

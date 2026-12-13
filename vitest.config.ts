@@ -21,6 +21,16 @@ export default defineConfig({
           hookTimeout: 60_000,
         },
       },
+      // R32: the four mock ATS flows end to end, only through `npm run e2e:mock` (the integration project
+      // runs one of them for coverage). Run alongside every other browser test, they would starve them.
+      ...(process.env['E2E_MOCK'] === '1' ? [{
+        test: {
+          name: 'e2e',
+          include: ['test/e2e/**/*.e2e.test.ts'],
+          testTimeout: 300_000,
+          hookTimeout: 60_000,
+        },
+      }] : []),
     ],
     coverage: {
       provider: 'v8',

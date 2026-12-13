@@ -20,6 +20,9 @@ const selectors = {
   toSignIn: byId('signInLink'),
   guest: { automationId: 'guestApplyButton', role: 'button', name: /apply (manually|as a? ?guest)|continue as guest/i },
   verifyNotice: byId('verifyEmailMessage'),
+  // A tenant that verifies by code shows it with the notice. Unverified ids (Q3), like the rest.
+  verificationCode: byId('verificationCode'),
+  verifyCode: { automationId: 'verifyCodeButton', role: 'button', name: /^\s*verify\s*$/i },
 } as const satisfies Record<string, Selector>;
 
 const marker = byId('signInContent');
@@ -64,7 +67,7 @@ type Answer = 'left' | 'notice' | 'error' | 'none';
  * Clicks a sign-in or sign-up button, then reads the page's answer: the step gone (for a while,
  * not one re-render), a verification notice, an error that was not showing before, or nothing in time.
  */
-async function submit(context: StepContext, button: Selector): Promise<Answer> {
+async function submit(context: StepContext, button: Selector, noticeAnswers = true): Promise<Answer> {
   const { root, fill, answerTimeoutMs } = context;
   await markErrorsSeen(root);
   await fill.guard(locate(root, button), { kind: 'click' });
@@ -78,7 +81,7 @@ async function submit(context: StepContext, button: Selector): Promise<Answer> {
       return seen === 'left';
     }
     goneSince = undefined;
-    if (await isVisible(context, selectors.verifyNotice)) seen = 'notice';
+    if (noticeAnswers && await isVisible(context, selectors.verifyNotice)) seen = 'notice';
     else if (await freshErrorShown(root)) seen = 'error';
     return seen !== 'none';
   });
@@ -154,6 +157,27 @@ async function createForm(context: StepContext, creating: boolean, password: str
 }
 
 /**
+ * A code the candidate's own mail delivered (R21): typed into the verification field and confirmed. The
+ * Verify button counts as account creation, so a dry run never presses it.
+ */
+async function enterCode(context: StepContext, fields: FieldStatus[], code: string): Promise<StepFill> {
+  const { root, fill, tenantHost } = context;
+  const typed = await fillText(fill, { key: 'account.verificationCode', input: shown(root, selectors.verificationCode), value: code });
+  if (typed.status !== 'filled') return blocked(verifyYourself(tenantHost));
+  let answer: Answer;
+  try {
+    answer = await submit(context, selectors.verifyCode, false);
+  } catch (error) {
+    if (error instanceof GuardStop) return refused(context);
+    throw error;
+  }
+  if (answer === 'left') return { fields: [...fields, typed], advanced: true };
+  return blocked(answer === 'error'
+    ? `${tenantHost} did not accept the verification code from your email. Enter it in the browser window, then run it again.`
+    : verifyYourself(tenantHost));
+}
+
+/**
  * Only after the candidate said yes. The password is saved before it is typed, so it is never lost;
  * it is removed again wherever the account was surely not created.
  */
@@ -203,6 +227,7 @@ async function createAccount(context: StepContext, creating: boolean, account: A
   }
   // Q5: a verification link is the candidate's to open; only who sent it and what it is about is shown.
   const found = await account.verificationEmail(since);
+  if (found.kind === 'code' && await isVisible(context, selectors.verificationCode)) return enterCode(context, fields, found.code);
   return blocked(found.kind === 'link'
     ? `The account on ${tenantHost} needs its email verified. Open the email from ${plain(found.sender)} with the ` +
       `subject "${plain(found.subject)}" and click its link yourself, then run it again.`

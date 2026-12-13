@@ -9,6 +9,7 @@ import { pageFill, walkApplication } from '../../engine/walker/dom.ts';
 import { goesForward } from '../../engine/walker/buttons.ts';
 import { isFinalPage, type PageSnapshot } from '../../engine/walker/identify.ts';
 import { fillBlock, scan, sections, type Block } from './form.ts';
+import { createSubmitter } from '../submit.ts';
 
 /** The submit button and the email-verification "send code" control are never clicked (R15). */
 export const dangerousActions: readonly ActionMatcher[] = [
@@ -125,6 +126,8 @@ const driver: AtsDriver = {
   steps,
   dangerousActions,
   verificationSenders,
+  // Only the submission gate calls this, with its one-time token (R17).
+  submitApplication: createSubmitter((root) => root.locator('form#application-form button[type=submit]')),
 };
 
 export default driver;

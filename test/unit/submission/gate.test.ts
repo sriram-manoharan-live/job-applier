@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   confirms, createSubmissionAuthority, expectedCompany, pidAlive, refusal, type Submission,
 } from '../../../src/submission/gate.ts';
+import { createMockAtsGrant, type MockAtsGrant } from '../../../src/browser/mock-ats.ts';
 import { stored, target } from './support.ts';
 
 const alive = () => true;
@@ -102,5 +103,33 @@ describe('createSubmissionAuthority', () => {
   it('gives each run its own authority', () => {
     const [first, second] = [createSubmissionAuthority(), createSubmissionAuthority()];
     expect(first.consume).not.toBe(second.consume);
+  });
+});
+
+describe('refusal on the loopback mock ATS (R32)', () => {
+  const grant = createMockAtsGrant(43_210, 'me@mail.example');
+  const onMock = stored({ target: { ...target, applyUrl: 'http://127.0.0.1:43210/job/4012/greenhouse/hosted.html' } });
+  const dummy = { profile: { dummy: true }, mode: 'dry-run' as const };
+
+  it('lets the dummy profile through the dummy and --live checks only for the mock\'s own application', () => {
+    expect(refusal(base({ ...dummy, state: onMock, mock: grant }))).toBeUndefined();
+    // Every other condition still holds.
+    expect(refusal(base({ ...dummy, state: onMock, mock: grant, confirmation: { company: 'x', jobId: '4012' } }))).toMatch(/do not match/);
+    expect(refusal(base({ ...dummy, state: onMock, mock: grant, isAlive: () => false }))).toMatch(/No review session is open/);
+  });
+
+  it.each([
+    ['a real posting', () => base({ ...dummy, mock: grant })],
+    ['another port', () => base({ ...dummy, mock: grant, state: stored({ target: { ...target, applyUrl: 'http://127.0.0.1:43211/x' } }) })],
+    ['a loopback name', () => base({ ...dummy, mock: grant, state: stored({ target: { ...target, applyUrl: 'http://localhost:43210/x' } }) })],
+    ['no grant', () => base({ ...dummy, state: onMock })],
+    ['a forged grant', () => base({ ...dummy, state: onMock, mock: Object.freeze({ port: 43_210, mailbox: 'me@mail.example' }) as MockAtsGrant })],
+    ['no stored application', () => base({ ...dummy, mock: grant, state: undefined })],
+  ])('still says a dummy profile never submits for %s', (_name, submission) => {
+    expect(refusal(submission())).toMatch(/dummy profile never submits/);
+  });
+
+  it('never lifts --live for a real profile, even on the mock', () => {
+    expect(refusal(base({ mode: 'dry-run', state: onMock, mock: grant }))).toMatch(/needs --live/);
   });
 });
