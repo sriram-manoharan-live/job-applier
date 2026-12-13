@@ -15,11 +15,8 @@ Evidence stays under `~/.job-applier/applications/<appId>/` (`screenshots/`, `st
 ## Challenge record (link 1)
 
 Link 1 was stopped by the challenge detector with exit 20. It was not retried and nothing was done to get past it.
-Before the detector fired, the resume field logged `mismatch` (upload not verified). The screenshot shows a file
-chip on an ordinary Ashby form and no visible challenge. The selector that fired is in `src/browser/challenge.ts`
-(`iframe[title*="recaptcha" i], iframe[src*="/recaptcha/"], .g-recaptcha`), with no visibility check, and Ashby
-loads an invisible reCAPTCHA on its normal form. Whether to
-narrow the detector is a decision for a person, so it is a follow-up ticket. The detector was not changed here.
+Diagnosis (suspected false positive on an invisible badge, resume upload not verified) and the open question about
+the detector are in SRI-93. The detector was not changed here.
 
 ## Safety evidence (no submit, create-account or verification action)
 
@@ -47,10 +44,12 @@ The grep is supporting evidence only. Three stronger facts:
 - Link 3: Greenhouse driver does not recognise the `job-boards.greenhouse.io` page. Follow-up: SRI-95.
 - Links 5 and 6: both Workday postings return "The page you are looking for doesn't exist". The Workday account
   gate cannot be checked live until the author supplies live Workday links. Follow-up: SRI-96.
-- `apply capture` was not run for links 2 and 3. Both fail before any field is filled, which means the driver
-  needs to recognise the page itself, not a selector tweak. That is beyond the small-drift threshold (plan
-  decision 4), so the work went to SRI-94 and SRI-95 and no selector maps or fixtures changed here.
-- The Ashby resume `mismatch` (upload not verified) is recorded under SRI-93 with the detector question.
+- `apply capture --once` (dummy profile) was run for links 2 and 3 after the adversarial review. Snapshots are
+  local under `~/.job-applier/captures/`, not committed. Both pages do contain the application form, inside an
+  iframe (Jobvite: 26 inputs, Greenhouse: 14 inputs), while the drivers report no fields or an unrecognised form.
+  The gap is frame discovery, not a selector tweak, so it is beyond the small-drift threshold (plan decision 4).
+  The work stays with SRI-94 and SRI-95 and no selector maps or fixtures changed here.
+- The Ashby resume `mismatch` (upload not verified) is recorded under SRI-93.
 
 ## Acceptance criteria status
 

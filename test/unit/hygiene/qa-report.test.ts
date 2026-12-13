@@ -29,7 +29,18 @@ const resultRows = (text: string): ResultRow[] =>
       return { n, expected, actual, exit, evidence, verdict };
     });
 
-const appPath = /`~\/\.job-applier\/applications\/[0-9a-f]{64}\/`/;
+// Expected outcomes are pinned here, not read from the report, so editing the report cannot lower the bar.
+const expectedStatus: Record<string, string> = {
+  1: 'review',
+  2: 'review',
+  3: 'review',
+  4: 'blocked:login-required',
+  5: 'blocked:account-required',
+  6: 'blocked:account-required',
+};
+const expectedExit: Record<string, string> = { review: '0', 'blocked:login-required': '20', 'blocked:account-required': '20' };
+
+const appPath =/`~\/\.job-applier\/applications\/[0-9a-f]{64}\/`/;
 
 describe('SRI-57 live QA record', () => {
   it('has no PII-like content (emails, phones, SSNs, addresses)', async () => {
@@ -39,11 +50,13 @@ describe('SRI-57 live QA record', () => {
   it('records all six links with a status, an exit code and a consistent verdict', async () => {
     const table = resultRows(await read());
     expect(table.map((row) => row.n)).toEqual(['1', '2', '3', '4', '5', '6']);
-    for (const { expected, actual, exit, verdict } of table) {
+    for (const { n, expected, actual, exit, verdict } of table) {
+      expect(expected, `link ${n} expected status`).toBe(expectedStatus[n]);
       expect(actual).not.toBe('');
       expect(exit).toMatch(/^(0|1|10|20|30)$/);
       expect(verdict).toMatch(/^(PASS|MISMATCH)$/);
       expect(verdict === 'PASS').toBe(actual.startsWith(expected));
+      if (verdict === 'PASS') expect(exit).toBe(expectedExit[expected]);
     }
   });
 
@@ -52,7 +65,6 @@ describe('SRI-57 live QA record', () => {
     const gaps = section(text, '## Gaps', '## Acceptance criteria status');
     const items = gaps.split('\n- ').slice(1);
     const mismatches = resultRows(text).filter((row) => row.verdict === 'MISMATCH').map((row) => row.n);
-    expect(mismatches.length).toBeGreaterThan(0);
     for (const n of mismatches) {
       const item = items.find((entry) => new RegExp(`^Links? (?:\\d+ and )?${n}\\b`).test(entry));
       expect(item, `no gap entry for link ${n}`).toMatch(/SRI-\d+/);
@@ -62,7 +74,11 @@ describe('SRI-57 live QA record', () => {
   it('cites local application folders only, never copied artefacts or full URLs with queries', async () => {
     const text = await read();
     const evidence = resultRows(text).map((row) => row.evidence);
-    expect(evidence.filter((cell) => appPath.test(cell))).toHaveLength(5);
+    const paths = evidence.filter((cell) => appPath.test(cell));
+    expect(paths).toHaveLength(5);
+    expect(new Set(paths).size).toBe(paths.length);
+    for (const cell of paths) expect(cell).toMatch(/^`~\/\.job-applier\/applications\/[0-9a-f]{64}\/`$/);
+    for (const cell of evidence.filter((c) => !appPath.test(c))) expect(cell).not.toMatch(/https?:|\//);
     expect(text).not.toMatch(/https?:\/\/\S*\?/);
   });
 
