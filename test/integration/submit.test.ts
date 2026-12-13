@@ -9,7 +9,7 @@ import { launchBrowser } from '../../src/browser/launcher.ts';
 import { commandRegistry } from '../../src/cli/commands/index.ts';
 import { createRunCommand } from '../../src/cli/commands/run.ts';
 import { main } from '../../src/cli/main.ts';
-import { createOrcaGmailClient } from '../../src/email/index.ts';
+import { createGmailProvider, createOrcaGmailClient } from '../../src/email/index.ts';
 import type { EngineDeps } from '../../src/engine/run.ts';
 import { applicationId } from '../../src/state/index.ts';
 import { socketPath } from '../../src/submission/channel.ts';
@@ -19,7 +19,9 @@ import { syntheticProfile } from '../unit/profile/fixture.ts';
 import { useFixtureServer } from '../support/use-fixture-server.ts';
 
 const server = useFixtureServer();
-const orca = (name: string) => createOrcaGmailClient(path.resolve('test/fixtures/orca', name));
+/** The Gmail provider over a fake Orca, its wall clock at the synthetic trigger. */
+const orca = (name: string) => async () =>
+  createGmailProvider(createOrcaGmailClient(path.resolve('test/fixtures/orca', name)), () => Date.parse('2026-12-09T11:59:00.000Z'));
 const target = (): AtsTarget => ({
   ats: 'greenhouse', boardToken: 'acme', jobId: '1', applyUrl: `${server().origin}/generic/submit.html`,
 });
@@ -205,6 +207,17 @@ describe('a real profile', () => {
     const held = await holding({ behavior: 'no-code-config' });
     const asked = await applySubmit(...confirm());
     expect(asked.code).toBe(10);
+    expect(codes).toEqual([]);
+    expect(await held.close()).toBe(0);
+  });
+
+  it('asks the candidate for the code, without polling, when the mail provider cannot be set up', async () => {
+    const emailClient = vi.fn(async () => { throw new Error('config.json is invalid at mail.provider'); });
+    const held = await holding({ behavior: 'verification', engine: { emailClient } });
+    const asked = await applySubmit(...confirm());
+    expect(emailClient).toHaveBeenCalledOnce();
+    expect(asked.code).toBe(10);
+    expect(asked.result).toMatchObject({ status: 'needs-input', step: 'verification' });
     expect(codes).toEqual([]);
     expect(await held.close()).toBe(0);
   });

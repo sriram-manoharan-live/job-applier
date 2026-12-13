@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
 import { createOrcaGmailClient, OrcaReadError } from "../../../src/email/orca.ts";
+import { createGmailProvider } from "../../../src/email/gmail.ts";
+import type { MailProvider } from "../../../src/email/provider.ts";
 import { execFile } from "node:child_process";
 import {
   readVerificationCode,
-  type OrcaGmailClient,
   type OrcaMessage,
 } from "../../../src/email/index.ts";
 
@@ -15,6 +16,8 @@ const config = {
   linkPattern: /^Continue here: https:\/\/ats\.example\/verify\?token=[A-Za-z0-9]+$/,
 };
 const trigger = Date.parse("2026-12-09T11:59:00.000Z");
+/** The Gmail provider over an Orca client, with the wall clock at the trigger. */
+const gmail = (orca: Parameters<typeof createGmailProvider>[0]) => createGmailProvider(orca, () => trigger);
 const message = (body: string, overrides: Partial<OrcaMessage> = {}): OrcaMessage => ({
   ref: "gmail:msg:synthetic-1",
   sender,
@@ -24,7 +27,8 @@ const message = (body: string, overrides: Partial<OrcaMessage> = {}): OrcaMessag
   authenticatedSender: sender,
   ...overrides,
 });
-const clientFor = (items: readonly OrcaMessage[]): OrcaGmailClient => ({
+const clientFor = (items: readonly OrcaMessage[]): MailProvider => ({
+  id: "gmail",
   search: vi.fn(async () => items.map((item) => item.ref)),
   read: vi.fn(async (ref) => {
     const item = items.find((candidate) => candidate.ref === ref);
@@ -41,7 +45,7 @@ describe("readVerificationCode", () => {
     });
     expect(result).toEqual({ kind: "code", code: "482691" });
     expect(client.search).toHaveBeenCalledWith(
-      "from:(verify@ats.example) newer_than:1d",
+      { senders: ["verify@ats.example"], since: trigger },
       5_000,
       expect.any(AbortSignal),
     );
@@ -69,7 +73,8 @@ describe("readVerificationCode", () => {
     const recent = message("Your verification code is: 482691", {
       ref: "gmail:thread:multi",
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:multi"]),
       read: vi.fn(async () => [old, recent]),
     };
@@ -86,7 +91,8 @@ describe("readVerificationCode", () => {
     const later = message("Your verification code is: 222222", {
       ref: "gmail:thread:resend", receivedAt: "2026-12-09T12:00:02.000Z",
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:resend"]),
       read: vi.fn(async () => [later, earlier]),
     };
@@ -100,7 +106,8 @@ describe("readVerificationCode", () => {
     const earlier = message("Your verification code is: 111111", {
       ref: "earlier-thread", receivedAt: "2026-12-09T12:00:01.000Z",
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["later-thread", "earlier-thread"]),
       read: vi.fn(async (ref) => {
         if (ref === "later-thread") await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
@@ -114,7 +121,8 @@ describe("readVerificationCode", () => {
   it("returns the newest code found when the window expires with refs still queued", async () => {
     let current = 0;
     const refs = Array.from({ length: 6 }, (_, index) => `queued-${index}`);
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => refs),
       read: vi.fn(async (ref) => {
         if (ref === "queued-4") current = 100;
@@ -281,7 +289,8 @@ describe("readVerificationCode", () => {
 
   it("returns a verified link when stalled code reads last until the deadline", async () => {
     const refs = ["gmail:msg:link", ...Array.from({ length: 8 }, (_, index) => `blocked-${index}`)];
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => refs),
       read: vi.fn(async (ref) => {
         if (ref === "gmail:msg:link") return [message("Continue here:", {
@@ -305,7 +314,8 @@ describe("readVerificationCode", () => {
       ref: "gmail:msg:link-permanent-failure", subject: "Your verification link", subjectIsExact: true,
       links: [{ text: "Continue here:", url: "https://ats.example/verify?token=secret" }],
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => [link.ref, "unreadable-code-ref"]),
       read: vi.fn(async (ref) => {
         if (ref === link.ref) return [link];
@@ -327,7 +337,8 @@ describe("readVerificationCode", () => {
   it("recovers a verification thread after three transient read failures", async () => {
     let current = 0;
     let attempts = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["recovered-thread"]),
       read: vi.fn(async (ref) => {
         attempts += 1;
@@ -383,7 +394,8 @@ describe("readVerificationCode", () => {
       authenticatedSender: "spoof@ats.example",
       links: [{ text: "Continue here:", url: "https://ats.example/verify?token=secret" }],
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => [ref]),
       read: vi.fn(async () => [++reads === 1 ? initial : conflicting]),
     };
@@ -411,7 +423,7 @@ describe("readVerificationCode", () => {
   });
 
   it("reads a verification code through the actual Orca adapter and fake executable", async () => {
-    const client = createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca"));
+    const client = gmail(createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca")));
     const scope = client.createReadScope?.() ?? client;
     vi.spyOn(client, "createReadScope").mockReturnValue(scope);
     const clearReadState = vi.spyOn(scope, "clearReadState");
@@ -430,7 +442,7 @@ describe("readVerificationCode", () => {
   });
 
   it("rejects sender, stale, and injected mail through the fake Orca executable", async () => {
-    const client = createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca-rejections"));
+    const client = gmail(createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca-rejections")));
     const scope = client.createReadScope?.() ?? client;
     vi.spyOn(client, "createReadScope").mockReturnValue(scope);
     const read = vi.spyOn(scope, "read");
@@ -448,7 +460,7 @@ describe("readVerificationCode", () => {
   });
 
   it("gets a link subject from the message-scoped Orca JSON response", async () => {
-    const client = createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca-link"));
+    const client = gmail(createOrcaGmailClient(resolve("test/fixtures/orca/fake-orca-link")));
     expect(await readVerificationCode(config, trigger, { client })).toEqual({
       kind: "link", sender, subject: "Message-specific subject",
     });
@@ -466,7 +478,7 @@ describe("readVerificationCode", () => {
       callback(null, outputs.shift() ?? "{}");
     }) as unknown as typeof execFile;
     expect(await readVerificationCode(config, trigger, {
-      client: createOrcaGmailClient("fake-orca", fakeExec),
+      client: gmail(createOrcaGmailClient("fake-orca", fakeExec)),
     })).toEqual({ kind: "code", code: "482691" });
   });
 
@@ -487,7 +499,7 @@ describe("readVerificationCode", () => {
       }
     }) as unknown as typeof execFile;
     expect(await readVerificationCode(config, trigger, {
-      client: createOrcaGmailClient("fake-orca", fakeExec),
+      client: gmail(createOrcaGmailClient("fake-orca", fakeExec)),
     })).toEqual({ kind: "code", code: "482691" });
     expect(readCalls).toBe(2);
   });
@@ -506,7 +518,7 @@ describe("readVerificationCode", () => {
       }
     }) as unknown as typeof execFile;
     expect(await readVerificationCode(config, trigger, {
-      client: createOrcaGmailClient("fake-orca", fakeExec),
+      client: gmail(createOrcaGmailClient("fake-orca", fakeExec)),
       pollWindowMs: 200,
       readTimeoutMs: 100,
     })).toEqual({ kind: "code", code: "482691" });
@@ -515,7 +527,8 @@ describe("readVerificationCode", () => {
   it("retries an incomplete Orca read and finds a code on a later page", async () => {
     let current = 0;
     let reads = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:paged-retry"]),
       read: vi.fn(async () => {
         reads += 1;
@@ -537,7 +550,8 @@ describe("readVerificationCode", () => {
 
   it("returns at the deadline and aborts a client that never settles", async () => {
     let capturedSignal: AbortSignal | undefined;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn((_query, _timeout, signal) => {
         capturedSignal = signal;
         return new Promise<readonly string[]>(() => {});
@@ -555,7 +569,8 @@ describe("readVerificationCode", () => {
 
   it("returns ask-candidate when a read never settles", async () => {
     let readSignal: AbortSignal | undefined;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:msg:pending"]),
       read: vi.fn((_ref, _timeout, signal) => {
         readSignal = signal;
@@ -570,7 +585,8 @@ describe("readVerificationCode", () => {
   });
 
   it("checks later refs after an independently capped thread read", async () => {
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["slow-thread", "code-thread"]),
       read: vi.fn((ref) => ref === "slow-thread"
         ? new Promise<readonly OrcaMessage[]>(() => {})
@@ -584,8 +600,9 @@ describe("readVerificationCode", () => {
   });
 
   it("checks a later sender after the first sender's thread stalls", async () => {
-    const client: OrcaGmailClient = {
-      search: vi.fn(async (query) => query.includes("backup@ats.example")
+    const client: MailProvider = {
+      id: "gmail",
+      search: vi.fn(async (query) => query.senders.includes("backup@ats.example")
         ? ["backup-code"]
         : ["slow-thread", "later-first-sender-thread"]),
       read: vi.fn((ref) => ref === "slow-thread"
@@ -603,9 +620,10 @@ describe("readVerificationCode", () => {
 
   it("reserves an equal portion of the poll window for each sender search", async () => {
     let current = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async (query, timeoutMs = 0) => {
-        if (query.includes("verify@ats.example")) {
+        if (query.senders.includes("verify@ats.example")) {
           current += timeoutMs;
           return [];
         }
@@ -618,13 +636,14 @@ describe("readVerificationCode", () => {
     expect(await readVerificationCode({ ...config, senders: [sender, "backup@ats.example"] }, trigger, {
       client, now: () => current, pollWindowMs: 100,
     })).toEqual({ kind: "code", code: "482691" });
-    expect(client.search).toHaveBeenNthCalledWith(1, `from:(${sender}) newer_than:1d`, 50, expect.any(AbortSignal));
-    expect(client.search).toHaveBeenNthCalledWith(2, "from:(backup@ats.example) newer_than:1d", 50, expect.any(AbortSignal));
+    expect(client.search).toHaveBeenNthCalledWith(1, { senders: [sender], since: trigger }, 50, expect.any(AbortSignal));
+    expect(client.search).toHaveBeenNthCalledWith(2, { senders: ["backup@ats.example"], since: trigger }, 50, expect.any(AbortSignal));
   });
 
   it("skips a sparse ref list returned by a malformed client", async () => {
     let current = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["", undefined] as unknown as readonly string[]),
       read: vi.fn(async () => []),
     };
@@ -640,7 +659,8 @@ describe("readVerificationCode", () => {
 
   it("reaches a code beyond the first ten refs during a bounded polling window", async () => {
     const refs = Array.from({ length: 15 }, (_, index) => `thread-${index}`);
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => refs),
       read: vi.fn(async (ref) => ref === "thread-10"
         ? [message("Your verification code is: 482691", { ref })]
@@ -657,7 +677,8 @@ describe("readVerificationCode", () => {
     const refs = Array.from({ length: 40 }, (_, index) => `default-${index}`);
     let current = 0;
     const search = vi.fn(async () => refs);
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search,
       read: vi.fn(async (ref) => ref === "default-31"
         ? [message("Your verification code is: 482691", { ref })]
@@ -675,7 +696,8 @@ describe("readVerificationCode", () => {
     let searches = 0;
     const oldRefs = Array.from({ length: 40 }, (_, index) => `old-${index}`);
     const reads: string[] = [];
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => {
         searches += 1;
         return searches < 3 ? oldRefs : ["new-head", ...oldRefs];
@@ -693,7 +715,8 @@ describe("readVerificationCode", () => {
   it("retries a transiently failed ref before draining the remaining backlog", async () => {
     let attempts = 0;
     const refs = ["head", "ref-1", "code-ref", "ref-3", "ref-4"];
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => refs),
       read: vi.fn(async (ref) => {
         if (ref !== "code-ref") return [];
@@ -709,7 +732,8 @@ describe("readVerificationCode", () => {
   it("does not duplicate a failed head ref in the retry batch", async () => {
     let current = 0;
     let attempts = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["head"]),
       read: vi.fn(async () => {
         attempts += 1;
@@ -730,7 +754,8 @@ describe("readVerificationCode", () => {
   it("reserves a read slot for new refs when earlier refs keep failing", async () => {
     const blocked = new Set(["head", "failure-1", "failure-2", "failure-3"]);
     const refs = [...blocked, "code-ref"];
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => refs),
       read: vi.fn(async (ref) => {
         if (blocked.has(ref)) throw new Error("permanent read failure");
@@ -744,7 +769,8 @@ describe("readVerificationCode", () => {
     let current = 0;
     const failed = new Set(["failure-1", "failure-2", "failure-3", "failure-4", "failure-5", "failure-6"]);
     const refs = ["head", ...failed, "unvisited-1", "unvisited-2", "unvisited-3"];
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => refs),
       read: vi.fn(async (ref) => {
         if (failed.has(ref)) throw new Error("permanent read failure");
@@ -767,7 +793,8 @@ describe("readVerificationCode", () => {
     let recoveryAttempts = 0;
     const permanent = new Set(["failure-1", "failure-2", "failure-3", "failure-4", "failure-5", "failure-6"]);
     const refs = ["head", ...permanent, "recover"];
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => refs),
       read: vi.fn(async (ref) => {
         if (permanent.has(ref)) throw new Error("permanent read failure");
@@ -789,7 +816,8 @@ describe("readVerificationCode", () => {
 
   it("reads queued codes before returning an exact-subject link", async () => {
     const refs = ["link-ref", "other-1", "other-2", "other-3", "code-ref"];
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => refs),
       read: vi.fn(async (ref) => {
         if (ref === "link-ref") return [message("Continue here: https://ats.example/verify?token=synthetic", {
@@ -809,7 +837,8 @@ describe("readVerificationCode", () => {
       ref: "gmail:msg:link-pending-code", subject: "Your verification link", subjectIsExact: true,
       links: [{ text: "Continue here:", url: "https://ats.example/verify?token=secret" }],
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => [link.ref, "code-ref"]),
       read: vi.fn(async (ref) => {
         if (ref === link.ref) return [link];
@@ -834,7 +863,8 @@ describe("readVerificationCode", () => {
     const link = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:link", subjectIsExact: false,
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => refs),
       read: vi.fn(async (ref) => {
         if (ref === "link-thread") return [link];
@@ -848,7 +878,8 @@ describe("readVerificationCode", () => {
 
   it("checks a newly inserted head ref on the next poll", async () => {
     let searches = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => {
         searches += 1;
         return searches === 1 ? ["old-head", "older"] : ["new-head", "old-head", "older"];
@@ -868,7 +899,8 @@ describe("readVerificationCode", () => {
   it("re-reads a known ref so later mail in that thread is found", async () => {
     let reads = 0;
     let current = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:updated"]),
       read: vi.fn(async () => ++reads === 1 ? [] : [message("Your verification code is: 482691")]),
     };
@@ -885,7 +917,8 @@ describe("readVerificationCode", () => {
   it("revisits non-head known threads fairly", async () => {
     let nonHeadReads = 0;
     let current = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["head-thread", "non-head-thread"]),
       read: vi.fn(async (ref) => {
         if (ref === "non-head-thread" && ++nonHeadReads > 1) {
@@ -905,7 +938,8 @@ describe("readVerificationCode", () => {
   });
 
   it("processes refs already collected when a later search page is slow", async () => {
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => new Promise<readonly string[]>((resolve) => {
         setTimeout(() => resolve(["first-page-match"]), 20);
       })),
@@ -922,7 +956,8 @@ describe("readVerificationCode", () => {
     let current = 0;
     let searches = 0;
     const refs = ["head", ...Array.from({ length: 10 }, (_, index) => `ref-${index + 1}`), "code-ref"];
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => {
         searches += 1;
         if (searches > 1) throw new Error("search unavailable");
@@ -946,7 +981,8 @@ describe("readVerificationCode", () => {
     let current = 0;
     let searches = 0;
     let attempts = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => {
         searches += 1;
         return searches === 1 ? ["known-flaky-ref"] : [];
@@ -992,6 +1028,7 @@ describe("readVerificationCode", () => {
     });
     expect(await readVerificationCode(config, trigger, {
       client: {
+        id: "gmail",
         search: vi.fn(async () => ["gmail:thread:shared"]),
         read: vi.fn(async () => [older, match]),
       },
@@ -1003,7 +1040,8 @@ describe("readVerificationCode", () => {
       ref: "gmail:msg:123", subjectIsExact: false, subject: "Thread subject",
     });
     const exactMessage = { ...threadMessage, subject: "Message subject", subjectIsExact: undefined };
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:456"]),
       read: vi.fn(async (ref) => ref === "gmail:thread:456" ? [threadMessage] : [exactMessage]),
     };
@@ -1019,7 +1057,8 @@ describe("readVerificationCode", () => {
     const candidate = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:late", subjectIsExact: false,
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:late"]),
       read: vi.fn(async () => [candidate]),
     };
@@ -1036,7 +1075,8 @@ describe("readVerificationCode", () => {
       ref: "gmail:msg:late", subjectIsExact: false,
     });
     const exact = { ...candidate, subject: "Late subject", subjectIsExact: undefined };
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:late"]),
       read: vi.fn(async (ref) => ref === "gmail:thread:late" ? [candidate] : [exact]),
     };
@@ -1052,7 +1092,8 @@ describe("readVerificationCode", () => {
     const link = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:link", subjectIsExact: false,
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["link-thread", "other-1", "other-2", "other-3", "code-thread"]),
       read: vi.fn((ref) => {
         if (ref === "link-thread") return Promise.resolve([link]);
@@ -1081,7 +1122,8 @@ describe("readVerificationCode", () => {
     const second = message("Continue here: https://ats.example/verify?token=two", {
       ref: "gmail:msg:second", subjectIsExact: false,
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:links"]),
       read: vi.fn(async (ref) => {
         if (ref === "gmail:thread:links") return [first, second];
@@ -1101,7 +1143,8 @@ describe("readVerificationCode", () => {
 
   it("returns a fast code without waiting for a stalled sibling read", async () => {
     let slowSignal: AbortSignal | undefined;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["slow", "code"]),
       read: vi.fn((ref, _timeout, signal) => {
         if (ref === "slow") {
@@ -1126,7 +1169,8 @@ describe("readVerificationCode", () => {
     const second = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:second", subject: "Exact second subject",
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:links"]),
       read: vi.fn(async () => [first, second]),
     };
@@ -1145,6 +1189,7 @@ describe("readVerificationCode", () => {
     });
     expect(await readVerificationCode(config, trigger, {
       client: {
+        id: "gmail",
         search: vi.fn(async () => ["gmail:thread:links"]),
         read: vi.fn(async () => [first, second]),
       },
@@ -1163,7 +1208,7 @@ describe("readVerificationCode", () => {
       callback(null, outputs.shift() ?? "{}");
     }) as unknown as typeof execFile;
     expect(await readVerificationCode(config, trigger, {
-      client: createOrcaGmailClient("fake-orca", fakeExec),
+      client: gmail(createOrcaGmailClient("fake-orca", fakeExec)),
     })).toEqual({ kind: "link", sender, subject: "Exact message subject" });
   });
 
@@ -1174,7 +1219,8 @@ describe("readVerificationCode", () => {
       ref: "gmail:msg:123", subjectIsExact: false,
     });
     const exactMessage = { ...threadMessage, subject: "Message subject", subjectIsExact: undefined };
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:456"]),
       read: vi.fn(async (ref) => {
         if (ref === "gmail:thread:456") return [threadMessage];
@@ -1199,6 +1245,7 @@ describe("readVerificationCode", () => {
     });
     expect(await readVerificationCode(config, trigger, {
       client: {
+        id: "gmail",
         search: vi.fn(async () => ["gmail:thread:456"]),
         read: vi.fn(async () => [threadMessage]),
       },
@@ -1212,7 +1259,8 @@ describe("readVerificationCode", () => {
     const threadMessage = message("Continue here: https://ats.example/verify?token=synthetic", {
       ref: "gmail:msg:123", subjectIsExact: false,
     });
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["gmail:thread:456"]),
       read: vi.fn(async (ref) => {
         if (ref === "gmail:thread:456") return [threadMessage];
@@ -1279,7 +1327,8 @@ describe("readVerificationCode", () => {
 
   it("reserves a final poll window for mail arriving near the deadline", async () => {
     let current = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => current >= 175_000 ? ["late-code"] : []),
       read: vi.fn(async () => [message("Your verification code is: 482691", { ref: "late-code" })]),
     };
@@ -1352,7 +1401,8 @@ describe("readVerificationCode", () => {
     const secretBody = "PRIVATE-BODY-CONTENT";
     const stderr = vi.spyOn(process.stderr, "write");
     const stdout = vi.spyOn(process.stdout, "write");
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi
         .fn()
         .mockRejectedValueOnce(new Error(secretBody))
@@ -1413,7 +1463,8 @@ describe("readVerificationCode", () => {
   });
 
   it("ignores unreadable, malformed-date and irrelevant messages", async () => {
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["missing", "bad-date", "no-code"]),
       read: vi.fn(async (ref) => {
         if (ref === "missing") return [];
@@ -1437,7 +1488,8 @@ describe("readVerificationCode", () => {
   it("accepts a Date trigger and stops when a poll reaches the deadline", async () => {
     const triggerDate = new Date(trigger);
     let current = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => {
         current = 10;
         return [];
@@ -1454,7 +1506,8 @@ describe("readVerificationCode", () => {
 
   it("stops reading refs as soon as a read passes the poll deadline", async () => {
     let current = 0;
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["first", "second"]),
       read: vi.fn(async (ref) => {
         current = 10;
@@ -1471,7 +1524,8 @@ describe("readVerificationCode", () => {
   });
 
   it("bounds each Orca call by the remaining poll window", async () => {
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async (_query, timeoutMs) => {
         expect(timeoutMs).toBe(50);
         return ["message"];
@@ -1497,7 +1551,8 @@ describe("readVerificationCode", () => {
       messages: readonly OrcaMessage[],
     ) => {
       let index = 0;
-      const client: OrcaGmailClient = {
+      const client: MailProvider = {
+        id: "gmail",
         search: vi.fn(async () => refs),
         read: vi.fn(async () => messages),
       };

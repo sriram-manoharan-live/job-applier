@@ -6,10 +6,10 @@ import {
   isSafeEmailPattern,
   isVerificationCodePattern,
 } from "./reader.ts";
+import { SAFE_SENDER } from "./provider.ts";
 
 export type VerificationEmailPolicies = Readonly<Record<string, VerificationEmailConfig>>;
 
-const SAFE_SENDER = /^[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$/;
 
 /** Parse deployment-provided JSON policies; no sender is trusted unless explicitly configured. */
 export function parseVerificationEmailPolicies(serialized: string): VerificationEmailPolicies {

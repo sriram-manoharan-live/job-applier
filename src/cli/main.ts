@@ -7,12 +7,13 @@ import { formatVersion } from '../version.ts';
 import { startHome } from '../home/startup.ts';
 import { commandRegistry } from './commands/index.ts';
 import { parseOlderThan } from './commands/prune.ts';
+import { validMailArgs } from './commands/mail.ts';
 import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from './commands/types.ts';
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
-const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune']);
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n  mail status            Show which mailbox verification codes are read from\n  mail connect gmail|outlook  Read codes from Gmail (Orca) or Outlook (device-code sign-in, read-only)\n\nOptions: --profile <path> --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
+const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'mail']);
 const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture']);
 
 export interface MainDependencies {
@@ -71,6 +72,7 @@ function validateCommand(
   if (name === 'capture' && !/^https?:\/\//i.test(args[0]!))
     throw new Error('capture requires exactly one http(s) URL');
   if (name === 'status' && args.length > 1) throw new Error('status accepts at most one appId');
+  if (name === 'mail' && !validMailArgs(args)) throw new Error('mail requires `status` or `connect gmail|outlook`');
   if (name === 'prune') {
     if (args.length) throw new Error('prune does not accept positional arguments');
     if (parseOlderThan(olderThan) === undefined)
@@ -92,6 +94,7 @@ function resultFor(outcome: CommandOutcome, mode: CommandContext['mode']): CliRe
   if (outcome.applications !== undefined) result.applications = outcome.applications;
   if (outcome.application !== undefined) result.application = outcome.application;
   if (outcome.pruned !== undefined) result.pruned = outcome.pruned;
+  if (outcome.mail !== undefined) result.mail = outcome.mail;
   return result;
 }
 

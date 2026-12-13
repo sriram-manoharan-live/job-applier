@@ -5,7 +5,7 @@ import {
   readVerificationCodeFor,
   readVerificationCodeForConfiguredPair,
 } from "../../../src/email/policy.ts";
-import type { OrcaGmailClient } from "../../../src/email/orca.ts";
+import type { MailProvider } from "../../../src/email/provider.ts";
 
 const policy = {
   senders: ["verify@ats.example"],
@@ -15,7 +15,8 @@ const trigger = Date.parse("2026-12-09T11:59:00Z");
 
 describe("readVerificationCodeFor", () => {
   it("returns ask-candidate for an unconfigured ATS/employer pair without searching", async () => {
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => []),
       read: vi.fn(async () => []),
     };
@@ -24,7 +25,8 @@ describe("readVerificationCodeFor", () => {
   });
 
   it("resolves policy pairs without case sensitivity and delegates polling", async () => {
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["message"]),
       read: vi.fn(async () => [{
         ref: "message", sender: "verify@ats.example", authenticatedSender: "verify@ats.example",
@@ -32,7 +34,7 @@ describe("readVerificationCodeFor", () => {
       }]),
     };
     expect(await readVerificationCodeFor("Ashby", "Example Co", { "ashby:example co": policy }, trigger, { client })).toEqual({ kind: "code", code: "123456" });
-    expect(client.search).toHaveBeenCalledWith("from:(verify@ats.example) newer_than:1d", 5_000, expect.any(AbortSignal));
+    expect(client.search).toHaveBeenCalledWith({ senders: ["verify@ats.example"], since: expect.any(Number) }, 5_000, expect.any(AbortSignal));
   });
 
   it("loads validated configured policies and leaves unknown pairs fail-closed", async () => {
@@ -43,7 +45,8 @@ describe("readVerificationCodeFor", () => {
         linkPattern: "^Continue here: https://ats\\.example/verify$",
       },
     }));
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["message"]),
       read: vi.fn(async () => [{
         ref: "message", sender: "verify@ats.example", authenticatedSender: "verify@ats.example",
@@ -78,7 +81,8 @@ describe("readVerificationCodeFor", () => {
         },
       }),
     };
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["message"]),
       read: vi.fn(async () => [{
         ref: "message", sender: "verify@ats.example", authenticatedSender: "verify@ats.example",
@@ -95,7 +99,8 @@ describe("readVerificationCodeFor", () => {
   });
 
   it("fails closed on malformed deployment policy without searching", async () => {
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["must-not-search"]),
       read: vi.fn(async () => []),
     };
@@ -106,7 +111,8 @@ describe("readVerificationCodeFor", () => {
   });
 
   it("supports a configured code-only policy alongside link-enabled policies", async () => {
-    const client: OrcaGmailClient = {
+    const client: MailProvider = {
+      id: "gmail",
       search: vi.fn(async () => ["message"]),
       read: vi.fn(async () => [{
         ref: "message", sender: "verify@ats.example", authenticatedSender: "verify@ats.example",

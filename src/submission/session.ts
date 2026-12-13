@@ -3,7 +3,7 @@ import type { SubmitAuthorization } from '../browser/authorization.ts';
 import { GuardStop } from '../browser/guard.ts';
 import type { CommandIo } from '../cli/commands/types.ts';
 import { createLineAsker, plain } from '../cli/prompt.ts';
-import { readVerificationCode, type OrcaGmailClient } from '../email/index.ts';
+import { readVerificationCode, type MailProvider } from '../email/index.ts';
 import type { HomePaths } from '../home/layout.ts';
 import { appendAudit, type ApplicationStore } from '../state/index.ts';
 import type { AtsDriver, AtsTarget, RunContext, RunMode, SubmitContext, SubmitResult } from '../types.ts';
@@ -23,7 +23,8 @@ export interface LiveSession {
   authority: SubmissionAuthority;
   store: ApplicationStore;
   home: HomePaths;
-  emailClient: OrcaGmailClient;
+  /** Absent when the configured provider could not be set up: the candidate types the code. */
+  emailClient: MailProvider | undefined;
   now: () => Date;
   isAlive: (pid: number) => boolean;
   /** One submission at a time. */
@@ -121,7 +122,7 @@ async function verify(
   live: LiveSession, step: Extract<SubmitResult, { kind: 'verification' }>, trigger: Date, ask: Ask,
 ): Promise<Reported> {
   const { driver } = live;
-  const found = driver.verificationEmail
+  const found = driver.verificationEmail && live.emailClient
     ? await readVerificationCode(
       { senders: driver.verificationSenders, ...driver.verificationEmail }, trigger, { client: live.emailClient },
     )

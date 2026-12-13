@@ -14,6 +14,7 @@ export interface CliResult {
   applications?: ApplicationSummary[];
   application?: ApplicationDetail;
   pruned?: string[];
+  mail?: { provider: 'gmail' | 'outlook'; connected?: boolean };
 }
 
 export const OUTCOME_EXIT_CODE = {

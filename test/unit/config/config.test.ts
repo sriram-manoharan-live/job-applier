@@ -1,0 +1,53 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { configPath, loadConfig, saveMailProvider } from '../../../src/config/index.ts';
+
+const CLIENT_ID = '00000000-0000-4000-8000-000000000067';
+let home: string;
+beforeEach(async () => { home = await mkdtemp(path.join(tmpdir(), 'ja-config-')); });
+afterEach(async () => { await rm(home, { recursive: true, force: true }); });
+
+describe('config.json', () => {
+  it('defaults to Gmail when the file or the mail section is missing', async () => {
+    expect(await loadConfig(home)).toEqual({ mail: { provider: 'gmail' } });
+    await writeFile(configPath(home), '{"other":{"kept":true}}');
+    expect(await loadConfig(home)).toEqual({ other: { kept: true }, mail: { provider: 'gmail' } });
+    await writeFile(configPath(home), '{"mail":{}}');
+    expect((await loadConfig(home)).mail).toEqual({ provider: 'gmail' });
+  });
+
+  it('reads Outlook settings with the common tenant by default', async () => {
+    await writeFile(configPath(home), JSON.stringify({ mail: { provider: 'outlook', outlook: { clientId: CLIENT_ID } } }));
+    expect((await loadConfig(home)).mail).toEqual({ provider: 'outlook', outlook: { clientId: CLIENT_ID, tenant: 'common' } });
+  });
+
+  it('rejects invalid files with the offending keys only', async () => {
+    await writeFile(configPath(home), JSON.stringify({ mail: { provider: 'yahoo', outlook: { clientId: 'not-a-uuid', tenant: '../x' } } }));
+    await expect(loadConfig(home)).rejects.toThrow('config.json is invalid at mail.provider, mail.outlook.clientId, mail.outlook.tenant');
+    await writeFile(configPath(home), '{not json');
+    await expect(loadConfig(home)).rejects.toThrow('config.json is not valid JSON');
+  });
+
+  it('reports an unreadable file without its path', async () => {
+    await writeFile(configPath(home), '{}');
+    await chmod(configPath(home), 0o000);
+    try {
+      await expect(loadConfig(home)).rejects.toThrow(/^Could not read config.json$/);
+    } finally {
+      await chmod(configPath(home), 0o600);
+    }
+  });
+
+  it('saves the provider atomically with mode 0600, keeping other keys', async () => {
+    await writeFile(configPath(home), JSON.stringify({ other: 1, mail: { outlook: { clientId: CLIENT_ID, tenant: 'consumers' } } }));
+    await saveMailProvider(home, 'outlook');
+    expect(JSON.parse(await readFile(configPath(home), 'utf8'))).toEqual({
+      other: 1, mail: { provider: 'outlook', outlook: { clientId: CLIENT_ID, tenant: 'consumers' } },
+    });
+    expect((await stat(configPath(home))).mode & 0o777).toBe(0o600);
+    await saveMailProvider(home, 'gmail');
+    expect((await loadConfig(home)).mail.provider).toBe('gmail');
+  });
+});

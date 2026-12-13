@@ -22,12 +22,49 @@ async function nativeEntry(service: string, account: string): Promise<KeychainEn
   return new AsyncEntry(service, account);
 }
 
+/** One opaque secret (e.g. a serialized token cache) under a fixed Keychain service. */
+export interface KeychainSecret {
+  get(): Promise<string | null>;
+  set(value: string): Promise<void>;
+}
+
+function entryFactory(createEntry: EntryFactory | undefined, what: string): EntryFactory {
+  if (createEntry === undefined && process.platform !== 'darwin') {
+    throw new Error(`The ${what} Keychain is only available on macOS`);
+  }
+  return createEntry ?? nativeEntry;
+}
+
+/**
+ * A secret stored at `service` with the fixed `job-applier` account. Failures carry fixed
+ * messages only: a backend could echo the value it was given.
+ */
+export function createKeychainSecret(
+  service: string,
+  { createEntry }: Pick<KeychainOptions, 'createEntry'> = {},
+): KeychainSecret {
+  const factory = entryFactory(createEntry, 'secret');
+  return {
+    async get() {
+      try {
+        return await (await factory(service, 'job-applier')).getPassword();
+      } catch {
+        throw new Error('Could not read the secret from Keychain');
+      }
+    },
+    async set(value) {
+      try {
+        await (await factory(service, 'job-applier')).setPassword(value);
+      } catch {
+        throw new Error('Could not write the secret to Keychain');
+      }
+    },
+  };
+}
+
 /** Expects the canonical hostname from the tenant URL. */
 export function createTenantKeychain({ createEntry, logger }: KeychainOptions = {}): TenantKeychain {
-  if (createEntry === undefined && process.platform !== 'darwin') {
-    throw new Error('The tenant Keychain is only available on macOS');
-  }
-  const factory = createEntry ?? nativeEntry;
+  const factory = entryFactory(createEntry, 'tenant');
   const entryFor = (tenantHost: string) => factory(`job-applier:${tenantHost}`, 'job-applier');
 
   return {

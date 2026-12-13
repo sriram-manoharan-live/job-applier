@@ -1,25 +1,11 @@
 import { execFile as nodeExecFile } from "node:child_process";
 import { performance } from "node:perf_hooks";
+import { MailReadError, type MailLink, type MailMessage } from "./provider.ts";
 
-export interface OrcaMessage {
-  ref: string;
-  sender: string;
-  subject: string;
-  receivedAt: string;
-  body: string;
-  complete?: boolean;
-  subjectIsExact?: boolean;
-  /** RFC5322 address Orca independently verifies for this message (DKIM/DMARC aligned). */
-  authenticatedSender?: string;
-  /** URLs extracted from this message's HTML link attributes by Orca. */
-  links?: readonly OrcaLink[];
-}
+export type OrcaMessage = MailMessage;
+export type OrcaLink = MailLink;
 
-export interface OrcaLink {
-  url: string;
-  text?: string;
-}
-
+/** Orca's own Gmail commands; `search` takes Gmail query syntax. See gmail.ts for the provider. */
 export interface OrcaGmailClient {
   createReadScope?(): OrcaGmailClient;
   search(query: string, timeoutMs?: number, signal?: AbortSignal): Promise<readonly string[]>;
@@ -28,13 +14,10 @@ export interface OrcaGmailClient {
   clearReadState?(): void;
 }
 
-export class OrcaReadError extends Error {
-  readonly ref: string;
-
+export class OrcaReadError extends MailReadError {
   constructor(message: string, ref: string) {
-    super(message);
+    super(message, ref);
     this.name = "OrcaReadError";
-    this.ref = ref;
   }
 }
 

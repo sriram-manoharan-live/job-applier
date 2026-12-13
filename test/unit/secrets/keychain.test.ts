@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger, memorySink, REDACTED } from '../../../src/log/index.ts';
-import { createTenantKeychain } from '../../../src/secrets/index.ts';
+import { createKeychainSecret, createTenantKeychain } from '../../../src/secrets/index.ts';
 
 const native = vi.hoisted(() => ({ entry: vi.fn(), get: vi.fn(), set: vi.fn() }));
 vi.mock('@napi-rs/keyring', () => ({
@@ -113,5 +113,40 @@ describe('tenant Keychain', () => {
   it('rejects the default backend on other platforms', () => {
     vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' } }));
     expect(() => createTenantKeychain()).toThrow('The tenant Keychain is only available on macOS');
+  });
+});
+
+describe('Keychain secret', () => {
+  it('stores one value under the exact service and fixed account', async () => {
+    const saved = new Map<string, string>();
+    const createEntry = vi.fn((...[service]: [string, string]) => ({
+      getPassword: () => saved.get(service) ?? null,
+      setPassword: (value: string) => { saved.set(service, value); },
+    }));
+    const secret = createKeychainSecret('job-applier:mail:outlook', { createEntry });
+    expect(await secret.get()).toBeNull();
+    await secret.set('{"synthetic":"cache"}');
+    expect(await secret.get()).toBe('{"synthetic":"cache"}');
+    expect(createEntry.mock.calls.every((call) => call[0] === 'job-applier:mail:outlook' && call[1] === 'job-applier')).toBe(true);
+  });
+
+  it('hides backend failures behind fixed messages', async () => {
+    const secret = createKeychainSecret('job-applier:mail:outlook', {
+      createEntry: () => ({
+        getPassword: () => { throw new Error('backend echoed Fixture-value'); },
+        setPassword: () => { throw new Error('backend echoed Fixture-value'); },
+      }),
+    });
+    await expect(secret.get()).rejects.toThrow(/^Could not read the secret from Keychain$/);
+    await expect(secret.set('Fixture-value')).rejects.toThrow(/^Could not write the secret to Keychain$/);
+  });
+
+  it('uses the native entry on macOS and refuses other platforms', async () => {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }));
+    native.get.mockResolvedValue('Fixture-cache');
+    expect(await createKeychainSecret('job-applier:mail:outlook').get()).toBe('Fixture-cache');
+    expect(native.entry).toHaveBeenLastCalledWith('job-applier:mail:outlook', 'job-applier');
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' } }));
+    expect(() => createKeychainSecret('job-applier:mail:outlook')).toThrow('The secret Keychain is only available on macOS');
   });
 });
