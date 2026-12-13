@@ -49,6 +49,16 @@ export interface ApplicationDetail {
   updatedAt: string;
 }
 
+/** `import linkedin`: what was read, what was added to the board, and which profile changes still wait. */
+export interface ImportSummary {
+  files: { found: string[]; missing: string[] };
+  applications: { added: number; duplicates: number; savedJobs: number };
+  changes: { id: string; section: string; op: string; label: string }[];
+  applied: string[];
+  stale: string[];
+  copy?: string;
+}
+
 export interface CommandOutcome {
   kind: Outcome;
   appId?: string;
@@ -69,6 +79,8 @@ export interface CommandOutcome {
   tracked?: Omit<TrackerEntry, 'events'>[];
   /** `show` and `mark`: one tracked application with its timeline. */
   trackedApplication?: TrackerEntry;
+  /** `import linkedin`: the result of the import. */
+  imported?: ImportSummary;
   /** Applications whose stored progress `prune` removed. */
   pruned?: string[];
   /** Settles when the browser left open at review is done with; the process stays alive until then. */

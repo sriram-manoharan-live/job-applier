@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic, type AtomicDeps } from '../home/atomic.ts';
@@ -7,6 +8,7 @@ import { ApplicationStore, readAudit, type ApplicationState } from '../state/ind
 import { parseJson, validate } from '../state/schema.ts';
 import { readPrivateFile, withFileLock } from '../state/files.ts';
 import { assertTransition, canTransition, isStatus, statusForOutcome, STATUSES, type Status } from './lifecycle.ts';
+import { normalizeCompany, normalizeTitle } from './company.ts';
 import { trackerFileSchema, type Source, type TrackerEntry, type TrackerEvent, type TrackerFile } from './schema.ts';
 
 const MIN_ID_PREFIX = 8;
@@ -32,6 +34,17 @@ export interface MailApplied {
   /** moved: status changed; same: event only; refused: the lifecycle forbids the move; duplicate: already recorded. */
   outcome: 'moved' | 'same' | 'refused' | 'duplicate';
 }
+
+/** An application made elsewhere (LinkedIn's own record of it): job data only. */
+export interface AppliedElsewhere {
+  company: string;
+  title: string | null;
+  jobUrl: string | null;
+  /** When it was made (ISO); the import time when the export does not say. */
+  appliedAt?: string | undefined;
+}
+
+export interface ImportedApplied { added: number; duplicates: number }
 
 export interface TrackerOptions {
   now?: () => Date;
@@ -180,6 +193,35 @@ export class Tracker {
       const note = allowed ? why : `${why}; not applied: ${entry.status} cannot move to ${next}`;
       addEvent(entry, { type: 'mail', at, source: options.source ?? 'mail', status: entry.status, ref, note: note.slice(0, MAX_NOTE) });
       return { entry, outcome };
+    });
+  }
+
+  /**
+   * Adds applications made elsewhere as `applied-elsewhere` entries (source `import`), skipping any the tracker already
+   * has: the same job link, or the same company and title (case, accents, punctuation and legal suffixes ignored).
+   * An entry without a title is matched by its link only. Importing the same list again adds nothing.
+   */
+  async importApplied(items: readonly AppliedElsewhere[]): Promise<ImportedApplied> {
+    return this.run((file) => {
+      const result = { added: 0, duplicates: 0 };
+      for (const item of items) {
+        const company = item.company.trim().slice(0, MAX_TEXT);
+        const title = item.title?.trim().slice(0, MAX_TEXT) || null;
+        const identity = JSON.stringify(['import', 'linkedin', normalizeCompany(company), title && normalizeTitle(title), item.jobUrl]);
+        const appId = createHash('sha256').update(identity).digest('hex');
+        const known = file.applications.some((entry) => entry.appId === appId || (item.jobUrl !== null && entry.jobUrl === item.jobUrl)
+          || (title !== null && entry.title !== null && normalizeCompany(entry.company) === normalizeCompany(company)
+            && normalizeTitle(entry.title) === normalizeTitle(title)));
+        if (known) { result.duplicates++; continue; }
+        const at = item.appliedAt ?? this.stamp();
+        file.applications.push({
+          appId, ats: 'linkedin', company, title, jobUrl: item.jobUrl,
+          status: 'applied-elsewhere', createdAt: at, updatedAt: at,
+          events: [{ type: 'imported', at, source: 'import', status: 'applied-elsewhere', ref: 'linkedin' }],
+        });
+        result.added++;
+      }
+      return result;
     });
   }
 
