@@ -59,4 +59,6 @@ jobs:
           done
           ./gitleaks dir "$RUNNER_TEMP/clean" --config .gitleaks.toml --redact --no-banner
       - name: Scan the repository
-        run: ./gitleaks git --config .gitleaks.toml --redact --verbose
+        # Only the commits this build contains (main plus this PR). Without --log-opts gitleaks
+        # scans every fetched ref, so one open branch with a hit failed every other PR and main.
+        run: ./gitleaks git --config .gitleaks.toml --redact --verbose --log-opts="HEAD"
