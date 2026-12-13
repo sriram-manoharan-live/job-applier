@@ -11,13 +11,23 @@ let home: string;
 beforeEach(async () => { home = await mkdtemp(path.join(tmpdir(), 'ja-config-')); });
 afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
+const DEFAULT_LLM = { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high' };
+
 describe('config.json', () => {
   it('defaults to Gmail when the file or the mail section is missing', async () => {
-    expect(await loadConfig(home)).toEqual({ mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR });
+    expect(await loadConfig(home)).toEqual({ mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR, llm: DEFAULT_LLM });
     await writeFile(configPath(home), '{"other":{"kept":true}}');
-    expect(await loadConfig(home)).toEqual({ other: { kept: true }, mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR });
+    expect(await loadConfig(home)).toEqual({ other: { kept: true }, mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR, llm: DEFAULT_LLM });
     await writeFile(configPath(home), '{"mail":{}}');
     expect((await loadConfig(home)).mail).toEqual({ provider: 'gmail' });
+  });
+
+  it('[R45] defaults the resume model to Opus 5.5 at high effort on the Anthropic API, and reads overrides', async () => {
+    expect((await loadConfig(home)).llm).toEqual(DEFAULT_LLM);
+    await writeFile(configPath(home), JSON.stringify({ llm: { provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium' } }));
+    expect((await loadConfig(home)).llm).toEqual({ provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium' });
+    await writeFile(configPath(home), JSON.stringify({ llm: { provider: 'openai', model: 'x y', effort: 'extreme' } }));
+    await expect(loadConfig(home)).rejects.toThrow('config.json is invalid at llm.provider, llm.model, llm.effort');
   });
 
   it('reads the mail monitor settings, lower-casing domains, and rejects unsafe ones', async () => {

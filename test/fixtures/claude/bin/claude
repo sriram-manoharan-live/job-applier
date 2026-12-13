@@ -1,0 +1,17 @@
+#!/bin/sh
+# A fake headless `claude`: checks the flags the provider must pass and answers with a structured result.
+case " $* " in
+  *" -p "*) ;; *) echo 'missing -p' >&2; exit 2 ;;
+esac
+case " $* " in
+  *" --no-session-persistence "*) ;; *) echo 'missing --no-session-persistence' >&2; exit 2 ;;
+esac
+input=$(cat)
+case "$input" in
+  *"<resume>"*) ;; *) echo 'no resume on stdin' >&2; exit 2 ;;
+esac
+if [ "$FAKE_CLAUDE_MODE" = "error" ]; then
+  printf '%s\n' '{"type":"result","is_error":true,"result":"not logged in"}'
+  exit 1
+fi
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{}","structured_output":{"person":{"firstName":null,"lastName":null},"contact":{"email":null,"phone":null},"location":null,"summary":null,"links":{"linkedin":null,"github":null,"website":null},"experience":[],"education":[],"skills":[{"value":"Go","source_quote":"Go"},{"value":"TypeScript","source_quote":"TypeScript"}]}}'

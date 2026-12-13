@@ -35,16 +35,25 @@ const monitorSchema = z.object({
   companyDomains: z.record(z.string().min(1).max(100), z.array(domain).max(10)).default({}),
 });
 
+/** The model that reads a resume on `apply import resume` (R45). Effort is explicit: the model's own default is lower. */
+const llmSchema = z.object({
+  provider: z.enum(['anthropic', 'claude-code']).default('anthropic'),
+  model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/).default('claude-opus-5-5'),
+  effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('high'),
+});
+
 const configSchema = z.looseObject({
   mail: mailSchema.default({ provider: 'gmail' }),
   /** The role profile a run uses when none is chosen (R55). */
   defaultRole: z.string().regex(ROLE_SLUG).optional(),
   monitor: monitorSchema.prefault({}),
+  llm: llmSchema.prefault({}),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
 export type MailConfig = AppConfig['mail'];
 export type MonitorConfig = AppConfig['monitor'];
+export type LlmSettings = AppConfig['llm'];
 
 export const configPath = (home: string): string => path.join(home, 'config.json');
 

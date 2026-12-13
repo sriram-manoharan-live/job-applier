@@ -1,9 +1,11 @@
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { AnswerError, checkAnswers, type Answer } from '../engine/answers.ts';
 import { writeFileAtomic } from '../home/atomic.ts';
 import type { HomePaths } from '../home/layout.ts';
-import { acceptChanges, readProposal, settleChanges } from '../importer/index.ts';
+import { acceptChanges, readProposal, settleChanges, type ImportSource } from '../importer/index.ts';
+import { LlmError, type LlmProvider } from '../llm/index.ts';
+import { defaultResumePath, importResume, ResumeError } from '../resume/index.ts';
 import {
   answerLayer, AnswerValueSchema, answersQuestion, deepMerge, DUMMY_PROFILE, isRoleSlug, listRoles, normalizeQuestionKey,
   ProfileError, profileStore, readRoleFiles, roleExists, roleSource, splitForRole, writeProfile, writeRoleFiles, type AnswerBank,
@@ -29,6 +31,8 @@ export interface ApiContext {
   runArgs: string[];
   /** The private (0700) directory a resume's answers file is written under, in a new 0700 directory each time. */
   tempRoot: string;
+  /** The model that reads a resume (R45), made when an import starts so a changed config.json is picked up. */
+  provider: () => Promise<LlmProvider>;
 }
 
 export interface ApiRequest {
@@ -122,6 +126,10 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     queue = run.catch(() => undefined);
     return run;
   };
+
+  /** One resume import at a time: each is a model call that takes a while and costs money. */
+  let reading = false;
+  const resumeAvailable = async (): Promise<boolean> => (await stat(defaultResumePath(context.home)).catch(() => undefined))?.isFile() === true;
 
   const entry = (id: string) => tracked(() => tracker.get(id));
   /** The stored progress; an unreadable state counts as none. */
@@ -452,23 +460,44 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         return { json: { copied: key, to } };
       });
     }],
-    // The profile changes an import of the candidate's LinkedIn export proposed: applied only when accepted here.
-    ['GET', '/api/import/linkedin', async () => ({ json: { proposal: await readProposal(context.home) ?? null } })],
-    ['POST', '/api/import/linkedin/accept', async ({ body }) => {
+    // The profile changes an import (a LinkedIn export, or the resume) proposed: applied only when accepted here.
+    ['GET', '/api/import/:source', async ({ params }) => ({
+      json: { proposal: await readProposal(context.home, params['source'] as ImportSource) ?? null, resumeAvailable: await resumeAvailable() },
+    })],
+    // Reads the resume at its fixed place (the browser never names a file) and proposes changes; nothing is applied.
+    ['POST', '/api/import/resume', async ({ body }) => {
+      const request = asObject(await body());
+      const target = source.kind === 'role' ? roleSource(source.home, await requestedRole(request['role'])) : source;
+      if (reading) throw new HttpError(409, 'The resume is already being read');
+      reading = true;
+      try {
+        const { proposal, dropped } = await importResume({ home: context.home, profile: profileStore(target), path: defaultResumePath(context.home), provider: await context.provider() });
+        return { json: { proposal, dropped } };
+      } catch (error) {
+        // The fixed messages of a resume or model failure are safe to show; anything else is a server error.
+        if (error instanceof ResumeError) throw new HttpError(400, error.message);
+        if (error instanceof LlmError) throw new HttpError(502, error.message);
+        throw error;
+      } finally {
+        reading = false;
+      }
+    }],
+    ['POST', '/api/import/:source/accept', async ({ body, params }) => {
       const request = asObject(await body());
       const ids = changeIds(request);
+      const kind = params['source'] as ImportSource;
       // With role profiles the changes go to the role the editor shows, over the shared base.
       const target = source.kind === 'role' ? roleSource(source.home, await requestedRole(request['role'])) : source;
       return serial(async () => {
         if (target.kind === 'file') await readProfile();
-        const result = await validated(() => acceptChanges(context.home, profileStore(target), ids));
+        const result = await validated(() => acceptChanges(context.home, profileStore(target), ids, kind));
         answered.clear();
-        return { json: { applied: result.applied.map(({ id }) => id), stale: result.stale.map(({ id }) => id), proposal: await readProposal(context.home) ?? null } };
+        return { json: { applied: result.applied.map(({ id }) => id), stale: result.stale.map(({ id }) => id), proposal: await readProposal(context.home, kind) ?? null } };
       });
     }],
-    ['POST', '/api/import/linkedin/dismiss', async ({ body }) => {
+    ['POST', '/api/import/:source/dismiss', async ({ body, params }) => {
       const ids = changeIds(asObject(await body()));
-      return serial(async () => ({ json: { proposal: await settleChanges(context.home, ids) ?? null } }));
+      return serial(async () => ({ json: { proposal: await settleChanges(context.home, ids, params['source'] as ImportSource) ?? null } }));
     }],
     ['PUT', '/api/answers', async ({ body }) => {
       const request = asObject(await body());

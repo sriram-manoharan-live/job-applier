@@ -11,14 +11,14 @@ import { formatVersion } from '../version.ts';
 import { startHome } from '../home/startup.ts';
 import { commandRegistry } from './commands/index.ts';
 import { parseOlderThan } from './commands/prune.ts';
-import { IMPORT_USAGE, validImportArgs } from './commands/import.ts';
+import { IMPORT_USAGE, isLlmProvider, validImportArgs } from './commands/import.ts';
 import { MAIL_USAGE, validMailArgs } from './commands/mail.ts';
 import { profileCommand, validProfileArgs } from './commands/profile.ts';
 import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from './commands/types.ts';
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands\n  show <appId>           One application with its timeline\n  portal [--no-open]     Open the local portal (loopback only) until Ctrl-C\n  import linkedin <export.zip|folder>  Add your applied jobs and propose profile changes from your own LinkedIn data export\n                         (--accept all|<ids> applies changes without asking, --copy keeps a copy in the imports folder, --no-applications skips the jobs)\n  import prune           Delete the proposal and copies kept under ~/.job-applier/imports\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n  mail status            Show which mailbox verification codes are read from\n  mail connect gmail|outlook  Read codes from Gmail (Orca) or Outlook (device-code sign-in, read-only)\n  mail sync | mail watch Update tracked applications from ATS and employer mail (once / every 10 minutes)\n  mail inbox             Messages the monitor could not place; then mail confirm <id>,\n                         mail assign <id> <appId> [status] or mail dismiss <id>\n  profile list|create <name>|copy <from> <to>|rename <from> <to>|delete <role>|default <role>\n                         Manage role profiles (a shared base plus one profile per kind of role)\n\nOptions: --role <role> (the role profile to use; default: config defaultRole)\n         --profile <path> (one profile file instead of role profiles) --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands\n  show <appId>           One application with its timeline\n  portal [--no-open]     Open the local portal (loopback only) until Ctrl-C\n  import linkedin <export.zip|folder>  Add your applied jobs and propose profile changes from your own LinkedIn data export\n                         (--accept all|<ids> applies changes without asking, --copy keeps a copy in the imports folder, --no-applications skips the jobs)\n  import resume [resume.pdf]  Read your resume (default ~/.job-applier/resume.pdf) with a model and propose profile changes, each with its source quote\n                         (--accept all|<ids> as above, --provider anthropic|claude-code overrides config.json llm.provider)\n  import prune           Delete the proposals and copies kept under ~/.job-applier/imports\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n  mail status            Show which mailbox verification codes are read from\n  mail connect gmail|outlook  Read codes from Gmail (Orca) or Outlook (device-code sign-in, read-only)\n  mail sync | mail watch Update tracked applications from ATS and employer mail (once / every 10 minutes)\n  mail inbox             Messages the monitor could not place; then mail confirm <id>,\n                         mail assign <id> <appId> [status] or mail dismiss <id>\n  profile list|create <name>|copy <from> <to>|rename <from> <to>|delete <role>|default <role>\n                         Manage role profiles (a shared base plus one profile per kind of role)\n\nOptions: --role <role> (the role profile to use; default: config defaultRole)\n         --profile <path> (one profile file instead of role profiles) --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n`;
 const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'list', 'mark', 'show', 'mail', 'portal', 'import', 'profile']);
 
 /** The commands that run with a profile and so can be given a role. */
@@ -65,6 +65,7 @@ function parse(argv: string[]) {
       accept: { type: 'string' },
       copy: { type: 'boolean' },
       'no-applications': { type: 'boolean' },
+      provider: { type: 'string' },
     },
     allowPositionals: true,
     strict: true,
@@ -117,6 +118,11 @@ function validateCommand(
   if (name === 'status' && args.length > 1) throw new Error('status accepts at most one appId');
   if (name === 'mail' && !validMailArgs(args)) throw new Error(MAIL_USAGE);
   if (name === 'import' && !validImportArgs(args)) throw new Error(IMPORT_USAGE);
+  if (options.provider !== undefined && !(name === 'import' && args[0] === 'resume')) throw new Error('--provider is only valid with import resume');
+  if (options.provider !== undefined && !isLlmProvider(options.provider)) throw new Error('--provider takes anthropic or claude-code');
+  if (name === 'import' && args[0] !== 'linkedin' && (options.copy !== undefined || options['no-applications'] !== undefined)) {
+    throw new Error('--copy and --no-applications are only valid with import linkedin');
+  }
   if (name !== 'import' && (options.accept !== undefined || options.copy !== undefined || options['no-applications'] !== undefined)) {
     throw new Error('--accept, --copy and --no-applications are only valid with import');
   }

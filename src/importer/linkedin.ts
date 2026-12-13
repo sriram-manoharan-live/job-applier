@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { normalizeHeader, readRecords } from './csv.ts';
+import type { ProfileFacts, Sourced } from './diff.ts';
 import { ExportError, MAX_ENTRY_BYTES, readZip, type ExportFile } from './zip.ts';
 
 export interface ImportedPosition {
@@ -12,9 +13,11 @@ export interface ImportedPosition {
   /** Absent for a position the candidate still holds. */
   end?: string;
   description?: string;
+  /** The source's own words for the position, when it has them (a resume). */
+  quote?: string;
 }
 
-export interface ImportedSchool { school: string; degree?: string; field?: string; start?: string; end?: string }
+export interface ImportedSchool { school: string; degree?: string; field?: string; start?: string; end?: string; quote?: string }
 
 export interface ImportedApplication {
   company: string;
@@ -205,4 +208,29 @@ export async function readExport(source: string): Promise<ExportFile[]> {
     files.push({ name: path.relative(source, file), text: await readFile(file, 'utf8') });
   }
   return files;
+}
+
+const sourced = (value: string | undefined): Sourced | undefined => (value ? { value } : undefined);
+
+/** The websites that are not GitHub (the first one), and the GitHub profile, from the export's `Websites` column. */
+function linksOf(urls: readonly string[]): { website?: string; github?: string } {
+  const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, '');
+  const isGithub = (url: string) => hostOf(url) === 'github.com';
+  const website = urls.find((url) => !isGithub(url));
+  const github = urls.find(isGithub);
+  return { ...(website && { website }), ...(github && { github }) };
+}
+
+/** What the export says about the candidate, for the profile diff. */
+export function factsFromExport(exported: LinkedInExport): ProfileFacts {
+  const { profile: own, emails, phones } = exported;
+  const links = linksOf(own.websites);
+  return {
+    firstName: sourced(own.firstName), lastName: sourced(own.lastName),
+    email: sourced((emails.find((email) => email.primary) ?? emails[0])?.address),
+    phone: sourced((phones.find((phone) => /mobile/i.test(phone.type)) ?? phones[0])?.number),
+    location: sourced(own.location), summary: sourced(own.summary),
+    links: { website: sourced(links.website), github: sourced(links.github) },
+    positions: exported.positions, education: exported.education, skills: exported.skills.map((name) => ({ value: name })),
+  };
 }
