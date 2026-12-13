@@ -395,6 +395,47 @@ describe('rebuilding', () => {
   });
 });
 
+describe('applyMail', () => {
+  const evidence = (ref: string, kind: string, at = '2026-01-02T00:00:00+01:00') => ({ ref, at, class: kind, rule: `${kind}.rule` });
+
+  it('moves forward, adds a same-status event and keeps only ref, date, class and rule', async () => {
+    const state = await application();
+    await tracker.upsert(state);
+    await tracker.mark(state.appId, 'submitted');
+    expect((await tracker.applyMail(state.appId, evidence('m1', 'interview'))).outcome).toBe('moved');
+    const { entry, outcome } = await tracker.applyMail(state.appId, evidence('m2', 'interview'));
+    expect(outcome).toBe('same');
+    expect(entry.status).toBe('interview');
+    expect(entry.events.slice(-2)).toEqual([
+      { type: 'mail', at: '2026-01-01T23:00:00.000Z', source: 'mail', status: 'interview', ref: 'm1', note: 'interview by interview.rule' },
+      { type: 'mail', at: '2026-01-01T23:00:00.000Z', source: 'mail', status: 'interview', ref: 'm2', note: 'interview by interview.rule' },
+    ]);
+  });
+
+  it('keeps the status on a move the lifecycle forbids, says why, and never records a message twice', async () => {
+    const state = await application();
+    await tracker.upsert(state);
+    await tracker.mark(state.appId, 'submitted');
+    await tracker.applyMail(state.appId, evidence('m1', 'rejected'));
+    const refused = await tracker.applyMail(state.appId, evidence('m2', 'interview'));
+    expect(refused.outcome).toBe('refused');
+    expect(refused.entry.status).toBe('rejected');
+    expect(refused.entry.events.at(-1)).toMatchObject({ status: 'rejected', note: 'interview by interview.rule; not applied: rejected cannot move to interview' });
+    const events = refused.entry.events.length;
+    const again = await tracker.applyMail(state.appId, evidence('m2', 'interview'));
+    expect(again.outcome).toBe('duplicate');
+    expect(again.entry.events).toHaveLength(events);
+  });
+
+  it('refuses a forbidden move outright when strict, and an unknown class', async () => {
+    const state = await application();
+    await tracker.upsert(state);
+    await expect(tracker.applyMail(state.appId, evidence('m1', 'offer'), { strict: true, source: 'cli' })).rejects.toThrow(InvalidTransition);
+    await expect(tracker.applyMail(state.appId, evidence('m1', 'other'))).rejects.toThrow('Unknown status "other"');
+    expect((await tracker.get(state.appId)).events).toHaveLength(1);
+  });
+});
+
 describe('quietly', () => {
   it('reports nothing on success and the reason on failure', async () => {
     expect(await tracker.quietly(async (target) => { await target.list(); })).toBeUndefined();
@@ -411,5 +452,17 @@ describe('defaults', () => {
     expect(entry!.appId).toBe(state.appId);
     const marked = await plain.mark(state.appId, 'submitted');
     expect(Date.parse(marked.events.at(-1)!.at)).toBeGreaterThan(Date.parse('2026-01-01'));
+  });
+
+  it('does not let a late assessment mail move an interviewed application back, unless the candidate says so', async () => {
+    const evidence = (ref: string, kind: string) => ({ ref, at: '2026-01-02T00:00:00Z', class: kind, rule: `${kind}.rule` });
+    const state = await application();
+    await tracker.upsert(state);
+    await tracker.mark(state.appId, 'submitted');
+    await tracker.applyMail(state.appId, evidence('m1', 'interview'));
+    const late = await tracker.applyMail(state.appId, evidence('m2', 'assessment'));
+    expect(late.outcome).toBe('refused');
+    expect(late.entry.status).toBe('interview');
+    expect((await tracker.applyMail(state.appId, evidence('m3', 'assessment'), { strict: true })).entry.status).toBe('assessment');
   });
 });

@@ -1,1 +1,3 @@
-export { configPath, loadConfig, saveMailProvider, type AppConfig, type MailConfig } from './config.ts';
+export {
+  configPath, DEFAULT_ATS_SENDER_DOMAINS, loadConfig, saveMailProvider, type AppConfig, type MailConfig, type MonitorConfig,
+} from './config.ts';

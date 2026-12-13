@@ -40,6 +40,11 @@ export default defineConfig({
       // shim) is outside `include`; it is exercised by test/integration/bin.test.ts.
       exclude: [
         'src/**/page-scripts/**', // runs in the browser, not in Node
+        // The portal page's DOM code runs only in the browser. test/integration/portal-board.test.ts and portal-ui.test.ts
+        // drive it with Playwright (the first also checks with Chromium's own coverage that every function in app.ts runs).
+        // Its logic (view.ts, and the profile form mapping in profile-form.js) is measured here like any other module.
+        'src/portal/public/app.ts',
+        'src/portal/public/!(profile-form).js',
       ],
       reporter: ['text', 'json-summary'],
       thresholds: { perFile: true, 100: true },

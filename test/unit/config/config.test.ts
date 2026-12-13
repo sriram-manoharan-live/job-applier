@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { configPath, loadConfig, saveMailProvider } from '../../../src/config/index.ts';
+import { configPath, DEFAULT_ATS_SENDER_DOMAINS, loadConfig, saveMailProvider } from '../../../src/config/index.ts';
+
+const DEFAULT_MONITOR = { atsSenderDomains: [...DEFAULT_ATS_SENDER_DOMAINS], intervalMinutes: 10, companyDomains: {} };
 
 const CLIENT_ID = '00000000-0000-4000-8000-000000000067';
 let home: string;
@@ -11,11 +13,22 @@ afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
 describe('config.json', () => {
   it('defaults to Gmail when the file or the mail section is missing', async () => {
-    expect(await loadConfig(home)).toEqual({ mail: { provider: 'gmail' } });
+    expect(await loadConfig(home)).toEqual({ mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR });
     await writeFile(configPath(home), '{"other":{"kept":true}}');
-    expect(await loadConfig(home)).toEqual({ other: { kept: true }, mail: { provider: 'gmail' } });
+    expect(await loadConfig(home)).toEqual({ other: { kept: true }, mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR });
     await writeFile(configPath(home), '{"mail":{}}');
     expect((await loadConfig(home)).mail).toEqual({ provider: 'gmail' });
+  });
+
+  it('reads the mail monitor settings, lower-casing domains, and rejects unsafe ones', async () => {
+    await writeFile(configPath(home), JSON.stringify({
+      monitor: { atsSenderDomains: ['Mail.ATS.example'], intervalMinutes: 5, companyDomains: { Acme: ['acme.example'] } },
+    }));
+    expect((await loadConfig(home)).monitor).toEqual({
+      atsSenderDomains: ['mail.ats.example'], intervalMinutes: 5, companyDomains: { Acme: ['acme.example'] },
+    });
+    await writeFile(configPath(home), JSON.stringify({ monitor: { atsSenderDomains: ['x) OR (y'], intervalMinutes: 0 } }));
+    await expect(loadConfig(home)).rejects.toThrow('config.json is invalid at monitor.atsSenderDomains.0, monitor.intervalMinutes');
   });
 
   it('reads Outlook settings with the common tenant by default', async () => {

@@ -14,5 +14,7 @@
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "bin/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+  "include": ["src/**/*.ts", "bin/**/*.ts", "test/**/*.ts", "vitest.config.ts"],
+  // The portal page runs in the browser and needs the DOM types: it has its own tsconfig.
+  "exclude": ["src/portal/public/app.ts"]
 }

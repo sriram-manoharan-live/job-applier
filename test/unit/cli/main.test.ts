@@ -22,7 +22,7 @@ function setup(handler: CommandHandler = () => ({ kind: 'review', step: 'review'
 describe('CLI command registry', () => {
   it('registers every command', () => {
     const names = Object.keys(commandRegistry) as (keyof typeof commandRegistry)[];
-    expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'mail', 'list', 'mark', 'show']);
+    expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'mail', 'list', 'mark', 'show', 'portal']);
   });
 });
 
@@ -203,7 +203,9 @@ describe('main', () => {
       ['https://jobs.example/1', '--older-than', '3'], ['apply', 'unknown', 'x'], ['status', '--answers', 'a.json'],
       ['status', '--company', 'acme'], ['resolve', 'job-1', '--job-id', '1'], ['https://jobs.example/1', '--once'],
       ['mail'], ['mail', 'connect'], ['mail', 'connect', 'yahoo'], ['mail', 'status', 'x'], ['mail', 'disconnect', 'outlook'],
-      ['mail', 'connect', 'outlook', 'x'],
+      ['mail', 'connect', 'outlook', 'x'], ['mail', 'sync', 'x'], ['mail', 'watch', 'x'], ['mail', 'inbox', 'x'],
+      ['mail', 'confirm'], ['mail', 'dismiss', 'a', 'b'], ['mail', 'assign', 'a'], ['mail', 'assign', 'a', 'b', 'hired'],
+      ['mail', 'assign', 'a', 'b', 'offer', 'x'],
     ];
     for (const args of invalid) {
       const run = setup();
@@ -217,6 +219,8 @@ describe('main', () => {
       [['prune', '--older-than', '7'], 'prune'], [['prune', '--older-than', '90d'], 'prune'],
       [['submit', 'job-1', '--company', 'acme', '--job-id', '1'], 'submit'],
       [['mail', 'status'], 'mail'], [['mail', 'connect', 'gmail'], 'mail'], [['mail', 'connect', 'outlook'], 'mail'],
+      [['mail', 'sync'], 'mail'], [['mail', 'watch'], 'mail'], [['mail', 'inbox'], 'mail'], [['mail', 'confirm', 'abcdef'], 'mail'],
+      [['mail', 'dismiss', 'abcdef'], 'mail'], [['mail', 'assign', 'abcdef', 'app'], 'mail'], [['mail', 'assign', 'abcdef', 'app', 'offer'], 'mail'],
     ] as const) {
       const run = setup();
       const invoke = vi.fn(() => ({ kind: 'review' as const, step: name }));
@@ -227,6 +231,11 @@ describe('main', () => {
     const status = vi.fn(() => ({ kind: 'review' as const, step: 'mail', mail: { provider: 'outlook' as const, connected: false } }));
     expect(await main(['mail', 'status', '--json'], mail.out, mail.err, { ...mail.deps, registry: { ...commandRegistry, mail: status } })).toBe(0);
     expect(JSON.parse(mail.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ step: 'mail', mail: { provider: 'outlook', connected: false } });
+    const report = { scanned: 1, applied: [], inboxed: 1, failed: 0, truncated: false, inboxFull: false };
+    const sync = vi.fn(() => ({ kind: 'review' as const, step: 'mail', mailSync: report, inbox: [] }));
+    const synced = setup();
+    expect(await main(['mail', 'sync', '--json'], synced.out, synced.err, { ...synced.deps, registry: { ...commandRegistry, mail: sync } })).toBe(0);
+    expect(JSON.parse(synced.out.write.mock.calls[0]?.[0] as string)).toMatchObject({ mailSync: report, inbox: [] });
   });
 
   it('prints the result, then waits for a held review window and reports its cleanup failure', async () => {
