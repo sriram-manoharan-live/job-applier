@@ -42,7 +42,7 @@ function context(page: Page) {
   return { ctx, issued, authorize: ctx.authorize };
 }
 
-const submitter = createSubmitter((root) => root.locator('#go'), { timeoutMs: 1_500, pollMs: 50 });
+const submitter = createSubmitter((root) => root.locator('#go'), { timeoutMs: 1_500, pollMs: 50, alertGraceMs: 100 });
 const codeStep = `
   document.getElementById('go').addEventListener('click', () => show(
     '<label for="c">Verification code</label><input id="c"><button type="button" id="v">Verify</button>'));`;
@@ -75,7 +75,10 @@ describe('the shared submitter', () => {
     if (result.kind !== 'verification') throw new Error('expected a verification step');
     expect(await result.enter('AB12CD', first.authorize)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('nothing recognisable') });
 
-    const bare = await open(`document.getElementById('go').addEventListener('click', () => show('<label for="c">Security code</label><input id="c">'));`);
+    const bare = await open(`document.getElementById('go').addEventListener('click', () => {
+      document.getElementById('go').remove();
+      show('<label for="c">Security code</label><input id="c">');
+    });`);
     const second = context(bare);
     const step = await submitter(second.ctx);
     if (step.kind !== 'verification') throw new Error('expected a verification step');
@@ -85,6 +88,9 @@ describe('the shared submitter', () => {
   it('reports an error the page shows, and a page that shows nothing', async () => {
     const rejected = await open(`document.getElementById('go').addEventListener('click', () => show('<p role="alert">Missing field</p>'));`);
     expect(await submitter(context(rejected).ctx)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('showed an error') });
+    const patient = createSubmitter((root) => root.locator('#go'), { timeoutMs: 300, pollMs: 50, alertGraceMs: 10_000 });
+    const late = await open(`document.getElementById('go').addEventListener('click', () => show('<p role="alert">Missing field</p>'));`);
+    expect(await patient(context(late).ctx)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('showed an error') });
     const silent = await open('');
     expect(await submitter(context(silent).ctx)).toMatchObject({ kind: 'failed', detail: expect.stringContaining('nothing recognisable') });
   });
@@ -100,5 +106,53 @@ describe('the shared submitter', () => {
     const page = await open(`document.getElementById('go').addEventListener('click', () => show('<h1>Application received</h1>'));`);
     const { ctx } = context(page);
     expect(await submitter({ ...ctx, frame: page.mainFrame() })).toEqual({ kind: 'submitted' });
+  });
+  it('reads only visible cues, and other wordings of a confirmation', async () => {
+    for (const text of ['Your application has been submitted', 'Thanks for applying', 'Thank you for your application']) {
+      const page = await open(`document.querySelector('form #go').addEventListener('click', () => show('<h1>${text}</h1>'));`,
+        '<p hidden>Thank you for applying</p><button type="submit" id="go" hidden>Submit</button><form><button type="submit" id="go">Submit application</button></form>');
+      expect(await submitter(context(page).ctx)).toEqual({ kind: 'submitted' });
+    }
+  });
+
+  it('ignores an empty alert region, and an alert a confirmation follows', async () => {
+    const empty = await open(`document.getElementById('go').addEventListener('click', () => {
+      show('<div role="alert"></div>');
+      setTimeout(() => show('<h1>Application received</h1>'), 300);
+    });`);
+    expect(await submitter(context(empty).ctx)).toEqual({ kind: 'submitted' });
+    const transient = await open(`document.getElementById('go').addEventListener('click', () => {
+      show('<p role="alert">Sending…</p>');
+      setTimeout(() => show('<h1>Application submitted</h1>'), 30);
+    });`);
+    expect(await submitter(context(transient).ctx)).toEqual({ kind: 'submitted' });
+  });
+
+  it('clicks the submit control again when a code step has no Verify button', async () => {
+    const page = await open(`document.getElementById('go').addEventListener('click', () => {
+      const code = document.getElementById('c');
+      if (!code) return show('<label for="c">Security code*</label><input id="c">');
+      if (code.value === 'AB12CD') show('<p>Thank you for applying</p>');
+    });`);
+    const { ctx, authorize, issued } = context(page);
+    const result = await submitter(ctx);
+    if (result.kind !== 'verification') throw new Error(`expected a verification step, got ${result.kind}`);
+    expect(await result.enter('AB12CD', authorize)).toEqual({ kind: 'submitted' });
+    expect(issued).toEqual(['click', 'click']);
+  });
+
+  it('reads the page when the application frame detaches after Submit', async () => {
+    const page = await open('', '<iframe id="app" srcdoc="<form><button type=submit id=go>Submit application</button></form>"></iframe>');
+    await page.evaluate(`(() => {
+      const frame = document.getElementById('app');
+      frame.contentDocument.addEventListener('submit', (event) => event.preventDefault());
+      frame.contentDocument.getElementById('go').addEventListener('click', () => setTimeout(() => {
+        frame.remove();
+        document.body.insertAdjacentHTML('beforeend', '<h1>Thank you for applying</h1>');
+      }, 0));
+    })()`);
+    const frame = page.frames().find((f) => f !== page.mainFrame());
+    if (!frame) throw new Error('no application frame');
+    expect(await submitter({ ...context(page).ctx, frame })).toEqual({ kind: 'submitted' });
   });
 });

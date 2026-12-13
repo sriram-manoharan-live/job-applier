@@ -8,30 +8,48 @@ export interface SubmitterOptions {
   /** How long the ATS has to answer a click. */
   timeoutMs?: number;
   pollMs?: number;
+  /** How long a confirmation may still follow an alert before the alert counts as the answer. */
+  alertGraceMs?: number;
 }
 
 /**
  * What the page shows after a click. These cues are deliberately generic and narrow: a code input
  * labelled as a verification or security code, a Verify button, an "application submitted/received"
- * or "thank you for applying" message, an alert. Anything else is no answer, which is reported as such.
+ * or "thank you for applying" message, an alert with text. Anything else is no answer, which is reported
+ * as such. Only visible matches count, so a hidden template or a hidden duplicate never decides.
  */
-const codeInput = (root: Root) => root.getByLabel(/^\s*(?:verification|security) code\s*$/i);
-const verifyButton = (root: Root) => root.getByRole('button', { name: /^\s*(?:verify|confirm)(?: code)?\s*$/i });
-const confirmation = (root: Root) => root.getByText(/application (?:submitted|received)|thank you for applying/i);
-const alert = (root: Root) => root.getByRole('alert');
+const codeInput = (root: Root) => root.getByLabel(/\b(?:verification|security) code\b/i).visible();
+const verifyButton = (root: Root) => root.getByRole('button', { name: /^\s*(?:verify|confirm)(?: code)?\s*$/i }).visible();
+const confirmation = (root: Root) =>
+  root.getByText(/application (?:has been |was )?(?:submitted|received|sent)|thanks? (?:you )?for (?:applying|your application)/i).visible();
+/** An empty live region is not an error. */
+const alerts = (root: Root) => root.getByRole('alert').visible().filter({ hasText: /\S/ });
 
-const visible = (locator: Locator) => locator.first().isVisible();
+const shown = (locator: Locator) => locator.first().isVisible();
 
-/** `codeStep`: a code input counts as an answer (after Submit), not while the code step itself is open. */
+/**
+ * `codeStep`: a code input counts as an answer (after Submit), not while the code step itself is open.
+ * `at` is where to look: an embedded application frame may detach when the host page moves on to its own
+ * confirmation, and then the page is read instead.
+ */
 async function answer(
-  root: Root, { timeoutMs = 30_000, pollMs = 100 }: SubmitterOptions, alertsBefore: number, codeStep: boolean,
+  at: () => Root, { timeoutMs = 30_000, pollMs = 100, alertGraceMs = 2_000 }: SubmitterOptions,
+  alertsBefore: number, codeStep: boolean,
 ): Promise<Answer> {
   const deadline = Date.now() + timeoutMs;
+  let alertSeen: number | undefined;
   for (;;) {
-    if (await visible(confirmation(root))) return 'submitted';
-    if (codeStep && await visible(codeInput(root))) return 'verification';
-    if (await alert(root).count() > alertsBefore) return 'error';
-    if (Date.now() >= deadline) return 'none';
+    const root = at();
+    if (await shown(confirmation(root))) return 'submitted';
+    if (codeStep && await shown(codeInput(root))) return 'verification';
+    const now = Date.now();
+    if (await alerts(root).count() > alertsBefore) {
+      alertSeen ??= now;
+      if (now - alertSeen >= alertGraceMs) return 'error';
+    } else {
+      alertSeen = undefined;
+    }
+    if (now >= deadline) return alertSeen === undefined ? 'none' : 'error';
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
@@ -41,29 +59,32 @@ const rejected = 'The application system showed an error after Submit. Check the
 
 /**
  * A driver's `submitApplication` (R17): clicks the review page's submit control with the gate's token,
- * then reads the answer. A verification step types the code it is given and clicks Verify.
+ * then reads the answer. A verification step types the code it is given and clicks Verify, or, where the
+ * step has no Verify button, the submit control again (Greenhouse asks for the code above its Submit).
  */
 export function createSubmitter(
   submitControl: (root: Root) => Locator, options: SubmitterOptions = {},
 ): (ctx: SubmitContext) => Promise<SubmitResult> {
   return async ({ page, frame, guard, authorize }) => {
-    const root = frame ?? page;
-    const button = submitControl(root).first();
-    if (!await visible(button)) return { kind: 'failed', detail: 'The submit button is not on the page.' };
-    const alerts = await alert(root).count();
+    const at = (): Root => (frame && !frame.isDetached() ? frame : page);
+    const root = at();
+    const button = submitControl(root).visible().first();
+    if (!await shown(button)) return { kind: 'failed', detail: 'The submit button is not on the page.' };
+    const before = await alerts(root).count();
     await guard(button, { kind: 'click' }, await authorize(button));
-    const first = await answer(root, options, alerts, true);
+    const first = await answer(at, options, before, true);
     if (first === 'submitted') return { kind: 'submitted' };
     if (first !== 'verification') return { kind: 'failed', detail: first === 'error' ? rejected : noAnswer };
     return {
       kind: 'verification',
       async enter(code, authorizeVerify) {
-        const verify = verifyButton(root).first();
-        if (!await visible(verify)) return { kind: 'failed', detail: 'The verification step has no Verify button.' };
-        await codeInput(root).first().fill(code);
-        const before = await alert(root).count();
+        const step = at();
+        const verify = await shown(verifyButton(step)) ? verifyButton(step).first() : submitControl(step).visible().first();
+        if (!await shown(verify)) return { kind: 'failed', detail: 'The verification step has no Verify button.' };
+        await codeInput(step).first().fill(code);
+        const count = await alerts(step).count();
         await guard(verify, { kind: 'click' }, await authorizeVerify(verify));
-        const next = await answer(root, options, before, false);
+        const next = await answer(at, options, count, false);
         return next === 'submitted'
           ? { kind: 'submitted' }
           : { kind: 'failed', detail: next === 'error' ? 'The code was not accepted.' : noAnswer };

@@ -13,7 +13,7 @@ it.each([
   ['workday', workday, 'locator', '[data-automation-id="bottom-navigation-next-button"]'],
   ['jobvite', jobvite, 'getByRole', 'button'],
 ] as const)('%s looks for its own submit control and asks for no token when it is absent', async (_name, driver, method, selector) => {
-  const missing = { first: () => missing, isVisible: async () => false };
+  const missing = { first: () => missing, visible: () => missing, isVisible: async () => false };
   const page = { locator: vi.fn(() => missing), getByRole: vi.fn(() => missing) } as unknown as Page;
   const authorize = vi.fn();
   const guard = vi.fn();
