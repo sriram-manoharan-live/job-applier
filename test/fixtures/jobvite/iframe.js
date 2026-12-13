@@ -7,6 +7,7 @@
   if (!slot || !job) return;
   const frame = document.createElement('iframe');
   frame.title = 'Apply';
+  frame.className = 'jv-careersite-iframe';
   frame.style.cssText = 'width:100%;height:1200px;border:0';
   // The query is passed on whole, so a test can ask the hosted page for its optional variants.
   frame.src = `${slot.dataset.hosted}/jobvite/apply.html${window.location.search}`;

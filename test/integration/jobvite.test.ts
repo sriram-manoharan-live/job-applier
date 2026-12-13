@@ -225,7 +225,7 @@ describe('the Jobvite driver', () => {
     const page = await newPage();
     await page.goto(server().url('/jobvite/embed.html?p=job/job1/apply'));
     const frame = await (await page.waitForSelector('iframe')).contentFrame();
-    await frame!.waitForSelector('form.jv-form');
+    await frame!.waitForSelector('form[name="scopeData.applyForm"]');
     const guard = createActionGuard({ mode: 'dry-run', logger: { warn: () => undefined }, dangerousActions: jobvite.dangerousActions });
     const context: RunContext = {
       page, frame: frame!, guard, target: target(), mode: 'dry-run', appId, profile: parseProfile(profileData(), profilePath()),
@@ -237,13 +237,15 @@ describe('the Jobvite driver', () => {
     expect(await frame!.locator('#first').inputValue()).toBe('Zebulon');
     expect(await frame!.locator('#sponsor').inputValue()).toBe('no');
     expect(await frame!.getByTestId('resume-name').textContent()).toBe('resume.pdf');
+    // The cookie banner of the company page is left alone: it is not the driver's to dismiss.
+    expect(await page.locator('#onetrust-banner-sdk').isVisible()).toBe(true);
   });
 
   it('asks for a required field the profile leaves empty, then fills it from the saved answer', async () => {
     const html = await readFile(new URL('../fixtures/jobvite/apply.html', import.meta.url), 'utf8');
     server().route('GET', '/jobvite/website.html', (_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-        .end(html.replace('<label for="website">Website</label>', '<label for="website">Website <span class="jv-required">*</span></label>'));
+        .end(html.replace('<label for="website" class="jv-form-field-label">Website</label>', '<label for="website" class="jv-form-field-label">Website <span class="jv-required-label">*</span></label>'));
     });
     const stepsWith = async (data: Record<string, unknown>) => {
       const page = await newPage();
@@ -325,16 +327,51 @@ describe('the Jobvite driver', () => {
   });
 
   it('shows a required upload it has no file for at review instead of asking for it', async () => {
-    const wording = (html: string) => html.replace('>Resume <', '>Résumé/CV <')
-      .replace('<label for="cover">Cover Letter</label>', '<label for="cover">Cover Letter <span class="jv-required">*</span></label>');
+    const wording = (html: string) => html.replace('>Add Resume<', '>Add Writing Sample<');
     const run = await stepsOn('/jobvite/uploads.html', wording, profileData());
     expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
-    expect(keysOf(run.results[0])).toEqual(expect.arrayContaining(['resume cv: filled', 'cover letter: skipped']));
+    expect(keysOf(run.results[0])).toEqual(expect.arrayContaining(['writing sample: skipped', 'cover letter: skipped']));
+  });
+
+  // SRI-94: on the live page `form.jv-form` is the empty "paste your resume" box, and the real form has no class.
+  it('ignores the empty paste forms and finds the real form (the Opentrons "no fields" failure)', async () => {
+    const run = await stepsOn('/jobvite/live-shape.html', (html) => html, profileData());
+    expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
+    expect(await run.page.locator('form.jv-form').count()).toBe(1);
+    expect(await run.page.locator('form.jv-form textarea').inputValue()).toBe('');
+    expect(await run.page.locator('#first').inputValue()).toBe('Zebulon');
+  });
+
+  it('is not fooled by a page that has only the paste forms', async () => {
+    const pasteOnly = (html: string) => html.replace(/<form name="scopeData[^]*?<\/form>/, '');
+    await expect(stepsOn('/jobvite/paste-only.html', pasteOnly, profileData())).rejects.toThrow('application form was not found');
+  });
+
+  it('attaches the resume through its hidden input without opening the Select menu', async () => {
+    const run = await stepsOn('/jobvite/menu.html', (html) => html, profileData());
+    expect(keysOf(run.results[0])).toEqual(expect.arrayContaining(['resume: filled', 'cover letter: skipped']));
+    expect(await run.page.getByTestId('resume-name').textContent()).toBe('resume.pdf');
+    expect(await run.page.getByTestId('cover-name').textContent()).toBe('');
+    expect(await run.page.evaluate(() => (globalThis as unknown as { menuClicks: number }).menuClicks)).toBe(0);
+  });
+
+  it('reports the resume as a mismatch when the page never lists the file', async () => {
+    const silent = (html: string) => html.replace('<script src="shims/form.js"></script>', '');
+    const run = await stepsOn('/jobvite/silent.html', silent, profileData());
+    expect(keysOf(run.results[0])).toContain('resume: mismatch');
+  });
+
+  it('chooses a radio whose input the page does not render by clicking its label', async () => {
+    const run = await stepsOn('/jobvite/hidden-radio.html', (html) => html, profileData());
+    const radio = run.page.locator('input[name="authorized"][value="yes"]');
+    expect(await radio.isVisible()).toBe(false);
+    expect(await radio.isChecked()).toBe(true);
+    expect(keysOf(run.results[0])).toContain('are you legally authorized to work in the united states: filled');
   });
 
   it('ignores radio option labels and button inputs when reading a field', async () => {
     const odd = (html: string) => html
-      .replace('<legend>Are you Hispanic/Latino?</legend>', '<span>Are you Hispanic/Latino?</span>')
+      .replace('<legend class="jv-form-field-legend">Are you Hispanic/Latino?</legend>', '<span>Are you Hispanic/Latino?</span>')
       .replace('<input id="website" name="website" type="url">', '<input id="website" name="website" type="url"><input type="button" value="Clear">');
     const run = await stepsOn('/jobvite/odd.html', odd, profileData());
     expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'filled', 'filled', 'review']);
@@ -344,9 +381,11 @@ describe('the Jobvite driver', () => {
   });
 
   it('fails loudly for a required control without a label and for a form without fields', async () => {
-    const unlabeled = (html: string) => html.replace(/<legend>Are you legally authorized[^]*?<\/legend>/, '<span>Authorized?</span>');
+    const unlabeled = (html: string) => html.replace(/<legend class="jv-form-field-legend">Are you legally authorized[^]*?<\/legend>/, '<span>Authorized?</span>');
     await expect(stepsOn('/jobvite/unlabeled.html', unlabeled, profileData())).rejects.toThrow('required Jobvite field has no label');
-    const empty = (html: string) => html.replace(/(<form[^>]*>)[^]*<\/form>/, '$1</form>');
+    const empty = (html: string) => html
+      .replace(/(<form name="scopeData[^>]*>)[^]*<\/form>/, '$1<div class="jv-form-field"><label class="jv-form-field-label">Note</label></div></form>')
+      .replace(/<section class="jv-apply-section" id="attachResume">[^]*?<\/section>/, '');
     await expect(stepsOn('/jobvite/empty.html', empty, profileData())).rejects.toThrow('no fields to fill');
   });
 
@@ -360,14 +399,37 @@ describe('the Jobvite driver', () => {
   });
 
   it('never attaches the resume to a document whose label only mentions it', async () => {
-    const mention = (html: string) => html.replace('<label for="cover">Cover Letter</label>', '<label for="cover">Cover letter (not your resume)</label>');
+    const mention = (html: string) => html.replace('>Add Cover Letter<', '>Add Cover letter (not your resume)<');
     const run = await stepsOn('/jobvite/mention.html', mention, profileData());
     expect(keysOf(run.results[0])).toEqual(expect.arrayContaining(['resume: filled', 'cover letter not your resume: skipped']));
     expect(await run.page.getByTestId('resume-name').textContent()).toBe('resume.pdf');
   });
 
+  // SRI-94 coverage: the upload section's edges (no cover-letter section or input, no resume heading text).
+  it('reads the resume alone when the page has no cover-letter section or no input for it', async () => {
+    const noSection = await stepsOn('/jobvite/no-cover.html', (html) => html.replace('class="jv-additional-files jv-apply-section"', 'class="other"'), profileData());
+    expect(keysOf(noSection.results[0])).toContain('resume: filled');
+    expect(keysOf(noSection.results[0]).some((key) => key.startsWith('cover letter'))).toBe(false);
+    const noInput = await stepsOn('/jobvite/no-cover-input.html', (html) => html.replace('id="file-input-1" class="jv-file-input" type="file"', 'id="file-input-1" type="text"'), profileData());
+    expect(keysOf(noInput.results[0])).toContain('resume: filled');
+    expect(keysOf(noInput.results[0]).some((key) => key.startsWith('cover letter'))).toBe(false);
+  });
+
+  it('leaves an upload with no name alone', async () => {
+    const nameless = (html: string) => html.replace('>Add Resume<span class="jv-required-label">*</span>', '><span></span>');
+    const run = await stepsOn('/jobvite/nameless.html', nameless, profileData());
+    expect(keysOf(run.results[0]).some((key) => key.startsWith('resume'))).toBe(false);
+  });
+
+  it('fills a resume question inside the form from its own file input', async () => {
+    const inline = (html: string) => html.replace('<h2>Personal Information</h2>', `<h2>Personal Information</h2>
+      <div class="jv-form-field"><label class="jv-form-field-label">Upload your CV</label><input id="inline-cv" type="file"><ul class="jv-file-list"></ul></div>`);
+    const run = await stepsOn('/jobvite/inline-cv.html', inline, profileData());
+    expect(keysOf(run.results[0]).some((key) => key.startsWith('upload your cv'))).toBe(true);
+  });
+
   it('asks for an unknown question marked required on its wrapper', async () => {
-    const marked = (html: string) => html.replace('<div class="jv-field" id="jv-notes" hidden>', '<div class="jv-field jv-required" id="jv-notes">');
+    const marked = (html: string) => html.replace('<div class="jv-form-field" id="jv-notes" hidden>', '<div class="jv-form-field jv-required" id="jv-notes">');
     const run = await stepsOn('/jobvite/marked.html', marked, profileData());
     expect(run.results.map(({ kind }) => kind)).toEqual(['filled', 'needs-input']);
     expect(run.results[1]).toMatchObject({ questions: [{ key: 'anything else we should know', required: true }] });
@@ -381,7 +443,7 @@ describe('the Jobvite driver', () => {
   });
 
   it('does not give the resume to a document field that tells the candidate not to upload it', async () => {
-    const warned = (html: string) => html.replace('<label for="cover">Cover Letter</label>', '<label for="cover">Additional documents (do not upload your resume)</label>');
+    const warned = (html: string) => html.replace('>Add Cover Letter<', '>Add Additional documents (do not upload your resume)<');
     const run = await stepsOn('/jobvite/warned.html', warned, profileData());
     expect(keysOf(run.results[0]).find((entry) => entry.startsWith('additional documents'))).toMatch(/: skipped$/);
   });
@@ -412,7 +474,7 @@ describe('the Jobvite driver', () => {
 
   it('refuses the send control in dry-run through its dangerous-action matcher', async () => {
     const page = await newPage();
-    await page.setContent('<form class="jv-form"><button type="button">Apply now for Opentrons</button></form>');
+    await page.setContent('<form><button type="button">Apply now for Opentrons</button></form>');
     const guard = createActionGuard({ mode: 'dry-run', logger: { warn: () => undefined }, dangerousActions: jobvite.dangerousActions });
     await expect(guard(page.getByRole('button'), { kind: 'click' })).rejects.toMatchObject({
       constructor: GuardStop, actionClass: 'submit',

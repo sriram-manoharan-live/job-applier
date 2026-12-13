@@ -22,6 +22,8 @@ export interface Field {
   /** The options of a select or radio group, without the empty placeholder. */
   options: string[];
   wrapper: Locator;
+  /** An upload whose input is not inside its wrapper (the resume section): the input and where its name shows. */
+  upload?: { input: Locator; confirmation: Locator };
 }
 
 /** What a field is filled with: a profile value or a saved answer. */
@@ -47,6 +49,38 @@ async function optionsOf(wrapper: Locator, kind: ControlKind): Promise<string[]>
   return css ? (await wrapper.locator(css).allInnerTexts()).map(squash) : [];
 }
 
+/** The caption without its "Add " prefix and required mark: "Add Resume*" is the question "Resume". */
+const uploadLabel = (text: string): string => squash(text).replace(/\s*\*$/, '').replace(/^add\s+/i, '');
+
+/**
+ * The uploads, which Jobvite keeps out of the question list: a "Add Resume" section whose hidden file
+ * inputs (the resume's, then the additional-files one for a cover letter) sit in dropdowns of the page.
+ * The inputs are set directly, so the "Select" menu is never opened.
+ */
+async function readUploads(root: Frame): Promise<Field[]> {
+  const section = root.locator(selectors.resumeSection);
+  if (await section.count() === 0 || !await section.isVisible()) return [];
+  const inputs = root.locator(selectors.fileInputs);
+  const total = await inputs.count();
+  const uploads: Field[] = [];
+  const add = async (label: string, index: number, wrapper: Locator, required: boolean) => {
+    if (!label || index >= total) return;
+    uploads.push({
+      key: normalizeQuestionKey(label), label, kind: 'file', required, voluntary: false, options: [], wrapper,
+      upload: { input: inputs.nth(index), confirmation: wrapper.locator(selectors.fileList).first() },
+    });
+  };
+  const header = (await section.locator(selectors.resumeHeader).allInnerTexts()).join(' ');
+  const required = await section.locator(selectors.resumeMenu).first().getAttribute('aria-required') === 'true';
+  await add(uploadLabel(header), 0, section, required);
+  const cover = root.locator(selectors.coverSection).first();
+  if (await cover.count() > 0) {
+    const text = (await cover.locator('[role="button"], a, button').first().allInnerTexts()).join(' ');
+    await add(uploadLabel(text), 1, cover, false);
+  }
+  return uploads;
+}
+
 /**
  * The questions on the form that can be told apart: a field needs a label and a control. A note
  * without a control and an optional control without a label (a honeypot) are not questions, and are
@@ -56,7 +90,7 @@ export async function readFields(root: Frame): Promise<Field[]> {
   // Positions among every field, hidden ones included: showing a follow-up question must not shift
   // the locators of the fields read before it.
   const wrappers = root.locator(`${selectors.form} ${selectors.field}`);
-  const fields: Field[] = [];
+  const fields: Field[] = await readUploads(root);
   for (let index = 0, count = await wrappers.count(); index < count; index += 1) {
     const wrapper = wrappers.nth(index);
     if (!await wrapper.isVisible()) continue;
@@ -92,7 +126,7 @@ export function pendingQuestion({ key, label, kind, options, required }: Field):
  * never converted by guessing.
  */
 export function fillField(
-  ctx: FillContext, { key, kind, wrapper }: Field, answer: Answer, settings: MatchOptionSettings = {},
+  ctx: FillContext, { key, kind, wrapper, upload }: Field, answer: Answer, settings: MatchOptionSettings = {},
 ): Promise<FieldStatus> {
   const value = Array.isArray(answer) ? answer.join(', ') : answer;
   switch (kind) {
@@ -107,9 +141,9 @@ export function fillField(
     case 'file':
       return fillFile(ctx, {
         key,
-        input: wrapper.locator('input[type="file"]'),
+        input: upload?.input ?? wrapper.locator('input[type="file"]'),
         file: value as string,
-        confirmation: wrapper.locator(selectors.fileName),
+        confirmation: upload?.confirmation ?? wrapper.locator(selectors.fileList).first(),
       });
     case 'text':
     case 'textarea':
