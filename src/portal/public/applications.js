@@ -3,7 +3,6 @@
 import { el, request, say } from './api.js';
 
 const POLL_MS = 1000;
-const OPEN = ['draft', 'needs-input', 'blocked', 'at-review'];
 
 /** One input per pending question, by its type; `read()` gives the answer, or undefined when left empty. */
 function questionInput(question, index) {
@@ -112,7 +111,7 @@ export function applicationsView(root) {
       detail.replaceChildren(el('p', { class: 'error', text: error.message }));
       return;
     }
-    const { application, progress, profileChanged } = data;
+    const { application, progress, profileChanged, open } = data;
     const children = [
       el('h2', { text: `${application.company}${application.title ? ` · ${application.title}` : ''}` }),
       el('p', { id: 'detail-status', text: `Status: ${application.status}${progress ? ` · step ${progress.currentStep}` : ''}` }),
@@ -123,7 +122,7 @@ export function applicationsView(root) {
       children.push(el('p', { class: 'flag', text: 'Profile changed since fill. ' }, refill));
     }
     // Filled from an older profile, a resume would be refused: the re-fill above is the way on.
-    if (!profileChanged && progress && !progress.finished && OPEN.includes(application.status)) {
+    if (!profileChanged && progress && !progress.finished && open) {
       if (progress.pendingQuestions.length) {
         children.push(questionsForm(application.appId, progress.pendingQuestions));
       } else if (application.status === 'needs-input') {

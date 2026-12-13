@@ -7,7 +7,7 @@ import {
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
 import { InvalidTransition, isStatus, type Tracker, type TrackerEntry } from '../tracker/index.ts';
-import { currentFingerprint, profileChanged } from './freshness.ts';
+import { currentFingerprint, isOpen, profileChanged } from './freshness.ts';
 import { asObject, HttpError } from './http.ts';
 import type { JobRunner } from './jobs.ts';
 import type { Route } from './router.ts';
@@ -108,11 +108,11 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     }
   }
 
-  /** Changes the answers bank in place, so a save never drops an answer another write added meanwhile. */
-  const editAnswers = (change: (answers: Record<string, unknown>) => void) => serial(async () => {
+  /** Changes the stored answers bank (a change edits its copy, or returns a whole new bank), so a save never drops an answer another write added meanwhile. */
+  const editAnswers = (change: (answers: Record<string, unknown>) => Record<string, unknown> | void) => serial(async () => {
     const { file, raw } = await readProfile();
-    const answers = { ...(raw['answers'] ?? {}) as Record<string, unknown> };
-    change(answers);
+    const current = { ...(raw['answers'] ?? {}) as Record<string, unknown> };
+    const answers = change(current) ?? current;
     await saveProfile(file, { ...raw, answers });
     answered.clear();
     return { json: { answers } };
@@ -132,19 +132,20 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
    * (or key) is the answer's key. Derived from stored progress; nothing extra is recorded.
    */
   async function answerUsage(keys: string[]): Promise<Record<string, Usage[]>> {
-    const entries = new Map((await tracker.list()).map((application) => [application.appId, application]));
+    const [listed, stored] = await Promise.all([tracker.list(), store.list()]);
+    const entries = new Map(listed.map((application) => [application.appId, application]));
     const usage: Record<string, Usage[]> = {};
-    for (const { appId, state } of await store.list()) {
+    for (const { appId, state } of stored) {
       const application = entries.get(appId);
       if (!state || !application) continue;
-      const asked = new Set([
+      const asked = [
         ...state.fields.filter(({ status }) => status === 'filled').map(({ key, label }) => normalizeQuestionKey(label ?? key)),
         ...state.pendingQuestions.flatMap(({ key, label }) => [normalizeQuestionKey(label), normalizeQuestionKey(key)]),
-      ]);
+      ];
       const { company, title, status } = application;
       // The engine's own test, so an answer stored under an older spelling shows the applications that used it.
       for (const key of keys) {
-        if ([...asked].some((question) => answersQuestion(key, question))) (usage[key] ??= []).push({ appId, company, title, status });
+        if (asked.some((question) => answersQuestion(key, question))) (usage[key] ??= []).push({ appId, company, title, status });
       }
     }
     return usage;
@@ -159,7 +160,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         json: {
           applications: await Promise.all(applications.map(async (application) => ({
             ...summary(application),
-            profileChanged: profileChanged(application.status, await stateOf(application.appId), fingerprint),
+            // Only an open application can be flagged: a finished one needs no state read.
+            profileChanged: isOpen(application.status)
+              && profileChanged(application.status, await stateOf(application.appId), fingerprint),
           }))),
         },
       };
@@ -172,7 +175,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       return {
         json: {
           application, progress: state ? progress(state) : null, screenshots,
-          profileChanged: profileChanged(application.status, state, fingerprint),
+          profileChanged: profileChanged(application.status, state, fingerprint), open: isOpen(application.status),
         },
       };
     }],
@@ -257,8 +260,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       return serial(async () => {
         // The answers bank is the stored one: the page's copy may predate answers saved since (a resume, the bank).
         const { file, raw } = await readProfile();
-        const profile: Record<string, unknown> = { ...given, answers: raw['answers'] };
-        if (profile['answers'] === undefined) delete profile['answers'];
+        const profile = { ...given, answers: raw['answers'] };
         await saveProfile(file, profile);
         answered.clear();
         return { json: { profile } };
@@ -303,10 +305,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         bank.set(key, parsed.data);
       }
       const answers = Object.fromEntries(bank);
-      return editAnswers((current) => {
-        for (const key of Object.keys(current)) delete current[key];
-        Object.assign(current, answers);
-      });
+      return editAnswers(() => answers);
     }],
   ];
   return routes.map(([method, pattern, handler]) => ({ method, pattern, handler }));

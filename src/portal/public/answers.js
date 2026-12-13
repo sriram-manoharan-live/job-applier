@@ -35,7 +35,7 @@ export function answersBank(root, hooks) {
 
   async function edit(body, done) {
     try {
-      ({ answers } = await request('POST', '/api/answers/edit', body));
+      await request('POST', '/api/answers/edit', body);
       done();
       await load();
       say(status, 'Answer saved.');

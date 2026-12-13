@@ -8,7 +8,8 @@ export type Status = (typeof STATUSES)[number];
 export const isStatus = (value: unknown): value is Status => STATUSES.includes(value as Status);
 
 /** Before anything is sent, a run can go back and forth between these. */
-const BEFORE_SUBMIT = ['draft', 'needs-input', 'blocked', 'at-review'] as const;
+/** The statuses of an application nothing has been sent for yet. */
+export const BEFORE_SUBMIT = ['draft', 'needs-input', 'blocked', 'at-review'] as const;
 const AFTER_SEND = ['confirmed', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'] as const;
 
 const from = (...statuses: readonly Status[]): readonly Status[] => statuses;

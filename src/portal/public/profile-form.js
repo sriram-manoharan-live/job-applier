@@ -135,12 +135,12 @@ export function fromProfile(profile) {
   return entries;
 }
 
-/** How many rows of a repeater the entries hold (indexes need not be contiguous: removed rows leave gaps). */
+/** The row indexes of a repeater the entries hold, ascending (they need not be contiguous: removed rows leave gaps). */
 export function rowIndexes(entries, repeat) {
   const indexes = new Set();
+  const prefix = `${repeat}.`;
   for (const name of Object.keys(entries)) {
-    const found = new RegExp(`^${repeat}\\.(\\d+)\\.`).exec(name);
-    if (found) indexes.add(Number(found[1]));
+    if (name.startsWith(prefix)) indexes.add(Number(name.slice(prefix.length).split('.')[0]));
   }
   return [...indexes].sort((a, b) => a - b);
 }
