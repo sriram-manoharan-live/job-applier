@@ -1,4 +1,6 @@
 export { saveAnswer } from './answers.ts';
+export { DUMMY_PROFILE } from './dummy.ts';
+export { backupPath, writeProfile } from './save.ts';
 export { applicationProfileFingerprint, profileFingerprint } from './fingerprint.ts';
 export { defaultProfilePath, formatIssue, loadProfile, parseProfile, ProfileError } from './load.ts';
 export type { LoadedProfile, ProfileIssue } from './load.ts';

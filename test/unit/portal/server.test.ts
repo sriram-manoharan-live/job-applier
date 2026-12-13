@@ -306,7 +306,7 @@ describe('POST /api/applications/:id/resume and GET /api/jobs/current', () => {
     expect((await call(session, 'GET', '/api/jobs/current')).json()).toEqual({ job: null });
     const reply = await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {});
     expect(reply.status).toBe(202);
-    expect(reply.json()).toEqual({ job: { appId: seeded.appId, state: 'running' } });
+    expect(reply.json()).toEqual({ job: { appId: seeded.appId, kind: 'resume', state: 'running' } });
     expect(spawn).toHaveBeenCalledWith(process.execPath, expect.arrayContaining([
       'resume', seeded.appId, '--json', '--profile', path.resolve(seeded.profilePath),
     ]));
@@ -314,7 +314,7 @@ describe('POST /api/applications/:id/resume and GET /api/jobs/current', () => {
     expect((await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {})).status).toBe(409);
     child.finish(0, '{"status":"review"}\n');
     expect((await call(session, 'GET', '/api/jobs/current')).json()).toEqual({
-      job: { appId: seeded.appId, state: 'finished', exitCode: 0, status: 'review' },
+      job: { appId: seeded.appId, kind: 'resume', state: 'finished', exitCode: 0, status: 'review' },
     });
   });
 
@@ -442,11 +442,11 @@ describe('GET/PUT /api/profile', () => {
 describe('GET/PUT /api/answers', () => {
   it('replaces the answers bank with normalized keys', async () => {
     const { session } = await open();
-    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers: {} });
+    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers: {}, usedBy: {} });
     const reply = await call(session, 'PUT', '/api/answers', { answers: { 'Years of Experience?': '7', relocate: true, langs: ['Go', 'TS'] } });
     const answers = { 'years of experience': '7', relocate: true, langs: ['Go', 'TS'] };
     expect(reply.json()).toEqual({ answers });
-    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers });
+    expect((await call(session, 'GET', '/api/answers')).json()).toEqual({ answers, usedBy: {} });
     expect((await profileOnDisk())['person']).toEqual(syntheticProfile()['person']);
   });
 

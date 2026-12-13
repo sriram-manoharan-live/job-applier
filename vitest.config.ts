@@ -30,7 +30,9 @@ export default defineConfig({
       // shim) is outside `include`; it is exercised by test/integration/bin.test.ts.
       exclude: [
         'src/**/page-scripts/**', // runs in the browser, not in Node
-        'src/portal/public/**', // the portal page's own script, run by the browser (UI tests: SRI-72)
+        // The portal page's DOM modules run in the browser; the Playwright tests in test/integration/portal-ui.test.ts
+        // drive them. Its pure form mapping (profile-form.js) is measured like any other module.
+        'src/portal/public/!(profile-form).js',
       ],
       reporter: ['text', 'json-summary'],
       thresholds: { perFile: true, 100: true },

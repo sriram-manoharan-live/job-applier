@@ -8,13 +8,20 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+  <p id="dry-run" class="banner" role="alert" hidden></p>
   <header>
     <h1>Job Applier</h1>
     <p id="mode" role="status"></p>
+    <nav>
+      <a href="#applications">Applications</a>
+      <a href="#profile">Profile</a>
+      <a href="#answers">Answers</a>
+    </nav>
   </header>
   <main>
-    <p id="summary" aria-live="polite">Loading…</p>
-    <ul id="applications"></ul>
+    <section id="view-applications" aria-label="Applications"></section>
+    <section id="view-profile" aria-label="Profile" hidden></section>
+    <section id="view-answers" aria-label="Answers bank" hidden></section>
   </main>
 </body>
 </html>

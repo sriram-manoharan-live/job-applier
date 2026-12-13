@@ -12,3 +12,108 @@ body {
 #mode {
   font-weight: 600;
 }
+
+[hidden] {
+  display: none !important;
+}
+
+.banner {
+  background: #b00020;
+  color: #fff;
+  font-weight: 700;
+  margin: 0 0 1rem;
+  padding: 0.6rem 1rem;
+  text-align: center;
+}
+
+nav {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+nav a[aria-current="page"] {
+  font-weight: 700;
+}
+
+fieldset {
+  margin: 0 0 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0 0 0.6rem;
+}
+
+.field.check {
+  align-items: center;
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.row {
+  border-top: 1px solid #8884;
+  padding-top: 0.6rem;
+}
+
+input[type="text"],
+input[type="email"],
+input[type="search"],
+input[type="date"],
+textarea,
+select {
+  font: inherit;
+  max-width: 32rem;
+}
+
+[aria-invalid="true"] {
+  outline: 2px solid #b00020;
+}
+
+.field-error,
+.error {
+  color: #b00020;
+}
+
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.answer {
+  margin: 0 0 0.8rem;
+}
+
+.answer .value {
+  margin: 0 0.6rem;
+}
+
+.used-by {
+  font-size: 0.9em;
+  margin: 0.2rem 0 0;
+}
+
+button.link {
+  background: none;
+  border: 0;
+  color: LinkText;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.badge,
+.flag {
+  color: #8a5a00;
+  font-weight: 600;
+}
+
+.badge {
+  margin-left: 0.5rem;
+}

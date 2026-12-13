@@ -1,0 +1,142 @@
+// The profile editor: one form for the profile schema v1, saved through PUT /api/profile (validated by the same
+// schema as the CLI). Invalid fields are marked with the server's reason; no value is ever shown in a message.
+import { el, request, say } from './api.js';
+import { fromProfile, issueField, rowIndexes, SECTIONS, toProfile } from './profile-form.js';
+
+const inputId = (name) => `field-${name.replace(/\./g, '-')}`;
+
+function input(name, field, value) {
+  const id = inputId(name);
+  const attributes = { id, name, ...(field.required && { 'aria-required': 'true' }) };
+  let control;
+  if (field.type === 'checkbox') {
+    control = el('input', { ...attributes, type: 'checkbox' });
+    control.checked = value === true;
+  } else if (field.type === 'textarea') {
+    control = el('textarea', { ...attributes, rows: '3' });
+    control.value = value ?? '';
+  } else {
+    control = el('input', { ...attributes, type: field.type ?? 'text', autocomplete: 'off' });
+    control.value = value ?? '';
+  }
+  const label = el('label', { for: id, text: `${field.label}${field.required ? ' *' : ''}` });
+  return el('div', { class: field.type === 'checkbox' ? 'field check' : 'field' }, label, control);
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {{ onDummy: (dummy: boolean) => void, onSaved: () => void }} hooks
+ */
+export function profileEditor(root, hooks) {
+  let base = {};
+  let entries = {};
+  const form = el('form', { id: 'profile-form', novalidate: true });
+  const errors = el('div', { id: 'profile-errors', role: 'alert' });
+  const status = el('p', { id: 'profile-status', role: 'status' });
+  const dummy = el('button', { type: 'button', id: 'load-dummy', text: 'Load dummy profile' });
+  root.replaceChildren(el('div', { class: 'toolbar' }, dummy), errors, form, status);
+
+  /** The form as entries, so a re-render (adding a row) keeps what was typed. */
+  function collect() {
+    const collected = {};
+    for (const control of form.querySelectorAll('[name]')) {
+      collected[control.name] = control.type === 'checkbox' ? control.checked : control.value;
+    }
+    return collected;
+  }
+
+  function render() {
+    const children = [];
+    for (const section of SECTIONS) {
+      const fieldset = el('fieldset', { id: `section-${section.id}` }, el('legend', { text: section.title }));
+      if (section.repeat) {
+        const { repeat } = section;
+        for (const index of rowIndexes(entries, repeat)) {
+          const row = el('div', { class: 'row', 'data-row': `${repeat}.${index}` });
+          for (const field of section.fields) {
+            const name = `${repeat}.${index}.${field.name}`;
+            row.append(input(name, field, entries[name]));
+          }
+          const remove = el('button', { type: 'button', class: 'remove', text: `Remove ${section.title.toLowerCase()}` });
+          remove.addEventListener('click', () => {
+            entries = collect();
+            for (const name of Object.keys(entries)) if (name.startsWith(`${repeat}.${index}.`)) delete entries[name];
+            render();
+          });
+          row.append(remove);
+          fieldset.append(row);
+        }
+        const add = el('button', { type: 'button', id: `add-${repeat}`, text: `Add ${section.title.toLowerCase()}` });
+        add.addEventListener('click', () => {
+          entries = collect();
+          const next = Math.max(-1, ...rowIndexes(entries, repeat)) + 1;
+          entries[`${repeat}.${next}.${section.fields[0].name}`] = '';
+          render();
+        });
+        fieldset.append(add);
+      } else {
+        for (const field of section.fields) fieldset.append(input(field.name, field, entries[field.name]));
+      }
+      children.push(fieldset);
+    }
+    children.push(el('button', { type: 'submit', id: 'save-profile', text: 'Save profile' }));
+    form.replaceChildren(...children);
+  }
+
+  function clearIssues() {
+    errors.replaceChildren();
+    for (const node of form.querySelectorAll('.field-error')) node.remove();
+    for (const node of form.querySelectorAll('[aria-invalid]')) node.removeAttribute('aria-invalid');
+  }
+
+  function showIssues(issues) {
+    const list = el('ul');
+    for (const issue of issues) {
+      list.append(el('li', { text: `${issue.path}: ${issue.message}` }));
+      const name = issueField(issue.path);
+      const control = name && form.querySelector(`#${inputId(name)}`);
+      if (!control) continue;
+      control.setAttribute('aria-invalid', 'true');
+      control.after(el('span', { class: 'field-error', text: issue.message }));
+    }
+    errors.replaceChildren(el('p', { text: 'The profile was not saved. Fix these fields:' }), list);
+  }
+
+  function show(profile) {
+    base = profile;
+    entries = fromProfile(profile);
+    hooks.onDummy(profile.dummy === true);
+    render();
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    clearIssues();
+    say(status, 'Saving…');
+    const profile = toProfile(collect(), base);
+    request('PUT', '/api/profile', { profile }).then((saved) => {
+      show(saved.profile);
+      say(status, 'Profile saved. The previous version was kept as a backup.');
+      hooks.onSaved();
+    }, (error) => {
+      if (error.issues?.length) showIssues(error.issues);
+      say(status, error.message, true);
+    });
+  });
+
+  dummy.addEventListener('click', () => {
+    clearIssues();
+    request('GET', '/api/profile/dummy').then(({ profile }) => {
+      // The stored profile's answers stay: the dummy only replaces what the form shows.
+      show({ ...profile, answers: base.answers ?? {} });
+      say(status, 'Dummy profile loaded into the form. Nothing is saved until you press Save profile.');
+    }, (error) => say(status, error.message, true));
+  });
+
+  return {
+    load: () => request('GET', '/api/profile').then(({ profile }) => {
+      show(profile);
+      say(status, '');
+    }, (error) => say(status, error.message, true)),
+  };
+}

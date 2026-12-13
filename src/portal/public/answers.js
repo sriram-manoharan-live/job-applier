@@ -1,0 +1,108 @@
+// The answers bank: saved answers by normalized question key, with search, edit (and rename), delete, and the
+// applications that asked each question.
+import { el, request, say } from './api.js';
+
+const display = (value) => Array.isArray(value) ? value.join(', ') : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value;
+
+/** An input for a value of the same kind as the saved one. */
+function valueInput(value, id) {
+  if (typeof value === 'boolean') {
+    const select = el('select', { id, 'aria-label': 'Answer' }, el('option', { value: 'true', text: 'Yes' }), el('option', { value: 'false', text: 'No' }));
+    select.value = String(value);
+    return { control: select, read: () => select.value === 'true' };
+  }
+  if (Array.isArray(value)) {
+    const area = el('textarea', { id, rows: '3', 'aria-label': 'Answer, one choice per line' });
+    area.value = value.join('\n');
+    return { control: area, read: () => area.value.split('\n').map((line) => line.trim()).filter(Boolean) };
+  }
+  const text = el('input', { id, type: 'text', 'aria-label': 'Answer', autocomplete: 'off' });
+  text.value = value;
+  return { control: text, read: () => text.value };
+}
+
+/** @param {HTMLElement} root @param {{ onOpen: (appId: string) => void }} hooks */
+export function answersBank(root, hooks) {
+  let answers = {};
+  let usedBy = {};
+  const search = el('input', { id: 'answers-search', type: 'search', placeholder: 'Search questions and answers', 'aria-label': 'Search answers' });
+  const status = el('p', { id: 'answers-status', role: 'status' });
+  const list = el('ul', { id: 'answers-list' });
+  const newKey = el('input', { id: 'new-answer-key', type: 'text', placeholder: 'Question', 'aria-label': 'New question', autocomplete: 'off' });
+  const newValue = el('input', { id: 'new-answer-value', type: 'text', placeholder: 'Answer', 'aria-label': 'New answer', autocomplete: 'off' });
+  const add = el('form', { id: 'add-answer', class: 'inline' }, newKey, newValue, el('button', { type: 'submit', text: 'Add answer' }));
+  root.replaceChildren(search, add, status, list);
+
+  async function edit(body, done) {
+    try {
+      ({ answers } = await request('POST', '/api/answers/edit', body));
+      done();
+      await load();
+      say(status, 'Answer saved.');
+    } catch (error) {
+      say(status, error.message, true);
+    }
+  }
+
+  function row(key, value) {
+    const item = el('li', { class: 'answer', 'data-key': key });
+    const users = usedBy[key] ?? [];
+    const used = el('p', { class: 'used-by' }, users.length ? 'Asked by: ' : 'Not asked by any stored application');
+    users.forEach((user, index) => {
+      const open = el('button', { type: 'button', class: 'link', text: `${user.company}${user.title ? ` · ${user.title}` : ''} (${user.status})` });
+      open.addEventListener('click', () => hooks.onOpen(user.appId));
+      used.append(...(index ? [', '] : []), open);
+    });
+    const editButton = el('button', { type: 'button', class: 'edit', text: 'Edit' });
+    const remove = el('button', { type: 'button', class: 'delete', text: 'Delete' });
+    item.append(el('strong', { class: 'key', text: key }), el('span', { class: 'value', text: display(value) }), editButton, remove, used);
+
+    remove.addEventListener('click', () => {
+      request('POST', '/api/answers/remove', { key }).then(async () => {
+        await load();
+        say(status, 'Answer deleted.');
+      }, (error) => say(status, error.message, true));
+    });
+    editButton.addEventListener('click', () => {
+      const keyInput = el('input', { type: 'text', class: 'edit-key', 'aria-label': 'Question', autocomplete: 'off' });
+      keyInput.value = key;
+      const valueField = valueInput(value, `edit-value-${list.children.length}`);
+      const form = el('form', { class: 'inline edit-form' }, keyInput, valueField.control, el('button', { type: 'submit', text: 'Save' }));
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        void edit({ key: keyInput.value, previousKey: key, value: valueField.read() }, () => undefined);
+      });
+      item.replaceChildren(form);
+      keyInput.focus();
+    });
+    return item;
+  }
+
+  function render() {
+    const query = search.value.trim().toLowerCase();
+    const keys = Object.keys(answers).sort().filter((key) =>
+      !query || key.includes(query) || String(display(answers[key])).toLowerCase().includes(query));
+    list.replaceChildren(...keys.map((key) => row(key, answers[key])));
+    if (!keys.length) list.append(el('li', { class: 'empty', text: query ? 'No answer matches.' : 'No saved answers yet.' }));
+  }
+
+  async function load() {
+    try {
+      ({ answers, usedBy } = await request('GET', '/api/answers'));
+      render();
+    } catch (error) {
+      say(status, error.message, true);
+    }
+  }
+
+  search.addEventListener('input', render);
+  add.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void edit({ key: newKey.value, value: newValue.value }, () => {
+      newKey.value = '';
+      newValue.value = '';
+    });
+  });
+
+  return { load };
+}

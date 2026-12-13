@@ -7,7 +7,7 @@ const PUBLIC = new URL('../../../src/portal/public/', import.meta.url);
 describe('static assets', () => {
   it('serves each allowlisted asset with its type', async () => {
     expect(await readAsset('/')).toMatchObject({ type: 'text/html; charset=utf-8' });
-    expect((await readAsset('/app.js'))?.body.toString()).toContain('/api/session');
+    expect((await readAsset('/api.js'))?.body.toString()).toContain('/api/session');
     expect(await readAsset('/app.css')).toMatchObject({ type: 'text/css; charset=utf-8' });
   });
 

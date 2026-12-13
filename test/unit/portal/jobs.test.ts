@@ -11,13 +11,13 @@ describe('JobRunner', () => {
     const runner = new JobRunner({ spawn });
     const job = runner.start('a'.repeat(64), ['resume', 'x'], done);
     expect(spawn).toHaveBeenCalledWith(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, 'resume', 'x']);
-    expect(job).toEqual({ appId: 'a'.repeat(64), state: 'running' });
+    expect(job).toEqual({ appId: 'a'.repeat(64), kind: 'resume', state: 'running' });
     expect(runner.busy).toBe(true);
     expect(() => runner.start('b', [])).toThrow('Another application is already running');
     child.stdout.write('progress\n');
     finish(0, '{"status":"review","appId":"x"}\n');
     await vi.waitFor(() => expect(done).toHaveBeenCalledOnce(), { timeout: 10_000 });
-    expect(runner.current).toEqual({ appId: 'a'.repeat(64), state: 'finished', exitCode: 0, status: 'review' });
+    expect(runner.current).toEqual({ appId: 'a'.repeat(64), kind: 'resume', state: 'finished', exitCode: 0, status: 'review' });
     expect(runner.busy).toBe(false);
   });
 
@@ -26,7 +26,7 @@ describe('JobRunner', () => {
     const runner = new JobRunner({ command: 'node', prefix: [], spawn: () => child });
     runner.start('a', []);
     finish(null, 'not json');
-    expect(runner.current).toEqual({ appId: 'a', state: 'finished', exitCode: 1 });
+    expect(runner.current).toEqual({ appId: 'a', kind: 'resume', state: 'finished', exitCode: 1 });
   });
 
   it('ignores a status that is not a string', () => {
@@ -34,7 +34,7 @@ describe('JobRunner', () => {
     const runner = new JobRunner({ spawn: () => child });
     runner.start('a', []);
     finish(1, '{"status":3}\n');
-    expect(runner.current).toEqual({ appId: 'a', state: 'finished', exitCode: 1 });
+    expect(runner.current).toEqual({ appId: 'a', kind: 'resume', state: 'finished', exitCode: 1 });
   });
 
   it('keeps the tail of a long output, where the result line is', () => {
@@ -44,7 +44,7 @@ describe('JobRunner', () => {
     child.stdout.write('{"status":"early"}\n');
     child.stdout.write(`${'x'.repeat(70 * 1024)}\n`);
     finish(0, '{"status":"review"}\n');
-    expect(runner.current).toEqual({ appId: 'a', state: 'finished', exitCode: 0, status: 'review' });
+    expect(runner.current).toEqual({ appId: 'a', kind: 'resume', state: 'finished', exitCode: 0, status: 'review' });
   });
 
   it('stops a running job and waits for its cleanup; stopping when idle does nothing', async () => {
@@ -56,7 +56,7 @@ describe('JobRunner', () => {
     await runner.stop();
     expect(child.kill).toHaveBeenCalledWith('SIGTERM');
     expect(done).toHaveBeenCalledOnce();
-    expect(runner.current).toEqual({ appId: 'a', state: 'finished', exitCode: 1 });
+    expect(runner.current).toEqual({ appId: 'a', kind: 'resume', state: 'finished', exitCode: 1 });
     await runner.stop();
     expect(child.kill).toHaveBeenCalledOnce();
     // A stopped runner starts nothing more.
@@ -77,7 +77,7 @@ describe('JobRunner', () => {
 
   it('finishes when spawning throws', () => {
     const runner = new JobRunner({ spawn: () => { throw new Error('EAGAIN'); } });
-    expect(runner.start('a', [])).toEqual({ appId: 'a', state: 'finished', exitCode: 1 });
+    expect(runner.start('a', [])).toEqual({ appId: 'a', kind: 'resume', state: 'finished', exitCode: 1 });
   });
 
   it('spawns a real process by default', async () => {
