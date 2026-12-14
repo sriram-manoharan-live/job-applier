@@ -52,7 +52,7 @@ if (command === 'draft') {
   out({
     result: {
       subject: item.subject,
-      messages: [{ from: `Candidate <${item.from}>`, authenticatedSender: item.from, at: item.at, body: item.body }],
+      messages: [{ from: `Candidate <${item.from}>`, at: item.at, body: item.body }],
     },
   });
 } else {
