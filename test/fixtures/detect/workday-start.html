@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Workday start page (fixture)</title>
+</head>
+<body>
+  <div id="root"></div>
+  <template id="app"><div data-automation-id="applyAdventurePage"><h2>Start Your Application</h2><a href="#" data-automation-id="applyManually">Apply Manually</a></div></template>
+  <script>
+    setTimeout(() => {
+      document.getElementById("root").append(document.getElementById("app").content.cloneNode(true));
+    }, 300);
+  </script>
+</body>
+</html>

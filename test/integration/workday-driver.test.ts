@@ -228,7 +228,7 @@ describe('step markers', () => {
     const page = await open('?step=review&nomarker=review');
     const { results, error } = await drive(createWorkdayDriver({ timeoutMs: 1_000 }), runContext(page));
     expect(results).toEqual([]);
-    expect((error as Error).message).toContain('one of account, my-information, my-experience');
+    expect((error as Error).message).toContain('one of start, account, my-information, my-experience');
     expect(await clicks(page)).toEqual([]);
   });
 

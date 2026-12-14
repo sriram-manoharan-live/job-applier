@@ -129,8 +129,11 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
   const profile = ctx.profile as Profile;
   const tenantHost = new URL(ctx.target.applyUrl).hostname;
   const navigation: FillContext = { guard: ctx.guard, step: 'navigation', timeoutMs };
+  // The account wall right after the start page is the way in, not an ended session.
+  let cameFrom: string | undefined;
   const adapter: PageAdapter<StepPage> = {
     async identify(previous) {
+      cameFrom = previous?.step.name;
       const step = await currentStep(root, steps, previous?.step, navigation);
       return { key: step.name, order: step.order, terminal: !!step.terminal, step };
     },
@@ -153,7 +156,7 @@ export async function* walk(ctx: RunContext, steps: readonly WorkdayStep[], time
       }
     },
     errors: ({ step }) => readErrors(root, step, false),
-    signedOut: ({ step }) => step.order === 0,
+    signedOut: ({ step }) => step.order === 0 && cameFrom !== 'start',
   };
   yield* walkPages(adapter, { label: 'Workday', resume: ctx.resume, answers: profile.answers });
 }
