@@ -2,7 +2,7 @@ import type { Locator } from 'playwright';
 import type { SubmitAuthorization } from '../browser/authorization.ts';
 import { GuardStop } from '../browser/guard.ts';
 import type { CommandIo } from '../cli/commands/types.ts';
-import { createLineAsker, plain } from '../cli/prompt.ts';
+import { createLineAsker, plain, type LineAsker } from '../cli/prompt.ts';
 import { readVerificationCode, type MailProvider } from '../email/index.ts';
 import type { HomePaths } from '../home/layout.ts';
 import { verificationPolicy, type MockAtsGrant } from '../browser/mock-ats.ts';
@@ -12,6 +12,10 @@ import { stringLeaves } from '../log/index.ts';
 import type { AtsDriver, AtsTarget, RunContext, RunMode, SubmitContext, SubmitResult } from '../types.ts';
 import { failed, type Ask, type Reported } from './channel.ts';
 import { expectedCompany, refusal, type Confirmation, type SubmissionAuthority } from './gate.ts';
+import { aiReview, usedAiAnswers } from '../ai/gate.ts';
+import { listAiAnswers } from '../ai/review.ts';
+import { reviewOnTerminal } from '../ai/terminal.ts';
+import type { ProfileSource } from '../profile/source.ts';
 
 /** Everything the review window's process holds that a submission needs. */
 export interface LiveSession {
@@ -26,6 +30,8 @@ export interface LiveSession {
   authority: SubmissionAuthority;
   store: ApplicationStore;
   home: HomePaths;
+  /** The bank the application was filled from, so AI answers can be reviewed in this window (R56). */
+  source?: ProfileSource;
   /** Absent when the configured provider could not be set up: the candidate types the code. */
   emailClient: MailProvider | undefined;
   now: () => Date;
@@ -95,6 +101,7 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
     const why = refusal({
       profile: live.profile, mode: live.mode, state, confirmation, isAlive: live.isAlive,
       current: { id: live.sessionId, pid: process.pid }, ...(live.mock && { mock: live.mock }),
+      ...(state && { ai: await aiReview(live.home, state) }),
     });
     if (why) return await refuse(live, why);
     // Even when the state could not say so: the click may have happened.
@@ -168,6 +175,22 @@ async function verify(
 }
 
 /**
+ * R56: the application's unreviewed AI answers, listed for the candidate to accept or edit before the confirmation.
+ * Rejecting is not offered here: the form already holds the answer (edit it instead, then refill).
+ */
+async function reviewAiFirst(live: LiveSession, io: CommandIo, asker: LineAsker): Promise<void> {
+  const state = await live.store.load(live.appId);
+  if (!state || !live.source) return;
+  const used = (await usedAiAnswers(live.home, state)).filter(({ record }) => !record.reviewed);
+  if (!used.length) return;
+  const items = (await listAiAnswers(live.home, live.source, { unreviewedOnly: true }))
+    .filter((item) => used.some(({ scope, key }) => scope === item.scope && key === item.key));
+  io.output.write(`This application uses ${used.length} AI answer(s) you have not reviewed. Accept or edit each before submitting:\n`);
+  const tally = await reviewOnTerminal(items, { home: live.home, source: live.source, io, asker, allowReject: false, now: live.now });
+  if (tally.edited) io.output.write('Edited answers are saved; the form still shows the old text. Close this window and run `apply resume <appId>` to refill.\n');
+}
+
+/**
  * The prompt in the review session itself (R17): retype the company name and job ID. It ends when the
  * window closes, which also ends the input, or after a submission.
  */
@@ -177,6 +200,7 @@ export async function promptSubmit(live: LiveSession, io: CommandIo, closed: Pro
   // The review summary is printed first.
   await new Promise((resolve) => setTimeout(resolve, 0));
   try {
+    await reviewAiFirst(live, io, asker);
     for (;;) {
       io.output.write(`To submit, retype the company name (${expectedCompany(live.target)}) and job ID ` +
         `(${live.target.jobId}). Close the window to finish without submitting.\n`);

@@ -87,6 +87,19 @@ describe('refusal', () => {
   });
 });
 
+describe('[R56] refusal while AI answers wait for review', () => {
+  it('refuses until every AI answer the application uses is accepted or edited, listing them', () => {
+    const many = Array.from({ length: 12 }, (_, index) => `Question ${index}`);
+    expect(refusal(base({ ai: { unreviewed: ['Why Acme?'], stale: [] } }))).toBe(
+      '1 AI answer(s) in this application are not reviewed yet. Accept or edit them first (in this window\'s prompt, `apply answers review`, or the portal):\n  - Why Acme?');
+    expect(refusal(base({ ai: { unreviewed: many, stale: [] } }))).toContain('… and 2 more');
+    expect(refusal(base({ ai: { unreviewed: [], stale: ['Why Acme?'] } }))).toMatch(/edited after this form was filled[\s\S]*apply resume/);
+    expect(refusal(base({ ai: { unreviewed: [], stale: [] } }))).toBeUndefined();
+    // The session checks still come first.
+    expect(refusal(base({ mode: 'dry-run', ai: { unreviewed: ['x'], stale: [] } }))).toMatch(/--live/);
+  });
+});
+
 describe('pidAlive', () => {
   it('is true for this process, false for one that does not exist, true when not permitted to signal it', () => {
     expect(pidAlive(process.pid)).toBe(true);

@@ -3,9 +3,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic } from '../home/atomic.ts';
 import { ifPresent } from '../state/files.ts';
+import { ROLE_SLUG } from '../profile/role-slug.ts';
 import { SAFE_DOMAIN } from '../email/provider.ts';
 
-/** `~/.job-applier/config.json`. Only the `mail` section is defined here; other keys are kept. */
+/** `~/.job-applier/config.json`. Only `mail` and `defaultRole` are defined here; other keys are kept. */
 const outlookSchema = z.object({
   /** Public-client app registration (no secret) with the device-code flow enabled. */
   clientId: z.uuid(),
@@ -34,14 +35,39 @@ const monitorSchema = z.object({
   companyDomains: z.record(z.string().min(1).max(100), z.array(domain).max(10)).default({}),
 });
 
+/** The model that reads a resume on `apply import resume` (R45). Effort is explicit: the model's own default is lower. */
+const llmSchema = z.object({
+  provider: z.enum(['anthropic', 'claude-code']).default('anthropic'),
+  model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/).default('claude-opus-5-5'),
+  effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('high'),
+  /** `apply draft` (R46): the most one batch of drafted answers may cost, in US dollars. */
+  maxDraftCostUsd: z.number().min(0).max(100).default(2),
+  /** R56: answer unknown questions with the model during a run, save them to the role and reuse them. */
+  liveAnswers: z.boolean().default(false),
+  /** R56: the most one setup wizard run may cost, and the most live answers may cost per application, in US dollars. */
+  maxSetupCostUsd: z.number().min(0).max(100).default(5),
+  maxApplicationCostUsd: z.number().min(0).max(100).default(1),
+  /** R56: thinking effort for the setup wizard (thorough) and for live answers (quicker). */
+  setupEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('high'),
+  liveEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
+  /** US dollars per million tokens, for a model the built-in table does not list or whose price changed. */
+  pricing: z.strictObject({
+    input: z.number().min(0), output: z.number().min(0), cacheRead: z.number().min(0), cacheWrite: z.number().min(0),
+  }).optional(),
+});
+
 const configSchema = z.looseObject({
   mail: mailSchema.default({ provider: 'gmail' }),
+  /** The role profile a run uses when none is chosen (R55). */
+  defaultRole: z.string().regex(ROLE_SLUG).optional(),
   monitor: monitorSchema.prefault({}),
+  llm: llmSchema.prefault({}),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
 export type MailConfig = AppConfig['mail'];
 export type MonitorConfig = AppConfig['monitor'];
+export type LlmSettings = AppConfig['llm'];
 
 export const configPath = (home: string): string => path.join(home, 'config.json');
 
@@ -68,12 +94,26 @@ export async function loadConfig(home: string): Promise<AppConfig> {
   return parsed.data;
 }
 
-/** Set `mail.provider`, keeping every other key (also unknown nested ones); written atomically, mode 0600. */
-export async function saveMailProvider(home: string, provider: MailConfig['provider']): Promise<void> {
+/** Changes the raw file (every other key kept, also unknown nested ones); written atomically, mode 0600. */
+async function updateConfig(home: string, change: (raw: Record<string, unknown>) => Record<string, unknown>): Promise<void> {
   await loadConfig(home); // refuses an invalid file rather than rewriting it
   // The raw file is edited, not the parsed copy: the schema strips keys it does not know.
-  const raw = (await readRaw(home)) as { mail?: Record<string, unknown> };
-  const next = { ...raw, mail: { ...raw.mail, provider } };
+  const next = change((await readRaw(home)) as Record<string, unknown>);
   configSchema.parse(next);
   await writeFileAtomic(configPath(home), `${JSON.stringify(next, null, 2)}\n`);
+}
+
+/** Set `mail.provider`, keeping every other key. */
+export async function saveMailProvider(home: string, provider: MailConfig['provider']): Promise<void> {
+  await updateConfig(home, (raw) => ({ ...raw, mail: { ...raw['mail'] as Record<string, unknown> | undefined, provider } }));
+}
+
+/** Set `defaultRole`, keeping every other key. */
+export async function saveDefaultRole(home: string, role: string): Promise<void> {
+  await updateConfig(home, (raw) => ({ ...raw, defaultRole: role }));
+}
+
+/** Turn live AI answers (R56) on or off, keeping every other key. */
+export async function saveLiveAnswers(home: string, on: boolean): Promise<void> {
+  await updateConfig(home, (raw) => ({ ...raw, llm: { ...raw['llm'] as Record<string, unknown> | undefined, liveAnswers: on } }));
 }

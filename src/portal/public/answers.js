@@ -1,6 +1,7 @@
 // The answers bank: saved answers by normalized question key, with search, edit (and rename), delete, and the
 // applications that asked each question.
-import { el, request, say } from './api.js';
+import { aiReviewPanel } from './ai-review.js';
+import { el, request, rolePicker, say, withRole } from './api.js';
 
 const display = (value) => Array.isArray(value) ? value.join(', ') : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value;
 
@@ -26,17 +27,25 @@ function valueInput(value, id) {
 export function answersBank(root, hooks) {
   let answers = {};
   let usedBy = {};
+  /** With role profiles: which layer holds each answer, the role's own or the shared base (R55). */
+  let scopes = {};
+  /** Answers approved from AI drafts (R46): labelled so the candidate knows where they came from. */
+  let approved = [];
+  const picker = rolePicker('answers-role', 'Role profile', () => void load());
   const search = el('input', { id: 'answers-search', type: 'search', placeholder: 'Find a question or answer', 'aria-label': 'Find in answers' });
   const status = el('p', { id: 'answers-status', role: 'status' });
   const list = el('ul', { id: 'answers-list' });
   const newKey = el('input', { id: 'new-answer-key', type: 'text', placeholder: 'Question', 'aria-label': 'New question', autocomplete: 'off' });
   const newValue = el('input', { id: 'new-answer-value', type: 'text', placeholder: 'Answer', 'aria-label': 'New answer', autocomplete: 'off' });
   const add = el('form', { id: 'add-answer', class: 'inline' }, newKey, newValue, el('button', { type: 'submit', text: 'Add answer' }));
-  root.replaceChildren(search, add, status, list);
+  const ai = aiReviewPanel({ role: () => picker.value });
+  root.replaceChildren(picker.node, ai.node, search, add, status, list);
+  /** The request body with the chosen role, when role profiles are in use. */
+  const withPicked = (body) => ({ ...body, ...(picker.value && { role: picker.value }) });
 
   async function edit(body, done) {
     try {
-      await request('POST', '/api/answers/edit', body);
+      await request('POST', '/api/answers/edit', withPicked(body));
       done();
       await load();
       say(status, 'Answer saved.');
@@ -56,10 +65,26 @@ export function answersBank(root, hooks) {
     });
     const editButton = el('button', { type: 'button', class: 'edit', text: 'Edit' });
     const remove = el('button', { type: 'button', class: 'delete', text: 'Delete' });
-    item.append(el('strong', { class: 'key', text: key }), el('span', { class: 'value', text: display(value) }), editButton, remove, used);
+    item.append(el('strong', { class: 'key', text: key }), el('span', { class: 'value', text: display(value) }), editButton, remove);
+    if (approved.includes(key)) item.append(el('span', { class: 'ai-approved', text: 'AI draft, approved by you' }));
+    if (Object.hasOwn(scopes, key)) {
+      item.append(el('span', { class: 'scope', text: scopes[key] === 'base' ? 'Shared by every role' : 'This role only' }));
+      const others = picker.others();
+      if (others.length) {
+        const target = el('select', { class: 'copy-to', 'aria-label': `Copy "${key}" to role` },
+          ...others.map(({ slug, title }) => el('option', { value: slug, text: title })));
+        const copy = el('button', { type: 'button', class: 'copy', text: 'Copy to role' });
+        copy.addEventListener('click', () => {
+          request('POST', '/api/answers/copy', { key, from: picker.value, to: target.value })
+            .then(() => say(status, `Answer copied to ${target.value}.`), (error) => say(status, error.message, true));
+        });
+        item.append(target, copy);
+      }
+    }
+    item.append(used);
 
     remove.addEventListener('click', () => {
-      request('POST', '/api/answers/remove', { key }).then(async () => {
+      request('POST', '/api/answers/remove', withPicked({ key })).then(async () => {
         await load();
         say(status, 'Answer deleted.');
       }, (error) => say(status, error.message, true));
@@ -89,8 +114,12 @@ export function answersBank(root, hooks) {
 
   async function load() {
     try {
-      ({ answers, usedBy } = await request('GET', '/api/answers'));
+      await picker.load();
+      const bank = await request('GET', withRole('/api/answers', picker.value));
+      ({ answers, usedBy, scopes = {} } = bank);
+      approved = bank['ai-draft-approved'] ?? [];
       render();
+      await ai.load();
     } catch (error) {
       say(status, error.message, true);
     }

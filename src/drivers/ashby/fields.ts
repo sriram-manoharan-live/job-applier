@@ -60,7 +60,8 @@ export async function fillEntry(ctx: FillContext, node: Locator, entry: Entry): 
       case 'file':
         return fillFile(step, {
           key, input: node.locator('input[type="file"]'), file: asText(value),
-          confirmation: node.locator(selectors.fileName),
+          // The live page's file-name element has no known class: the entry itself shows the accepted name.
+          confirmation: node,
         });
       case 'location':
         return fillLocation(step, {

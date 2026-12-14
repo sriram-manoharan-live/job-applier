@@ -14,7 +14,7 @@ import { acquireApplicationLock, acquireCreationLock, ApplicationLockBusy } from
 import { appIdSchema, applicationId, parseJson, stateSchema, validate } from './schema.ts';
 import type { ApplicationState } from './schema.ts';
 
-type Progress = Pick<ApplicationState, 'currentStep' | 'fields' | 'pendingQuestions' | 'lastResult' | 'finished' | 'session' | 'walker'>;
+type Progress = Pick<ApplicationState, 'currentStep' | 'fields' | 'pendingQuestions' | 'lastResult' | 'finished' | 'session' | 'walker' | 'aiAnswers'>;
 type CompletedStep = {
   step: string;
   nextStep: string;
@@ -26,6 +26,7 @@ interface CreateApplication {
   mode: RunMode;
   profileFingerprint: string;
   currentStep: string;
+  role?: string;
 }
 
 export class InvalidApplicationState extends Error {}
@@ -49,7 +50,7 @@ export function resumePoint(state: ApplicationState, profileFingerprint: string,
 }
 
 /** What a run has not yet done: the start of a new application, and of a restarted one. */
-const noProgress = () => ({ completedSteps: [], fields: [], pendingQuestions: [], lastResult: null, walker: undefined });
+const noProgress = () => ({ completedSteps: [], fields: [], pendingQuestions: [], lastResult: null, walker: undefined, aiAnswers: undefined });
 
 /** Call mutations in sequence while holding the application host lock. */
 export class ApplicationStore {
@@ -119,6 +120,8 @@ export class ApplicationStore {
     assertSameTarget(state, input.target);
     return this.write({
       ...state, ...input, ...noProgress(),
+      // The run that restarts it says which role it uses now; none for a single-file profile.
+      role: input.role,
       session: undefined, updatedAt: this.touch(state),
     });
   }
@@ -178,11 +181,11 @@ export class ApplicationStore {
     const {
       currentStep = state.currentStep, fields = state.fields,
       pendingQuestions = state.pendingQuestions, lastResult = state.lastResult,
-      finished = state.finished, session = state.session, walker = state.walker,
+      finished = state.finished, session = state.session, walker = state.walker, aiAnswers = state.aiAnswers,
     } = progress;
     if (state.finished && !finished) throw new Error('Application is finished');
     return this.write({
-      ...state, currentStep, fields, pendingQuestions, lastResult, finished, session, walker, updatedAt: this.touch(state),
+      ...state, currentStep, fields, pendingQuestions, lastResult, finished, session, walker, aiAnswers, updatedAt: this.touch(state),
     });
   }
 

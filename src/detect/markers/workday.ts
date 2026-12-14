@@ -7,6 +7,7 @@ export const workday: Marker = {
     '[data-automation-id="jobPostingPage"]',
     '[data-automation-id="jobPostingHeader"]',
     '[data-automation-id="applyFlowPage"]',
+    '[data-automation-id="applyAdventurePage"]',
     '[data-automation-id="adventureButton"]',
   ],
 };

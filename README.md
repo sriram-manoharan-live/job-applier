@@ -14,8 +14,10 @@ Test links provided by the author:
 2. https://opentrons.com/about/jobs?p=job/ohFaBfwr/apply (Jobvite)
 3. https://www.ordergroove.com/jobs/?gh_jid=8752556002 (Greenhouse)
 4. https://hackajob.com/job/ab0fc12a-e8b8-11f1-b4a8-0a05e249917d-staff-software-engineer-forward-deployed
-5. https://workday.wd5.myworkdayjobs.com/en-US/Workday/job/IND.Pune/XMLNAME--GW--Associate-Accounts-Payable-Analyst_JR-0111903/apply/autofillWithResume
-6. https://workday.wd5.myworkdayjobs.com/Workday/job/USA-NY-Remote/Principal-Software-Development-Engineer_JR-0112177
+5. https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite/job/US-CA-Santa-Clara/Senior-Software-Engineer--Agentic-Engineering_JR2018162 (Workday, NVIDIA; account required)
+6. https://salesforce.wd12.myworkdayjobs.com/en-US/External_Career_Site/job/California---Palo-Alto/Senior-Member-of-Technical-Staff---AI-Research--SMTS-_JR371465 (Workday, Salesforce; account required)
+
+Links 5 and 6 replace the author's two Workday postings (Pune AP Analyst JR-0111903, NY Remote Principal SDE JR-0112177), which closed. They were chosen in SRI-96 on 2026-12-13 from the employers' public careers pages. Postings close, so a dead link is expected sooner or later: replace it the same way.
 
 Hard rules (non-negotiable):
 - Testing uses DUMMY data only: ~/.job-applier/dummy/profile.json (has "dummy": true) and ~/.job-applier/dummy/resume.pdf. With a dummy profile the tool runs in dry-run: it fills everything up to the final submit/review step, screenshots each step, and NEVER clicks submit and NEVER creates an account or triggers a verification email. These are real employers' live postings.
@@ -27,6 +29,134 @@ Hard rules (non-negotiable):
 
 Engineering: TypeScript on Node 23, Playwright for the browser, deterministic scripts (the `apply` CLI: resolve, detect, fill, review, submit), per-application resumable state, screenshots per step. Tests run against saved, sanitized HTML fixtures of each ATS served locally (no live sites in unit tests), 100% line/branch/function coverage. Live QA = dry runs against the six test links above, recording screenshots locally and a non-PII step log.
 
+## Role profiles
+
+A candidate who applies for different kinds of roles keeps one profile per role on a shared base (R55):
+
+```
+~/.job-applier/profiles/base/profile.json      person, contact, address, links, work authorization, education, voluntary
+~/.job-applier/profiles/base/answers.json      answers that do not depend on the role (contact, authorization, demographics)
+~/.job-applier/profiles/<role>/profile.json    title, headline, summary, experience, skills, location, own resume / coverLetter, overrides
+~/.job-applier/profiles/<role>/answers.json    that role's answer bank
+```
+
+A run uses the base deep-merged with the role (objects merge, arrays and values of the role replace the base's),
+validated as a whole; an error names the file and the field path, never the value. Answers are looked up in the role
+first, then the base, and an answer given during a run is saved to the role, or to the base for a question about the
+person. If either layer has `"dummy": true`, the whole run is dry-run.
+
+- `apply profile list | create <name> | copy <from> <to> | rename <from> <to> | delete <role> | default <role>`
+- `apply <url> --role <role>` (default: `defaultRole` in `config.json`); `apply resume <appId>` uses the application's own role.
+- `apply portal [--role <role>]`: the **Apply** page takes a job URL and a role (pre-selected to the default) and starts a
+  run that stops at review; the board shows and filters applications by role; the profile and answers editors work
+  per role and can copy answers between roles.
+- A single `~/.job-applier/profile.json` from before roles is migrated on first use into `base` + the role `default`
+  (validated first; the old file is kept as `profile.json.migrated`). `--profile <file>` still runs with one file.
+
+## Importing your LinkedIn data export
+
+LinkedIn is never logged into or scraped. Instead, request your own export (LinkedIn → Settings → Data privacy → Get a
+copy of your data), keep it **outside this repo**, and run:
+
+    apply import linkedin ~/Downloads/Basic_LinkedInDataExport.zip   # or the unzipped folder
+
+- It reads `Profile`, `Positions`, `Education`, `Skills`, `Email Addresses`, `PhoneNumbers` and, if included,
+  `Job Applications` and `Saved Jobs` (every file is optional; column names may vary). The export is read in place;
+  `--copy` keeps a private (0700) copy under `~/.job-applier/imports/`, `apply import prune` deletes everything there.
+- Your applied jobs are added to the board as **applied elsewhere** (skipping ones already tracked, by job link or
+  company and title). `--no-applications` skips them. Saved jobs are only counted.
+- Profile changes (new or changed experience, education, skills, links, name and contact) are only *proposed*: the CLI
+  asks about each one (or `--accept all|<ids>`), and the portal's Profile page lists the rest to accept or dismiss.
+  Accepted changes go through the normal profile save (validated, previous version kept as `profile.json.bak`).
+- LinkedIn job links in the tracker are still resolved only through the public page (`apply resolve`).
+
+## Importing your resume
+
+Put your resume PDF at `~/.job-applier/resume.pdf` (or pass a path) and run:
+
+    apply import resume [resume.pdf]      # or the "Import resume" button on the portal's Profile page
+
+- **Where it goes.** The PDF's text is extracted on this machine, then the resume is sent to a model to read, only on this
+  command or button press (the CLI says so first). Nothing is sent otherwise, and nothing is stored but the proposal.
+  - `anthropic` (default): the Claude API, model `claude-opus-5-5` at `high` effort, the PDF sent inline. Sign in with
+    `ant auth login` (no key to create) or set `ANTHROPIC_API_KEY`; this tool never reads, stores or prints a key.
+  - `claude-code`: headless `claude -p` with no tools, using your Claude Code sign-in (no API key). It gets the
+    extracted text, not the file.
+  - Choose in `~/.job-applier/config.json`: `{ "llm": { "provider": "anthropic", "model": "claude-opus-5-5", "effort": "high" } }`,
+    or for one run `--provider anthropic|claude-code`.
+- **Every value is checked against the resume.** The model must quote the words each value came from; a value whose
+  quote is not in the PDF's own text (or that is not inside its quote) is dropped, and you are told how many.
+- **Nothing is applied until you accept it.** Changes are proposed like the LinkedIn import (`--accept all|<ids>`, or the
+  portal's panel, which shows each change with the resume's words). Gender, race, veteran, disability, work
+  authorization and your saved answers are never read from the resume and never changed by an import.
+- The proposal (values and quotes) waits in `~/.job-applier/imports/resume-proposal.json` (0600) until decided;
+  `apply import prune` removes it. Resume text is never written to logs.
+
+## AI-drafted answers to application questions
+
+When a run stops because the form asks something your profile and saved answers do not cover, a model can draft the
+answers for you to approve:
+
+    apply draft <appId>                   # or "Draft answers" on the application's page in the portal
+    apply <url> --draft                   # draft at once if the run stops at needs-input, then resume
+    apply resume <appId> --draft          # draft, approve, type the rest, then resume
+
+- **Drafts only from your own material**: your profile (without contact details, demographics or work authorization),
+  your saved answers, `~/.job-applier/resume.pdf` and the newest LinkedIn export copy (`apply import linkedin --copy`).
+  The question, its options and help text come from the employer's page and are sent as data the model is told to
+  ignore instructions in. The model has no tools and answers in JSON only.
+- **Every draft is checked.** Each one must quote your sources word for word; a chosen option must be one of the
+  field's own options; a draft with no verifiable quote, low confidence, or a value the field does not take goes back
+  to you as "needs you", with no proposed answer.
+- **Never drafted**: gender, race, ethnicity and other voluntary self-identification, disability, veteran status, work
+  authorization and sponsorship, criminal history, attestations, agreements and signatures, salary and compensation,
+  and file uploads. These questions are not sent to the model at all; you answer them (or save the answer once).
+- **Nothing is filled or submitted until you approve it.** You accept, edit or reject each draft (`--accept
+  all|<keys>` without a terminal). Accepted and edited answers are saved to your answers bank, for the role the
+  application uses, and labelled "AI draft, approved by you" in the portal; later applications fill them like any
+  saved answer. A rejected draft is dropped.
+- **Cost**: before a batch you see the token count and price estimate and are asked to confirm (`--yes` skips the
+  question). `llm.maxDraftCostUsd` in `config.json` caps one batch (default `2`); `llm.pricing` overrides the price per
+  million tokens. With the `claude-code` provider the use counts against your Claude plan instead.
+- Drafts wait in the application's folder (`applications/<appId>/drafts.json`, 0600). Prompts, quotes and answers are
+  never logged; only counts, tokens and timings are shown.
+
+## Setup wizard and live AI answers (R56)
+
+The model can do most of the typing, from your own material only. AI answers are filled at once, but **a real submit
+waits until you have reviewed every AI answer it uses** (R46 is now "review before submitting").
+
+    apply setup --role lead [--title "Engineering Lead"] [--description role.txt]   # draft the role profile and ~80 common answers
+    apply answers review --role lead [--accept all]                              # accept, edit or reject AI answers
+    apply <url> --ai          # answer unknown questions with Claude during the run (or set llm.liveAnswers: true)
+    apply <url> --no-ai       # never, for this run
+
+- **Setup wizard**: from `resume.pdf` (sent to the API as a PDF), the LinkedIn export copy, your profile and the role's
+  title and description, Claude drafts the role's headline, summary and skills (a proposal you accept in the terminal
+  or on the portal's Answers page) and pre-answers a bank of about 80 common questions: years with each listed skill,
+  leadership and team size, notice period, relocation, remote preference, project highlights and more. Answers you
+  already saved are never overwritten.
+- **Live answers**: when a form asks something with no saved answer, the question goes to Claude with the page's text,
+  the role profile and your sources; the answer has the field's own type (one of the options, yes/no, a number, a
+  date or text), is filled, and is saved to the selected role under the question's key, so the next application fills
+  it with no model call. Questions about a specific employer ("Why do you want to work at X?") are saved for that
+  employer only, and only serve as a starting point elsewhere.
+- **Truthfulness**: every answer must quote your sources word for word, and a claim checker refuses skills, employers,
+  degrees, numbers and years the sources do not back. Anything that fails goes back to you as a question. The never-
+  drafted list above applies unchanged; salary is filled only from a figure you saved.
+- **Review**: `apply answers review`, the portal's Answers page (AI answers panel: Accept / Edit / Reject / Accept all
+  shown), or the review window's own prompt, which lists the unreviewed AI answers before asking for the company and job
+  ID. AI answers are outlined in the run's screenshots and marked "AI answer, not reviewed yet" in the run report. An
+  answer edited after the form was filled needs `apply resume <appId>` to refill before submitting.
+- **Claude API**: `claude-opus-5-5`, adaptive thinking with effort `high` for setup and `medium` for live answers
+  (`llm.setupEffort`, `llm.liveEffort`), structured outputs validated with zod, prompt caching on your sources, and the
+  server-side refusal fallback. Credentials: `ant auth login`, `ANTHROPIC_API_KEY`, or an API key saved in the macOS
+  Keychain under the service `job-applier.anthropic-api-key` (account `job-applier`). Budgets: `llm.maxSetupCostUsd`
+  (default 5) per setup and `llm.maxApplicationCostUsd` (default 1) per application. Each call's token counts and cost
+  are appended to `llm-usage.jsonl` (0600) with no application ID, question, answer or name.
+- Provenance (`source: "ai"`, reviewed or not, model, date, verified quotes) is kept in `answer-sources.json`; company
+  answers in `profiles/<role>/company-answers.json`. An opt-in smoke test calls the real API:
+  `JOB_APPLIER_LIVE_LLM=1 npx vitest run test/integration/llm-live.test.ts`.
 
 ## Authoring fixtures
 

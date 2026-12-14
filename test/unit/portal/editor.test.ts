@@ -1,11 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are asserted on loosely */
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { fileSource } from '../../../src/profile/index.ts';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger, memorySink, stringLeaves } from '../../../src/log/index.ts';
 import { JobRunner, startPortal, type Portal } from '../../../src/portal/index.ts';
 import type { Spawner } from '../../../src/portal/jobs.ts';
-import { applicationProfileFingerprint, DUMMY_PROFILE, loadProfile } from '../../../src/profile/index.ts';
+import { applicationProfileFingerprint, DUMMY_PROFILE, loadFromSource, loadProfile } from '../../../src/profile/index.ts';
 import { Tracker } from '../../../src/tracker/index.ts';
 import { main } from '../../../src/cli/main.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
@@ -32,7 +33,7 @@ async function open(options: { questions?: typeof QUESTIONS; profile?: Record<st
   const child = fakeChild();
   const spawn = vi.fn<Spawner>(() => child.child);
   portal = await startPortal({
-    home: seeded.home, profilePath: seeded.profilePath, mode: 'dry-run', token: 'editor-test-token-0123456789abcdefghijklmn',
+    home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: 'dry-run', token: 'editor-test-token-0123456789abcdefghijklmn',
     logger: createLogger({ sink: log, sensitiveValues: stringLeaves(syntheticProfile()) }),
     runner: new JobRunner({ spawn }),
   });
@@ -279,7 +280,7 @@ describe('profile changed since fill', () => {
     const apply = vi.fn(async () => ({ kind: 'review' as const, appId: seeded.appId, step: 'review' }));
     const out = { write: vi.fn() };
     expect(await main(argv, out, { write: vi.fn() }, {
-      start: async () => undefined, load: loadProfile, registry: { apply },
+      start: async () => undefined, load: loadFromSource, registry: { apply },
     })).toBe(0);
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ args: [applyUrl] }));
     expect(spawn.mock.calls[0]![1]).not.toContain('resume');

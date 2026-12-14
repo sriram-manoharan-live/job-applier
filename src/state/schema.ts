@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { ROLE_SLUG } from '../profile/role-slug.ts';
 import type { AtsTarget, FieldStatus, PendingQuestion, RunMode } from '../types.ts';
 
 export const atsName = z.enum(['workday', 'greenhouse', 'ashby', 'jobvite']);
@@ -7,6 +8,8 @@ export const appIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const timestamp = z.iso.datetime();
 const text = z.string().min(1);
 export const jobId = text.regex(/^[\w./%:-]+$/);
+/** The role profile an application was filled with (R55); absent for a single-file profile and older states. */
+export const roleSlug = z.string().regex(ROLE_SLUG);
 
 export function applicationId(target: Pick<AtsTarget, 'ats' | 'jobId'>): string {
   return createHash('sha256').update(JSON.stringify([target.ats, target.jobId])).digest('hex');
@@ -26,6 +29,7 @@ const field = z.object({
   step: text,
   label: text.optional(),
   status: z.enum(['filled', 'mismatch', 'skipped']),
+  ai: z.literal(true).optional(),
 }) satisfies z.ZodType<FieldStatus>;
 const question = z.object({
   key: text,
@@ -63,6 +67,7 @@ export const stateSchema = z.object({
   target: targetSchema.transform(persistedTarget),
   mode,
   profileFingerprint: z.string().regex(/^p2:[a-f0-9]{64}$/),
+  role: roleSlug.optional(),
   currentStep: text,
   completedSteps: z.array(text),
   fields: z.array(field),
@@ -76,6 +81,11 @@ export const stateSchema = z.object({
   walker: z.object({
     pages: z.array(text).min(1).max(100),
   }).optional(),
+  /**
+   * Answers the model wrote during this application's runs (R56): the form key, and the provenance record that says
+   * whether the candidate has reviewed it. A real submit waits until every one is reviewed.
+   */
+  aiAnswers: z.array(z.object({ key: text, scope: z.string().min(1).max(300), recordKey: text })).max(500).optional(),
   /**
    * The run that last drove the application; the submission gate (R17) checks it is still current:
    * not ended, and its pid is the running process.

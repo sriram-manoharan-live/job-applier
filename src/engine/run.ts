@@ -24,7 +24,12 @@ import {
 } from '../state/index.ts';
 import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHints, RunContext, RunMode, StepResult, PendingQuestion } from '../types.ts';
 import { openChannel, socketPath } from '../submission/channel.ts';
-import { createSubmissionAuthority, pidAlive, type SubmissionAuthority } from '../submission/gate.ts';
+import { createSubmissionAuthority, expectedCompany, pidAlive, type SubmissionAuthority } from '../submission/gate.ts';
+import type { LiveAnswerer } from '../ai/live.ts';
+import { stateScope } from '../ai/gate.ts';
+import { outlineField } from './page-scripts/highlight.ts';
+import { aiRecords } from '../draft/provenance.ts';
+import type { ProfileSource } from '../profile/source.ts';
 import { attemptSubmit, promptSubmit, type LiveSession } from '../submission/session.ts';
 import { Tracker } from '../tracker/index.ts';
 import { createAccountServices } from './account.ts';
@@ -40,9 +45,18 @@ export interface RunOptions {
   profile: LoadedProfile;
   /** Continue the stored application, keeping its progress, instead of starting over. */
   resume?: boolean;
+  /** The role profile `profile` was built from (R55), recorded with the application; absent for a single file. */
+  role?: string | null;
   /** The terminal, for the submission prompt in the review window's own process. */
   io?: CommandIo;
+  /** Where `profile` comes from: answers reviewed in the review window are saved there (R56). */
+  source?: ProfileSource;
+  /** R56: answers questions the profile cannot, with the model, and saves them to the role. Absent: they are asked. */
+  live?: LiveAnswerer;
 }
+
+/** Live answering re-enters the form at most this many times per run: what is still missing after that is asked. */
+export const MAX_LIVE_ROUNDS = 2;
 
 export interface EngineDeps {
   resolve: typeof resolve;
@@ -110,6 +124,10 @@ interface Run {
   step: string;
   /** Set when a dummy profile runs against the loopback mock ATS (R32). */
   mock?: MockAtsGrant;
+  /** How many times live answers re-entered the form (R56). */
+  liveRounds?: number;
+  /** Normalized keys of answers the model wrote that the candidate has not reviewed: highlighted when filled (R56). */
+  aiKeys?: Set<string>;
 }
 
 /** For best-effort work whose failure another path already reports. */
@@ -260,6 +278,7 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
   const { driver, context: running } = current.filling!;
   const live: LiveSession = {
     sessionId: app.state.session!.id, appId, target, mode: options.mode, profile: { dummy: isDryRun(options.profile) }, driver, context: running,
+    ...(options.source && { source: options.source }),
     authority: current.authority, store: app.store, home: await deps.home(),
     // An unreadable mail config only means the candidate types the verification code.
     emailClient: await deps.emailClient().catch(() => undefined),
@@ -284,6 +303,10 @@ async function endSession(current: Run): Promise<void> {
   if (session) await record(current, { session: { ...session, endedAt: new Date().toISOString() } });
 }
 
+/** Where a run picks up a stored application: the step, the steps done, and the walker's pages. */
+const resumeFrom = (state: ApplicationState, step: string): NonNullable<RunContext['resume']> =>
+  ({ step, completedSteps: state.completedSteps, ...(state.walker && { pages: state.walker.pages }) });
+
 async function openApplication(current: Run): Promise<Application> {
   const { options, deps, target, appId } = current;
   const store = new ApplicationStore(await deps.home());
@@ -294,13 +317,10 @@ async function openApplication(current: Run): Promise<Application> {
     const stored = await store.load(appId);
     if (!stored) throw new Error('No stored application to resume');
     const step = resumePoint(stored, profileFingerprint, options.mode);
-    current.resume = {
-      step, completedSteps: stored.completedSteps,
-      ...(stored.walker && { pages: stored.walker.pages }),
-    };
+    current.resume = resumeFrom(stored, step);
     state = await store.update(appId, { pendingQuestions: [], lastResult: null, session });
   } else {
-    const input = { target, mode: options.mode, currentStep: 'start', profileFingerprint };
+    const input = { target, mode: options.mode, currentStep: 'start', profileFingerprint, ...(options.role && { role: options.role }) };
     if (await store.load(appId)) await store.restart(appId, input);
     else await store.create(input);
     state = await store.update(appId, { session });
@@ -374,6 +394,11 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
   });
   const { mock } = current;
   current.step = 'fill';
+  // Answers the model wrote that the candidate has not reviewed (the setup wizard's, or an earlier run's) are flagged when filled.
+  if (!current.aiKeys) {
+    const records = await aiRecords(await current.deps.home(), stateScope(current.app!.state));
+    current.aiKeys = new Set(Object.keys(records).filter((key) => !records[key]!.reviewed));
+  }
   const context: RunContext = {
     // On the mock the driver takes its live paths; the guard still confines every dangerous action to the mock.
     page, frame, guard, target, mode: mock ? 'live' : options.mode, appId, profile: options.profile, hints: current.hints,
@@ -389,7 +414,7 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
     // A walker names pages from their headings, which can hold a profile value: never stored as is.
     current.step = current.app!.redact(result.step);
     if (result.kind === 'review') return reachReview(current, page);
-    if (result.kind === 'needs-input') return needsInput(current, page, result);
+    if (result.kind === 'needs-input') return await answerLive(current, page, result) ?? needsInput(current, page, result);
     await saveStep(current, page, result);
     const challenged = await stopOnChallenge(current, page);
     if (challenged) return challenged;
@@ -421,10 +446,14 @@ async function saveStep(current: Run, page: Page, result: Extract<StepResult, { 
   const { appId, step } = current;
   const app = current.app!;
   const { redact } = app;
+  const ai = (key: string, label: string | undefined, status: FieldStatus['status']) => status === 'filled' &&
+    [key, label ?? ''].some((text) => current.aiKeys?.has(normalizeQuestionKey(text)));
+  const highlighted = result.fields.filter(({ key, label, status }) => ai(key, label, status)).flatMap(({ label }) => label ? [label] : []);
+  await highlight(current, page, highlighted);
   await screenshot(current, page, step);
   // Only these keys are kept: a driver cannot smuggle a value into state through an extra one.
   const fields: FieldStatus[] = result.fields.map(({ key, label, status }) =>
-    ({ key: redact(key), step, status, ...(label ? { label: redact(label) } : {}) }));
+    ({ key: redact(key), step, status, ...(label ? { label: redact(label) } : {}), ...(ai(key, label, status) && { ai: true as const }) }));
   // The walker's pages go with the step, so a resumed run knows which pages it has walked (R47).
   const walker = result.page ? { walker: { pages: result.page.pages.map(redact) } } : {};
   if (app.state.completedSteps.includes(step)) {
@@ -450,6 +479,45 @@ function pending(asked: PendingQuestion[], redact: (text: string) => string): Pe
       : { ...question, key, label: redact(question.label) });
   }
   return [...byKey.values()];
+}
+
+/** The page's text, as context for live answers: untrusted, and capped where the prompt is built. */
+async function pageText(current: Run, page: Page): Promise<string | undefined> {
+  const where = current.filling?.context.frame ?? page;
+  // No text (a page mid-navigation) only means no job context.
+  return where.locator('body').innerText({ timeout: 2_000 }).then((text) => text.slice(0, 20_000)).catch(ignore);
+}
+
+/**
+ * R56: before asking the candidate, the questions the profile cannot answer go to the model. Answers that pass every
+ * check are saved to the role's bank (or for this company), added to this run's profile, and the form is entered
+ * again the way \`apply resume\` does, so the driver fills them like any saved answer. Returns undefined when nothing
+ * was answered (the questions are asked as before).
+ */
+async function answerLive(current: Run, page: Page, result: Extract<StepResult, { kind: 'needs-input' }>): Promise<CommandOutcome | undefined> {
+  const { options, target } = current;
+  const app = current.app!;
+  if (!options.live || (current.liveRounds ?? 0) >= MAX_LIVE_ROUNDS) return undefined;
+  current.liveRounds = (current.liveRounds ?? 0) + 1;
+  const questions = pending(result.questions, (text) => text);
+  const round = await options.live.answer({
+    questions, profile: options.profile, company: expectedCompany(target), jobDescription: await pageText(current, page),
+  });
+  app.logger.info({ step: current.step, status: 'done', msg: `live answers: ${round.answered.length} answered, ${round.asked} left to the candidate, ${round.calls} model call(s)` });
+  if (!round.answered.length) return undefined;
+  options.profile = { ...options.profile, answers: { ...options.profile.answers, ...Object.fromEntries(round.answered.map(({ key, value }) => [key, value])) } };
+  const recorded = (app.state.aiAnswers ?? []).filter(({ key }) => !round.answered.some((answer) => answer.key === key));
+  await record(current, { aiAnswers: [...recorded, ...round.answered.map(({ key, scope, recordKey }) => ({ key, scope, recordKey }))] });
+  // Filling has already read the unreviewed keys.
+  for (const { key } of round.answered) current.aiKeys!.add(key);
+  current.resume = resumeFrom(app.state, current.step);
+  return visit(current, page);
+}
+
+/** Outlines the fields holding unreviewed AI answers for the screenshot that follows. Best effort: a field the label does not find is left as is. */
+async function highlight(current: Run, page: Page, labels: readonly string[]): Promise<void> {
+  const where = current.filling?.context.frame ?? page;
+  for (const label of labels) await outlineField(where, label).catch(ignore);
 }
 
 async function needsInput(
@@ -501,6 +569,7 @@ async function reachReview(current: Run, page: Page): Promise<CommandOutcome> {
   // Reached only from filling, which always has an application record.
   const app = current.app!;
   const step = options.until === 'fill' ? 'fill' : 'review';
+  await highlight(current, page, app.state.fields.flatMap(({ ai, label }) => ai && label ? [label] : []));
   await screenshot(current, page, step, true);
   await record(current, {
     // A driver step may share the name; a completed step cannot be current again.
@@ -511,8 +580,15 @@ async function reachReview(current: Run, page: Page): Promise<CommandOutcome> {
     }),
   });
   app.logger.info({ step, status: 'done' });
-  const summary = app.state.fields.map((field) => `  ${field.label ?? field.key}: ${field.status}`);
-  return { kind: 'review', step, message: ['Ready for review. Fields:', ...summary].join('\n') };
+  const summary = app.state.fields.map((field) => `  ${field.label ?? field.key}: ${field.status}${field.ai ? ' (AI answer, not reviewed yet)' : ''}`);
+  const unreviewed = app.state.fields.filter(({ ai }) => ai).length;
+  return {
+    kind: 'review', step,
+    message: [
+      'Ready for review. Fields:', ...summary,
+      ...(unreviewed ? [`${unreviewed} field(s) hold AI answers you have not reviewed: they are outlined in the screenshots, and a real submit waits until you accept or edit them.`] : []),
+    ].join('\n'),
+  };
 }
 
 /**

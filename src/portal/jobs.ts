@@ -2,11 +2,12 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { HttpError } from './http.ts';
 
-/** What a job does: finish an application after answers, or fill it again from a changed profile. */
-export type JobKind = 'resume' | 'refill';
+/** What a job does: finish an application after answers, fill it again from a changed profile, or start one (R55). */
+export type JobKind = 'resume' | 'refill' | 'apply';
 
 export interface Job {
-  appId: string;
+  /** Null for a new application until the run's result names it. */
+  appId: string | null;
   kind: JobKind;
   state: 'running' | 'finished';
   /** The CLI result's status once it has finished (`review`, `needs-input`, …); never its output text. */
@@ -32,13 +33,16 @@ const MAX_OUTPUT = 64 * 1024;
 const defaultSpawn: Spawner = (command, args) =>
   spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'] });
 
-/** The status field of the CLI's `--json` result line, if it printed one. */
-function resultStatus(output: string): string | undefined {
+/** The status and application ID of the CLI's `--json` result line, if it printed one. */
+function resultOf(output: string): { status?: string; appId?: string } {
   try {
-    const status = (JSON.parse(output.trim().split('\n').at(-1)!) as { status?: unknown }).status;
-    return typeof status === 'string' ? status : undefined;
+    const { status, appId } = JSON.parse(output.trim().split('\n').at(-1)!) as { status?: unknown; appId?: unknown };
+    return {
+      ...(typeof status === 'string' && { status }),
+      ...(typeof appId === 'string' && /^[a-f0-9]{64}$/.test(appId) && { appId }),
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -68,7 +72,7 @@ export class JobRunner {
   }
 
   /** Starts the job; `done` runs once it has ended, however it ended. */
-  start(appId: string, args: string[], done: () => Promise<void> = async () => undefined, kind: JobKind = 'resume'): Job {
+  start(appId: string | null, args: string[], done: () => Promise<void> = async () => undefined, kind: JobKind = 'resume'): Job {
     if (this.stopped) throw new HttpError(503, 'The portal is closing');
     if (this.busy) throw new HttpError(409, 'Another application is already running');
     const job: Job = { appId, kind, state: 'running' };
@@ -81,8 +85,9 @@ export class JobRunner {
       this.child = undefined;
       job.state = 'finished';
       job.exitCode = exitCode;
-      const status = resultStatus(output);
+      const { status, appId: named } = resultOf(output);
       if (status !== undefined) job.status = status;
+      job.appId ??= named ?? null;
       void done().catch(() => undefined).finally(settle);
     };
     try {

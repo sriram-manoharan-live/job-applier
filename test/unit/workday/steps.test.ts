@@ -12,8 +12,9 @@ import { notImplemented, type StepContext } from '../../../src/drivers/workday/s
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 // R14: account, My Information, My Experience, Application Questions, Voluntary Disclosures, Self Identify, Review.
+// `start` is the "Start Your Application" chooser that current tenants show first (SRI-96).
 const r14 = [
-  'account', 'my-information', 'my-experience', 'application-questions', 'voluntary-disclosures', 'self-identify', 'review',
+  'start', 'account', 'my-information', 'my-experience', 'application-questions', 'voluntary-disclosures', 'self-identify', 'review',
 ];
 const exists = (file: string) => access(path.join(root, file)).then(() => true, () => false);
 

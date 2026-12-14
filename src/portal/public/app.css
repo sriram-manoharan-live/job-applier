@@ -295,3 +295,48 @@ td {
 .timeline {
   padding-left: 1.25rem;
 }
+
+/* Role profiles (R55): the role on a card, the role pickers and where an answer is kept. */
+.role {
+  display: block;
+  font-size: 0.85em;
+}
+
+.role-picker,
+.note {
+  margin: 0.5rem 0;
+}
+
+.answer .scope {
+  margin: 0 0.5rem;
+  font-size: 0.85em;
+  font-style: italic;
+}
+#linkedin-import { border: 1px solid var(--border, #bbb); border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 1rem; }
+#linkedin-import .changes { list-style: none; padding: 0; }
+#linkedin-import .changes li { display: flex; gap: 0.5rem; align-items: baseline; margin: 0.25rem 0; }
+#resume-import { border: 1px solid var(--border, #bbb); border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 1rem; }
+#resume-import .changes { list-style: none; padding: 0; }
+#resume-import .changes li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; margin: 0.25rem 0; }
+.changes .quote { flex-basis: 100%; margin-left: 1.5rem; font-size: 0.85em; opacity: 0.75; }
+/* AI-drafted answers (R46): a draft sits under its question until the candidate decides. */
+.drafts { margin-bottom: 0.75rem; }
+.draft:empty { display: none; }
+.draft { border-left: 3px solid var(--border, #bbb); padding: 0.25rem 0.75rem; margin: 0 0 0.75rem 0.5rem; font-size: 0.9em; }
+.draft[data-status="drafted"] { border-left-color: #c90; }
+.draft[data-status="accepted"], .draft[data-status="edited"] { border-left-color: #2a7; }
+.draft-sources { margin: 0.25rem 0; padding-left: 1.25rem; opacity: 0.8; }
+.draft-actions { display: flex; gap: 0.5rem; }
+.answer .ai-approved { margin: 0 0.5rem; font-size: 0.85em; font-style: italic; color: #2a7; }
+
+/* R56: AI answers waiting for review. */
+#ai-review { margin: 1rem 0; padding: 0.75rem; border: 1px solid #f59e0b; border-radius: 6px; }
+#ai-review-list { list-style: none; padding: 0; }
+.ai-answer { padding: 0.5rem 0; border-bottom: 1px solid #eee; }
+.ai-answer .question { display: block; }
+.ai-answer .value { margin-right: 0.5rem; }
+.ai-answer .badge { font-size: 0.85em; color: #b45309; margin-right: 0.5rem; }
+.ai-answer.reviewed .badge { color: #2a7; }
+.ai-answer .company { font-size: 0.85em; font-style: italic; margin-right: 0.5rem; }
+.ai-answer .quotes { font-size: 0.85em; color: #555; margin: 0.25rem 0; }
+.field.checkbox { display: flex; gap: 0.5rem; align-items: center; }

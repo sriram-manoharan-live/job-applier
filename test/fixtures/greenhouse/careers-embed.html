@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Company jobs page with an embedded Greenhouse application (fixture)</title>
+  <style>
+    #cookie-banner { position: fixed; left: 16px; bottom: 16px; width: 280px; padding: 16px; background: #fff; border: 1px solid #ccc; }
+  </style>
+</head>
+<body>
+  <!--
+    Shape of a company site (the live link 3 case): the job posting text, an
+    iframe#grnhse_iframe holding the job-boards application well below it, and a cookie banner
+    pinned to the bottom of the page. The frame is cross-origin, as the real one is.
+  -->
+  <header><nav>Product · Solutions · Resources</nav></header>
+  <main>
+    <h1>Staff Engineer</h1>
+    <p>Location: Remote</p>
+    <section style="height: 900px"><h2>About the Role</h2><p>Synthetic posting text that pushes the form out of view.</p></section>
+    <div id="grnhse_app">
+      <iframe id="grnhse_iframe" title="Greenhouse Job Board" scrolling="no" width="100%" height="1600"
+        src="{{ALT_ORIGIN}}/greenhouse/job-boards.html"></iframe>
+    </div>
+  </main>
+  <div id="cookie-banner" role="dialog" aria-label="Cookies">
+    <p>We use cookies to enhance your browsing experience.</p>
+    <button type="button">Accept All</button> <button type="button">Decline</button>
+  </div>
+</body>
+</html>

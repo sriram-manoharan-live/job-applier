@@ -1,8 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import path from 'node:path';
+import { loadConfig, type LlmSettings } from '../config/config.ts';
 import type { HomePaths } from '../home/layout.ts';
+import { createProvider, type LlmProvider } from '../llm/index.ts';
 import { consoleSink, createLogger, type Logger } from '../log/index.ts';
+import { fileSource, roleSource, type ProfileSource } from '../profile/index.ts';
 import { ApplicationStore } from '../state/index.ts';
 import { STATUSES, Tracker, TRANSITIONS } from '../tracker/index.ts';
 import type { RunMode } from '../types.ts';
@@ -35,15 +37,18 @@ const METHODS = new Set(['GET', 'POST', 'PUT']);
 
 export interface PortalOptions {
   home: HomePaths;
-  profilePath: string;
+  /** One profile file, or role profiles with the role the Apply page pre-selects (R55). */
+  profileSource: ProfileSource;
   mode: RunMode;
-  /** Passed on to each `apply resume` the portal starts. */
+  /** Passed on to each run the portal starts. */
   headless?: boolean;
   runner?: JobRunner;
   /** Request log; one line per request with the method, the route pattern and the status, nothing else (R24). */
   logger?: Logger;
   /** The launch token; random unless a test fixes it. */
   token?: string;
+  /** The model that reads a resume; by default the one config.json names. Tests pass a fake. */
+  llm?: (settings: LlmSettings) => LlmProvider;
 }
 
 export interface Portal {
@@ -57,18 +62,21 @@ export interface Portal {
 /** Starts the portal on a random free loopback port. */
 export async function startPortal(options: PortalOptions): Promise<Portal> {
   const { home, mode } = options;
-  const profilePath = path.resolve(options.profilePath);
+  const given = options.profileSource;
+  const source = given.kind === 'file' ? fileSource(given.path) : roleSource(given.home, given.role);
   const logger = options.logger ?? createLogger({ sink: consoleSink() });
   const sessions = new Sessions(options.token);
   const runner = options.runner ?? new JobRunner();
   const store = new ApplicationStore(home);
   const routes = apiRoutes({
+    home,
     tracker: new Tracker(home, { applications: store }),
     store,
-    profilePath,
+    source,
     runner,
     tempRoot: home.root,
-    runArgs: ['--profile', profilePath, ...(mode === 'live' ? ['--live'] : []), ...(options.headless ? ['--headless'] : [])],
+    provider: async () => (options.llm ?? createProvider)((await loadConfig(home.root)).llm),
+    runArgs: [...(mode === 'live' ? ['--live'] : []), ...(options.headless ? ['--headless'] : [])],
   });
   let origin = '';
 
@@ -104,7 +112,9 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
     if (method === 'GET' && pathname === '/api/session') {
       log.route = pathname;
       // The lifecycle too: the page lays out its columns and offers only the moves the tracker allows.
-      sendJson(response, 200, { csrf, mode, dryRun: mode === 'dry-run', statuses: STATUSES, transitions: TRANSITIONS });
+      // R56: whether live AI answers are on in config.json, the Apply page's default; an unreadable config means off.
+      const liveAnswers = await loadConfig(home.root).then((config) => config.llm.liveAnswers, () => false);
+      sendJson(response, 200, { csrf, mode, dryRun: mode === 'dry-run', liveAnswers, statuses: STATUSES, transitions: TRANSITIONS });
       return;
     }
     const asset = method === 'GET' ? await readAsset(pathname) : undefined;

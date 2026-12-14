@@ -1,11 +1,15 @@
+import { answersCommand } from './answers.ts';
 import { applyCommand } from './apply.ts';
 import { captureCommand } from './capture.ts';
 import { detectCommand } from './detect.ts';
+import { draftCommand } from './draft.ts';
 import { fillCommand } from './fill.ts';
+import { importCommand } from './import.ts';
 import { portalCommand } from './portal.ts';
 import { mailCommand } from './mail.ts';
 import { pruneCommand } from './prune.ts';
 import { resolveCommand } from './resolve.ts';
+import { setupCommand } from './setup.ts';
 import { resumeCommand } from './resume.ts';
 import { reviewCommand } from './review.ts';
 import { statusCommand } from './status.ts';
@@ -28,4 +32,8 @@ export const commandRegistry = {
   mark: markCommand,
   show: showCommand,
   portal: portalCommand,
+  import: importCommand,
+  draft: draftCommand,
+  setup: setupCommand,
+  answers: answersCommand,
 };

@@ -1,0 +1,27 @@
+#!/bin/sh
+# A fake headless `claude`: checks the flags the provider must pass and answers with a structured result.
+case " $* " in
+  *" -p "*) ;; *) echo 'missing -p' >&2; exit 2 ;;
+esac
+case " $* " in
+  *" --no-session-persistence "*) ;; *) echo 'missing --no-session-persistence' >&2; exit 2 ;;
+esac
+input=$(cat)
+case "$input" in
+  *"<untrusted_question>"*)
+    # A drafted answer (R46): the fixed instructions come as the system prompt, the sources and question on stdin.
+    case " $* " in
+      *" --system-prompt "*) ;; *) echo 'missing --system-prompt' >&2; exit 2 ;;
+    esac
+    case "$input" in
+      *"<candidate_sources>"*) ;; *) echo 'no sources on stdin' >&2; exit 2 ;;
+    esac
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{}","usage":{"input_tokens":120,"output_tokens":40,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"structured_output":{"answer":"Go","option":null,"confidence":"high","sources":[{"kind":"profile","quote":"skills: Go"}],"needsCandidate":false,"reason":"Listed in your skills"}}'
+    exit 0 ;;
+  *"<resume>"*) ;; *) echo 'no resume on stdin' >&2; exit 2 ;;
+esac
+if [ "$FAKE_CLAUDE_MODE" = "error" ]; then
+  printf '%s\n' '{"type":"result","is_error":true,"result":"not logged in"}'
+  exit 1
+fi
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{}","structured_output":{"person":{"firstName":null,"lastName":null},"contact":{"email":null,"phone":null},"location":null,"summary":null,"links":{"linkedin":null,"github":null,"website":null},"experience":[],"education":[],"skills":[{"value":"Go","source_quote":"Go"},{"value":"TypeScript","source_quote":"TypeScript"}]}}'

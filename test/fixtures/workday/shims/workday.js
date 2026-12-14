@@ -6,6 +6,7 @@
 //   ?reject=<field>   report the field as invalid on every Next (a fixer cannot recover)
 //   ?bounce=<name>    after the first valid Next on that step, render the same step again
 //   ?serverreject=<field>  after the first valid Next, render the step again with an error on the field
+//   ?step=start       the "Start Your Application" chooser: Apply Manually leads to the account step
 //   ?step=account     the signed-out state: sign-in / create-account / guest apply, with no footer Next
 //   ?create=1         show the create-account form first
 //   ?guest=1          offer guest apply
@@ -242,8 +243,25 @@
     slot.innerHTML = html;
     if (params.get('nomarker') === name) slot.firstElementChild.removeAttribute('data-automation-id');
     wire(slot);
-    next.hidden = name === 'account';
+    next.hidden = name === 'account' || name === 'start';
     if (name === 'account') wireAccount();
+    if (name === 'start') wireStart();
+  }
+
+  // The start page links record the click they receive; only Apply Manually goes on.
+  function wireStart() {
+    for (const id of ['autofillWithResume', 'useMyLastApplication']) {
+      slot.querySelector(selector(id)).addEventListener('click', (event) => {
+        event.preventDefault();
+        fixture.clicks.push(id);
+      });
+    }
+    slot.querySelector(selector('applyManually')).addEventListener('click', async (event) => {
+      event.preventDefault();
+      fixture.clicks.push('apply-manually');
+      if (params.get('stuck')) return;
+      await load(params.get('signedin') ? 'my-information' : 'account');
+    });
   }
 
   // The account wall has buttons of its own instead of Next; each records the click it receives.

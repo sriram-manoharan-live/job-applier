@@ -1,5 +1,6 @@
 import { checkedQuery, DEFAULT_LIMIT, searchRefs, senderInDomain, type MailMessage, type MailProvider, type MailQuery } from "../provider.ts";
 import { authenticatedSender, type InternetMessageHeader } from "./headers.ts";
+import { linksFromHtml } from "./links.ts";
 import type { Fetch } from "./network.ts";
 
 /** Pages of the local-filter fallback: bounds the work when a mailbox is busy. */
@@ -182,7 +183,13 @@ export function createOutlookMailClient(options: OutlookMailOptions): MailProvid
         Prefer: 'outlook.body-content-type="text"',
       });
       const message = mailMessageFrom(result);
-      return message && message.ref === ref ? [message] : [];
+      if (!message || message.ref !== ref) return [];
+      // Links come from the HTML body, in memory only: the markup is parsed here and never kept or logged.
+      const html = object((await get(`/me/messages/${id}?$select=body`, timeoutMs, signal)).body);
+      const htmlContent = text(html?.content);
+      const isHtml = text(html?.contentType)?.toLowerCase() === "html" && htmlContent !== undefined && htmlContent.length <= MAX_BODY_CHARS;
+      const links = isHtml ? linksFromHtml(htmlContent) : [];
+      return [links.length > 0 ? { ...message, links } : message];
     },
   };
   return provider;

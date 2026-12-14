@@ -7,6 +7,7 @@ import { startHome } from '../../../src/home/startup.ts';
 import { commandRegistry } from '../../../src/cli/commands/index.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
 import { parseProfile } from '../../../src/profile/load.ts';
+import type { ProfileSource } from '../../../src/profile/index.ts';
 import type { CommandHandler, CommandOutcome } from '../../../src/cli/commands/types.ts';
 
 const profile = parseProfile(syntheticProfile({ dummy: true }), 'test profile');
@@ -16,13 +17,15 @@ function setup(handler: CommandHandler = () => ({ kind: 'review', step: 'review'
   const start = vi.fn(async () => undefined);
   const load = vi.fn(async () => profile);
   const invoke = vi.fn(handler);
-  return { out, err, start, load, invoke, deps: { start, load, registry: { apply: invoke } } };
+  // Never the real home: without --profile the CLI would look for role profiles there.
+  const source = vi.fn(async (): Promise<ProfileSource> => ({ kind: 'file', path: '/tmp/default-profile.json' }));
+  return { out, err, start, load, invoke, source, deps: { start, load, source, registry: { apply: invoke } } };
 }
 
 describe('CLI command registry', () => {
   it('registers every command', () => {
     const names = Object.keys(commandRegistry) as (keyof typeof commandRegistry)[];
-    expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'mail', 'list', 'mark', 'show', 'portal']);
+    expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'mail', 'list', 'mark', 'show', 'portal', 'import', 'draft', 'setup', 'answers']);
   });
 });
 
@@ -80,7 +83,7 @@ describe('main', () => {
     const nested = setup();
     const deps = { ...nested.deps, registry: { ...commandRegistry, resolve: nested.invoke } };
     expect(await main(['resolve', 'app-1', '--profile', '/tmp/p', '--live'], nested.out, nested.err, deps)).toBe(0);
-    expect(nested.invoke).toHaveBeenCalledWith(expect.objectContaining({ command: 'resolve', args: ['app-1'], profilePath: '/tmp/p', mode: 'dry-run' }));
+    expect(nested.invoke).toHaveBeenCalledWith(expect.objectContaining({ command: 'resolve', args: ['app-1'], profileSource: { kind: 'file', path: '/tmp/p' }, role: null, mode: 'dry-run' }));
   });
 
   it('loads the default profile and uses the default registry and result fields', async () => {
@@ -206,6 +209,8 @@ describe('main', () => {
       ['mail', 'connect', 'outlook', 'x'], ['mail', 'sync', 'x'], ['mail', 'watch', 'x'], ['mail', 'inbox', 'x'],
       ['mail', 'confirm'], ['mail', 'dismiss', 'a', 'b'], ['mail', 'assign', 'a'], ['mail', 'assign', 'a', 'b', 'hired'],
       ['mail', 'assign', 'a', 'b', 'offer', 'x'],
+      ['import'], ['import', 'linkedin'], ['import', 'facebook', 'x'], ['import', 'prune', 'x'], ['import', 'linkedin', 'a', 'b'],
+      ['status', '--accept', 'all'], ['status', '--copy'], ['mail', 'sync', '--no-applications'],
     ];
     for (const args of invalid) {
       const run = setup();
@@ -220,6 +225,7 @@ describe('main', () => {
       [['submit', 'job-1', '--company', 'acme', '--job-id', '1'], 'submit'],
       [['mail', 'status'], 'mail'], [['mail', 'connect', 'gmail'], 'mail'], [['mail', 'connect', 'outlook'], 'mail'],
       [['mail', 'sync'], 'mail'], [['mail', 'watch'], 'mail'], [['mail', 'inbox'], 'mail'], [['mail', 'confirm', 'abcdef'], 'mail'],
+      [['import', 'linkedin', 'export.zip'], 'import'], [['import', 'linkedin', 'export.zip', '--accept', 'all', '--copy', '--no-applications'], 'import'], [['import', 'prune'], 'import'],
       [['mail', 'dismiss', 'abcdef'], 'mail'], [['mail', 'assign', 'abcdef', 'app'], 'mail'], [['mail', 'assign', 'abcdef', 'app', 'offer'], 'mail'],
     ] as const) {
       const run = setup();
@@ -270,7 +276,7 @@ describe('main', () => {
 
     const pathRun = setup();
     const selectedProfilePath = '/tmp/Taylor/profile.json';
-    const pathLoader = vi.fn(async (profilePath: string) => { throw new Error(`profile unavailable: ${profilePath}`); });
+    const pathLoader = vi.fn(async (source: ProfileSource) => { throw new Error(`profile unavailable: ${(source as { path: string }).path}`); });
     expect(await main(['https://jobs.example/1', '--profile', selectedProfilePath], pathRun.out, pathRun.err, { ...pathRun.deps, load: pathLoader })).toBe(1);
     const pathDiagnostic = pathRun.err.write.mock.calls[0]?.[0] as string;
     expect(pathDiagnostic).not.toContain(selectedProfilePath);

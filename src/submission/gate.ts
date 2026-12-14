@@ -47,10 +47,14 @@ export interface Submission {
   current?: { id: string; pid: number };
   /** R32: the loopback mock ATS a test harness started; only its own applications are exempt. */
   mock?: MockAtsGrant;
+  /** The application's AI answers that still need the candidate (R56). */
+  ai?: { unreviewed: readonly string[]; stale: readonly string[] };
 }
 
+const listed = (labels: readonly string[]) => labels.slice(0, 10).map((label) => `\n  - ${label}`).join('') + (labels.length > 10 ? `\n  … and ${labels.length - 10} more` : '');
+
 /** R17: why this submission must be refused, or `undefined` when every condition holds. */
-export function refusal({ profile, mode, state, confirmation, isAlive, current, mock }: Submission): string | undefined {
+export function refusal({ profile, mode, state, confirmation, isAlive, current, mock, ai }: Submission): string | undefined {
   // The dummy profile submits to the loopback mock ATS and nowhere else; every other condition still holds.
   const mockRun = profile.dummy === true && state !== undefined && mockAtsAllows(mock, state.target.applyUrl);
   if (profile.dummy === true && !mockRun) return 'A dummy profile never submits. Use your real profile.';
@@ -66,6 +70,14 @@ export function refusal({ profile, mode, state, confirmation, isAlive, current, 
   // Review counts only when it happened inside this session.
   const reached = session.reviewReachedAt === null ? Number.NaN : Date.parse(session.reviewReachedAt);
   if (!(reached >= Date.parse(session.startedAt) && reached <= Date.now())) return 'Review has not been reached in this session yet.';
+  if (ai?.unreviewed.length) {
+    return `${ai.unreviewed.length} AI answer(s) in this application are not reviewed yet. Accept or edit them first ` +
+      `(in this window's prompt, \`apply answers review\`, or the portal):${listed(ai.unreviewed)}`;
+  }
+  if (ai?.stale.length) {
+    return `AI answer(s) were edited after this form was filled, so the page still holds the old text. ` +
+      `Run \`apply resume <appId>\` to refill them:${listed(ai.stale)}`;
+  }
   if (confirmation && !confirms(state.target, confirmation)) {
     return 'The company name and job ID do not match this application.';
   }

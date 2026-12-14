@@ -18,6 +18,8 @@ export interface FakeGraphMessage {
   receivedDateTime: string;
   body: string;
   contentType?: 'text' | 'html';
+  /** HTML rendering served when the client does not ask for text; default: `body`. */
+  html?: string;
   /** Top Authentication-Results header; default: dmarc=pass for the sender's domain. */
   authenticationResults?: string | null;
   /** X-MS-Exchange-Organization-AuthAs; default `Anonymous` (external mail Exchange stamped). */
@@ -256,7 +258,7 @@ export class FakeMicrosoft {
       from: { emailAddress: { name: 'Synthetic ATS', address: message.from } },
       body: {
         contentType: textWanted ? (message.contentType ?? 'text') : 'html',
-        content: message.body,
+        content: textWanted ? message.body : (message.html ?? message.body),
       },
       internetMessageHeaders: [
         { name: 'Received', value: 'from mail.example.test by protection.outlook.com' },

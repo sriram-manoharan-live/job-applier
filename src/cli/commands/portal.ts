@@ -43,7 +43,7 @@ export function createPortalCommand(deps: PortalCommandDeps = {}): CommandHandle
     const out = context.io.output;
     const portal = await start({
       home: await home(),
-      profilePath: context.profilePath,
+      profileSource: context.profileSource,
       mode: context.mode,
       headless: context.options['headless'] === true,
       logger: createLogger({ sink: consoleSink(out), sensitiveValues: stringLeaves(context.profile) }),

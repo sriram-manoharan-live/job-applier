@@ -35,6 +35,14 @@ describe('detect', () => {
     for (const other of allAts) expect(await confirmAts(page, other)).toBe(other === ats);
   });
 
+  // SRI-96: live tenants land on "Start Your Application" before any form, and the link is a Workday URL.
+  it('detects the Workday start page ("Start Your Application") as Workday', async () => {
+    const page = await openAs(urls.workday, 'workday-start');
+
+    expect(await detect(page)).toEqual({ kind: 'detected', ats: 'workday', via: 'page', frame: page.mainFrame() });
+    expect(await confirmAts(page, 'workday')).toBe(true);
+  });
+
   it.each([
     ['third-party-greenhouse', 'greenhouse'],
     ['third-party-jobvite', 'jobvite'],
@@ -70,6 +78,23 @@ describe('detect', () => {
       kind: 'unsupported', detail: expect.stringContaining('embedded Jobvite slot'),
     });
     expect(await confirmAts(page, 'jobvite')).toBe(false);
+  });
+
+  // SRI-94: `form.jv-form` alone is Jobvite's empty "paste your resume" box, not the application.
+  it('does not take Jobvite\'s paste-your-resume form for the application', async () => {
+    const { page } = await browser.openFixture('/detect/plain.html');
+    await page.setContent('<form class="jv-form"><textarea aria-label="Type or paste your Resume here"></textarea></form>');
+
+    expect(await confirmAts(page, 'jobvite')).toBe(false);
+  });
+
+  it('reads an embed slot that is only the careersite iframe as Jobvite', async () => {
+    const { page } = await browser.openFixture('/detect/plain.html');
+    await page.setContent('<iframe class="jv-careersite-iframe" title="Apply" src="about:blank"></iframe>');
+
+    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+      kind: 'unsupported', detail: expect.stringContaining('embedded Jobvite slot'),
+    });
   });
 
   it('stops when a cross-origin Greenhouse frame serves Ashby markers', async () => {

@@ -3,10 +3,11 @@
 // tested. Erasable TypeScript only: the portal strips the types and serves this file as JavaScript.
 import {
   allowedMoves, atsOptions, badgesFor, canResume, canWithdraw, filterApplications, groupByStatus, nextFocus, NO_FILTERS,
-  parseRoute, pendingItems, safeJobUrl, screenshotItems, statusCounts, statusLabel, summaryText, timelineItems,
-  formatWhen, routeHref,
+  parseRoute, pendingItems, roleOptions, safeJobUrl, screenshotItems, statusCounts, statusLabel, summaryText,
+  timelineItems, formatWhen, routeHref,
 } from './view.ts';
 import { answersBank } from './answers.js';
+import { applyPage } from './apply.js';
 import { loadSession } from './api.js';
 import { followJob, questionsForm, refill } from './pending.js';
 import { profileEditor } from './profile.js';
@@ -16,6 +17,8 @@ interface Session extends Lifecycle {
   csrf: string;
   mode: string;
   dryRun: boolean;
+  /** R56: live AI answers are on in config.json. */
+  liveAnswers?: boolean;
 }
 
 interface Detail {
@@ -37,6 +40,7 @@ const ui = {
   controls: byId('controls'),
   statusFilters: byId('status-filters'),
   ats: byId<HTMLSelectElement>('ats-filter'),
+  role: byId<HTMLSelectElement>('role-filter'),
   text: byId<HTMLInputElement>('text-filter'),
   clear: byId<HTMLButtonElement>('clear-filters'),
   showBoard: byId<HTMLButtonElement>('show-board'),
@@ -51,15 +55,17 @@ const ui = {
   viewerClose: byId<HTMLButtonElement>('viewer-close'),
   banner: byId('dry-run'),
   jobStatus: byId('job-status'),
+  apply: byId('view-apply'),
   profile: byId('view-profile'),
   answers: byId('view-answers'),
 };
 
 /** The views beside the board, by the page's hash. */
-const OTHER_VIEWS = ['profile', 'answers'] as const;
+const OTHER_VIEWS = ['apply', 'profile', 'answers'] as const;
 let dummyProfile = false;
 let editor: { load: () => Promise<void> };
 let bank: { load: () => Promise<void> };
+let applier: { load: () => Promise<void> };
 
 let session: Session;
 let applications: Summary[] = [];
@@ -117,11 +123,13 @@ function renderFilters(): void {
   const selected = filters.ats;
   ui.ats.replaceChildren(el('option', { value: '' }, 'All'), ...atsOptions(applications).map((ats) => el('option', { value: ats }, ats)));
   ui.ats.value = selected;
+  ui.role.replaceChildren(el('option', { value: '' }, 'All'), ...roleOptions(applications).map((role) => el('option', { value: role }, role)));
+  ui.role.value = filters.role;
 }
 
 function readFilters(): void {
   const checked = [...ui.statusFilters.querySelectorAll<HTMLInputElement>('input:checked')].map((box) => box.value);
-  filters = { statuses: checked, ats: ui.ats.value, text: ui.text.value };
+  filters = { statuses: checked, ats: ui.ats.value, role: ui.role.value, text: ui.text.value };
   render();
 }
 
@@ -133,6 +141,7 @@ function card(application: Summary, column: number, row: number): HTMLElement {
   el('strong', { class: 'company' }, application.company),
   el('span', { class: 'title' }, application.title ?? 'Untitled role'),
   el('span', { class: 'meta' }, application.ats, ' · ', el('time', { datetime: application.updatedAt }, formatWhen(application.updatedAt))),
+  ...(application.role ? [el('span', { class: 'role' }, `Role: ${application.role}`)] : []),
   ...badges(application));
   return el('li', { role: 'listitem' }, link);
 }
@@ -158,11 +167,12 @@ function onBoardKey(event: KeyboardEvent): void {
 }
 
 function renderTable(shown: Summary[]): void {
-  const head = el('tr', {}, ...['Company', 'Title', 'ATS', 'Status', 'Updated'].map((name) => el('th', { scope: 'col' }, name)));
+  const head = el('tr', {}, ...['Company', 'Title', 'ATS', 'Role', 'Status', 'Updated'].map((name) => el('th', { scope: 'col' }, name)));
   const rows = shown.map((application) => el('tr', {},
     el('th', { scope: 'row' }, el('a', { href: routeHref({ view: 'detail', appId: application.appId }) }, application.company)),
     el('td', {}, application.title ?? 'Untitled role'),
     el('td', {}, application.ats),
+    el('td', {}, application.role ?? '—'),
     el('td', {}, statusLabel(application.status), ...badges(application)),
     el('td', {}, el('time', { datetime: application.updatedAt }, formatWhen(application.updatedAt)))));
   ui.table.replaceChildren(el('table', {}, el('caption', {}, 'Applications, newest first'), el('thead', {}, head), el('tbody', {}, ...rows)));
@@ -299,7 +309,7 @@ async function renderDetail(appId: string, mine = generation): Promise<void> {
   ui.detail.replaceChildren(
     el('p', {}, el('a', { href: '#/', id: 'back' }, '← Back to the board')),
     el('h2', { id: 'detail-heading', tabindex: '-1' }, `${application.company} — ${application.title ?? 'Untitled role'}`),
-    el('p', { class: 'facts' }, `Status: ${statusLabel(application.status)} · ATS: ${application.ats} · Updated ${formatWhen(application.updatedAt)} `, ...badges(application)),
+    el('p', { class: 'facts' }, `Status: ${statusLabel(application.status)} · ATS: ${application.ats}${application.role ? ` · Role: ${application.role}` : ''} · Updated ${formatWhen(application.updatedAt)} `, ...badges(application)),
     el('p', {}, jobUrl ? el('a', { href: jobUrl, id: 'job-link', target: '_blank', rel: 'noopener noreferrer' }, 'Open the job page') : 'No job page link.'),
     actions(detail),
     detail.profileChanged ? el('p', { class: 'flag' }, 'Profile changed since fill: re-fill before answering or resuming.') : el('span'),
@@ -328,7 +338,7 @@ function render(): void {
   }
   if (other) {
     ui.controls.hidden = ui.summary.hidden = ui.board.hidden = ui.table.hidden = ui.detail.hidden = true;
-    void (other === 'profile' ? editor : bank).load();
+    void { apply: applier, profile: editor, answers: bank }[other].load();
     return;
   }
   const listing = route.view !== 'detail';
@@ -370,6 +380,8 @@ async function start(): Promise<void> {
   await loadSession(); // the editor and the question forms send their writes through the shared helper
   editor = profileEditor(ui.profile, { onDummy: (dummy: boolean) => { dummyProfile = dummy; showBanner(); }, onSaved: () => void loadApplications() });
   bank = answersBank(ui.answers, { onOpen: (appId: string) => { location.hash = routeHref({ view: 'detail', appId }); } });
+  // A run started from the Apply page is followed like any job; the board then shows the new application.
+  applier = applyPage(ui.apply, { dryRun: session.dryRun, liveAnswers: session.liveAnswers === true, onStarted: () => void followJob(ui.jobStatus).then(loadApplications) });
   showBanner();
   void followJob(ui.jobStatus); // a job started before this page was opened
   applications = loaded.applications;
@@ -377,6 +389,7 @@ async function start(): Promise<void> {
   ui.mode.textContent = session.dryRun ? 'DRY RUN: nothing will be submitted' : `Mode: ${session.mode}`;
   ui.statusFilters.addEventListener('change', readFilters);
   ui.ats.addEventListener('change', readFilters);
+  ui.role.addEventListener('change', readFilters);
   ui.text.addEventListener('input', readFilters);
   // Enter in the search box must not submit (and reload) the form.
   byId('filters').addEventListener('submit', (event) => event.preventDefault());
