@@ -144,6 +144,18 @@ describe('[R50] board links through the engine', () => {
     expect((await cli('resolve', deps(client), dice)).code).toBe(30);
   });
 
+  it('[R50] unsupported outcomes name the destination only when the board gave one, and say employer site when its system is unknown', async () => {
+    const stub = (result: Awaited<ReturnType<EngineDeps['resolve']>>) => ({ resolve: async () => result }) as Pick<EngineDeps, 'resolve'>;
+    const unknown = await resolveUrl(dice, stub({ kind: 'unsupported', destination: { url: 'https://careers.acme.example/jobs/1?utm_source=dice' } }));
+    expect(unknown).toMatchObject({ kind: 'unsupported', step: 'resolve' });
+    const { message } = unknown as { message: string };
+    expect(message).toContain('an employer site');
+    expect(message).toContain('careers.acme.example/jobs/1');
+    expect(message).not.toContain('utm_source');
+    const bare = await resolveUrl(dice, stub({ kind: 'unsupported' }));
+    expect(bare).toEqual({ kind: 'unsupported', step: 'resolve', message: 'This URL is not a supported job application.' });
+  });
+
   it('a Dice link reaches the employer page, then the hosted Greenhouse form, and fills it to review', async () => {
     const origin = inject('fixtureOrigin');
     const company = await greenhouseFixture('company.html');
