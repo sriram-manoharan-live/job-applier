@@ -128,3 +128,13 @@ describe('[R47] waiting for the page to answer Next', () => {
     expect(await waitForChange(read, snapshot(), { timeoutMs: 500, pollMs: 10 })).toEqual({ kind: 'changed', after });
   });
 });
+
+describe('[R48] the last page under a driver spec\'s button names', () => {
+  it('is the one whose only way on is the spec\'s final button', () => {
+    const page = snapshot({ buttons: [{ name: 'Lodge it', index: 0 }] });
+    expect(isFinalPage(page)).toBe(false);
+    expect(isFinalPage(page, { final: ['Lodge it'] })).toBe(true);
+    expect(isFinalPage(snapshot({ buttons: [{ name: 'Lodge it', index: 0 }, { name: 'Onward', index: 1, disabled: true }] }),
+      { final: ['Lodge it'], advance: ['Onward'] })).toBe(false);
+  });
+});

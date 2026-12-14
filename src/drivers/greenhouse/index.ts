@@ -1,26 +1,19 @@
 // Greenhouse hosted application form (boards.greenhouse.io, job-boards.greenhouse.io): R9-R12.
-import type { Page } from 'playwright';
-import { greenhouse as marker } from '../../detect/markers/greenhouse.ts';
+// Built on the driver kit (R48): the URL rules, markers, dangerous controls and senders are its
+// spec (`spec.ts`); the form's own widgets (react-select, location, the EEO reveal) stay code here.
 import { normalizeQuestionKey } from '../../profile/normalize.ts';
 import type { Profile } from '../../profile/schema.ts';
-import { parseAtsUrl } from '../../resolve/ats-url.ts';
-import type { ActionMatcher, AtsDriver, FieldStatus, PendingQuestion, RunContext, StepResult } from '../../types.ts';
+import type { FieldStatus, PendingQuestion, RunContext, StepResult } from '../../types.ts';
 import { pageFill, walkApplication } from '../../engine/walker/dom.ts';
 import { goesForward } from '../../engine/walker/buttons.ts';
 import { isFinalPage, type PageSnapshot } from '../../engine/walker/identify.ts';
+import { defineDriver } from '../kit/define.ts';
 import { fillBlock, scan, sections, type Block } from './form.ts';
+import { greenhouseSpec } from './spec.ts';
 import { createSubmitter } from '../submit.ts';
 
-/** The submit button and the email-verification "send code" control are never clicked (R15). */
-export const dangerousActions: readonly ActionMatcher[] = [
-  { class: 'submit', selector: 'form#application-form button[type=submit]' },
-  { class: 'submit', role: 'button', name: /submit application/i },
-  // Any element: the resend control can be a link.
-  { class: 'send-verification', name: /(send|resend|email).*(code|verification)/i },
-];
-
-/** Synthetic placeholders: the real senders are seeded per scope Q6. */
-export const verificationSenders = ['no-reply@greenhouse.example', 'no-reply@us.greenhouse-mail.example'];
+export const dangerousActions = greenhouseSpec.buttons.dangerous;
+export const verificationSenders = greenhouseSpec.verificationSenders;
 
 /** The board's API lists these as questions, but the page only has hidden inputs for them. */
 const coordinateLabels = new Set(['latitude', 'longitude']);
@@ -119,15 +112,10 @@ function steps(ctx: RunContext): AsyncIterable<StepResult> {
     { label: 'Greenhouse' });
 }
 
-const driver: AtsDriver = {
-  ats: 'greenhouse',
-  matches: (url) => parseAtsUrl(url)?.ats === 'greenhouse',
-  confirm: async (page: Page) => await page.locator(marker.selectors.join(', ')).count() > 0,
+const driver = defineDriver(greenhouseSpec, {
   steps,
-  dangerousActions,
-  verificationSenders,
   // Only the submission gate calls this, with its one-time token (R17).
   submitApplication: createSubmitter((root) => root.locator('form#application-form button[type=submit]')),
-};
+});
 
 export default driver;

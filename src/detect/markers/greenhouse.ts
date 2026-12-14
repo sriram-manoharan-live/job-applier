@@ -1,7 +1,6 @@
+import { greenhouseSpec } from '../../drivers/greenhouse/spec.ts';
+import { specMarker } from '../../drivers/kit/spec.ts';
 import type { Marker } from './types.ts';
 
-export const greenhouse: Marker = {
-  name: 'Greenhouse',
-  selectors: ['form#application-form.application--form', 'form#application_form'],
-  embed: ['#grnhse_app', 'iframe#grnhse_iframe'],
-};
+/** From the Greenhouse spec (R48): one place for its markers. */
+export const greenhouse: Marker = specMarker(greenhouseSpec);

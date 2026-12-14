@@ -8,6 +8,7 @@ export function createCaptureCommand(deps: Partial<CaptureDeps> = {}): CommandHa
     return capture(context.args[0]!, {
       headless: context.options['headless'] === true,
       once: context.options['once'] === true,
+      report: context.options['report'] === true,
       profile: context.profile,
     }, deps);
   };

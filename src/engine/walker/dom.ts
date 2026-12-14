@@ -3,7 +3,7 @@ import type { Frame, Page } from 'playwright';
 import { GuardStop, type ActionGuard } from '../../browser/guard.ts';
 import type { Profile } from '../../profile/index.ts';
 import type { RunContext, StepResult } from '../../types.ts';
-import { chooseAdvance, chooseBack, goesForward, type Button } from './buttons.ts';
+import { chooseAdvance, chooseBack, movesOn, type Button, type ButtonRules } from './buttons.ts';
 import { identifyPage, isFinalPage, plainErrors, type PageSnapshot } from './identify.ts';
 import { buttonAttribute, readPage } from './page-scripts/snapshot.ts';
 import { waitForChange } from './transition.ts';
@@ -45,16 +45,24 @@ export interface DomAdapterOptions {
   timeoutMs?: number;
   /** How long to wait for the network to go quiet after a page changed (best effort). */
   idleMs?: number;
+  /** A driver's own button names (R48). */
+  buttons?: ButtonRules;
+  /** Selectors that show the review page, beside the walker's own markers (R48). */
+  review?: readonly string[];
 }
 
 /**
  * The walker's view of an ordinary page: it reads the page (heading, step indicator, buttons,
  * errors) in one script, classifies its buttons, and clicks only through the guard (R15).
  */
-export function domAdapter({ root, guard, fill, timeoutMs = 15_000, idleMs = 2_000 }: DomAdapterOptions): PageAdapter<DomPage> {
+export function domAdapter({
+  root, guard, fill, timeoutMs = 15_000, idleMs = 2_000, buttons: rules, review = [],
+}: DomAdapterOptions): PageAdapter<DomPage> {
   const pollMs = 100;
   const read = (markStale = false) => readPage(root, markStale);
   const button = (index: number) => root.locator(`[${buttonAttribute}="${index}"]`);
+  /** A driver's own review marker is showing. */
+  const reviewShown = async () => review.length > 0 && await root.locator(review.join(', ')).filter({ visible: true }).count() > 0;
 
   /** The page once its spinner is gone, or as it is at the deadline. */
   async function settled(): Promise<PageSnapshot> {
@@ -95,11 +103,11 @@ export function domAdapter({ root, guard, fill, timeoutMs = 15_000, idleMs = 2_0
     async advance(_page, chosen) {
       // Marks the errors showing now, so the answer to this click is told from the last one.
       const before = await read(true);
-      if (isFinalPage(before)) return { kind: 'final' };
-      const choice = chooseAdvance(before.buttons, chosen);
+      if (isFinalPage(before, rules) || await reviewShown()) return { kind: 'final' };
+      const choice = chooseAdvance(before.buttons, chosen, rules);
       if (choice.kind === 'none') {
         // A Next that is there but disabled (a required answer missing) is not the end of the flow.
-        const disabled = before.buttons.find((b) => b.disabled && goesForward(b));
+        const disabled = before.buttons.find((b) => b.disabled && movesOn(b, rules));
         return disabled ? { kind: 'stuck', detail: `"${disabled.name}" is disabled` } : { kind: 'final' };
       }
       if (choice.kind === 'ambiguous') return choice;
@@ -134,16 +142,14 @@ export async function pageFill(results: AsyncIterable<StepResult>): Promise<Page
   return { kind: 'filled', steps };
 }
 
-export interface WalkApplicationOptions {
+export interface WalkApplicationOptions extends Pick<DomAdapterOptions, 'timeoutMs' | 'idleMs' | 'buttons' | 'review'> {
   label: string;
-  timeoutMs?: number;
-  idleMs?: number;
 }
 
 /** Walks an ordinary multi-page application with a driver's per-page fill (R47). */
 export function walkApplication(
-  ctx: RunContext, fill: DomAdapterOptions['fill'], { label, ...timing }: WalkApplicationOptions,
+  ctx: RunContext, fill: DomAdapterOptions['fill'], { label, ...options }: WalkApplicationOptions,
 ): AsyncGenerator<StepResult> {
-  const adapter = domAdapter({ root: ctx.frame ?? ctx.page, guard: ctx.guard, fill, ...timing });
+  const adapter = domAdapter({ root: ctx.frame ?? ctx.page, guard: ctx.guard, fill, ...options });
   return walkPages(adapter, { label, resume: ctx.resume, answers: (ctx.profile as Partial<Profile>).answers });
 }

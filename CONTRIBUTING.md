@@ -41,7 +41,7 @@ Functions executed inside the page (`page.evaluate`, `$eval`, init scripts) cann
 | What | Convention |
 |---|---|
 | CLI commands | One file per command: `src/cli/commands/<name>.ts` |
-| ATS drivers | `src/drivers/<ats>/index.ts` default-exports an `AtsDriver`. Drivers are discovered by scanning `src/drivers/`; there is no central list to edit |
+| ATS drivers | `src/drivers/<ats>/index.ts` default-exports an `AtsDriver`. Drivers are discovered by scanning `src/drivers/`; there is no central list to edit. New drivers start from `apply new-driver <name>`: an `AtsSpec` in `spec.ts` and `defineDriver(spec, hooks)` from `src/drivers/kit/` |
 | Synonyms | `src/drivers/<ats>/synonyms.ts` per driver, merged with the shared synonyms at load |
 | Fixtures | Saved, sanitized HTML under `test/fixtures/<ats>/...`, served by the fixture server using the folder path as the route |
 

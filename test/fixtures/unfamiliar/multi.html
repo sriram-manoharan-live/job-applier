@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Example Robotics application (unfamiliar multi-page fixture)</title>
+  <style>.field { margin: 0.5em 0; } .error { color: #b00; }</style>
+</head>
+<body>
+  <main>
+    <h1>Quillfeather Robotics</h1>
+    <p class="step-indicator" id="indicator"></p>
+    <section id="page"></section>
+    <nav>
+      <button type="button" id="back">Back</button>
+      <button type="button" id="next">Continue</button>
+      <button type="button" id="send" data-final hidden>Submit</button>
+    </nav>
+  </main>
+  <script src="shims/clicks.js"></script>
+  <script>
+    // Four hash-routed pages: about you, eligibility, motivation, then a review summary with Submit.
+    // `?wall=2` puts a sign-in wall where page 2 should be; `?ask=1` adds a required question on page 3. Values live in `model`, never in the URL.
+    const query = new URLSearchParams(location.search);
+    const model = {};
+    const pages = [
+      ['About you', `
+        <div class="field"><label for="given">Given name *</label> <input id="given" name="given"></div>
+        <div class="field"><label for="family">Family name *</label> <input id="family" name="family"></div>
+        <div class="field"><label for="addr">E-mail address *</label> <input id="addr" name="addr" type="email"></div>`],
+      ['Eligibility', query.get('wall') === '2' ? `
+        <h2>Sign in to continue</h2>
+        <div class="field"><label for="user">Email</label> <input id="user" name="user" type="email"></div>
+        <div class="field"><label for="pass">Password</label> <input id="pass" name="pass" type="password"></div>` : `
+        <fieldset class="field" role="radiogroup">
+          <legend>Are you authorized to work in the United States? *</legend>
+          <label><input type="radio" name="auth" value="y"> Yes</label>
+          <label><input type="radio" name="auth" value="n"> No</label>
+        </fieldset>
+        <div class="field"><label for="li">LinkedIn profile</label> <input id="li" name="li" type="url"></div>`],
+      ['Motivation', `
+        <div class="field"><label for="why">Why do you want to join us?</label> <textarea id="why" name="why"></textarea></div>
+        <div class="field"><label for="salary">Salary expectation</label> <input id="salary" name="salary"></div>
+        ${query.get('ask') === '1' ? '<div class="field"><label for="notice">Notice period *</label> <input id="notice" name="notice"></div>' : ''}`],
+      ['Review', '<div data-review-summary>Please check your answers, then submit.</div>'],
+    ];
+    function current() {
+      return Math.min(Math.max(Number(location.hash.replace('#/', '')) || 1, 1), pages.length);
+    }
+    function render() {
+      const n = current();
+      const [title, html] = pages[n - 1];
+      document.getElementById('indicator').textContent = `Step ${n} of ${pages.length}`;
+      const page = document.getElementById('page');
+      page.innerHTML = `<h2>${title}</h2>${html}`;
+      for (const input of page.querySelectorAll('input, textarea')) {
+        if (input.type === 'radio') {
+          input.checked = model[input.name] === input.value;
+          input.addEventListener('change', () => { model[input.name] = input.value; });
+        } else {
+          input.value = model[input.name] ?? '';
+          input.addEventListener('input', () => { model[input.name] = input.value; });
+        }
+      }
+      document.getElementById('next').hidden = n === pages.length;
+      document.getElementById('send').hidden = n !== pages.length;
+      document.getElementById('back').hidden = n === 1;
+    }
+    document.getElementById('next').addEventListener('click', () => { location.hash = `#/${current() + 1}`; });
+    document.getElementById('back').addEventListener('click', () => { location.hash = `#/${current() - 1}`; });
+    window.addEventListener('hashchange', render);
+    window.__fixture.model = model;
+    render();
+  </script>
+</body>
+</html>

@@ -61,6 +61,19 @@ const saved = async () => (await readdir(directory())).sort();
 const read = (name: string) => readFile(path.join(directory(), name), 'utf8');
 
 describe('apply capture', () => {
+  it('[R48] saves a shareable report of an unknown portal, across its frames, with no values', async () => {
+    const run = await capture('/unfamiliar/iframe.html', [], ['--report']);
+    expect(run.code, run.stderr).toBe(0);
+    expect(await saved()).toEqual(['01-report.json']);
+    expect((await stat(path.join(directory(), '01-report.json'))).mode & 0o777).toBe(0o600);
+    const report = JSON.parse(await read('01-report.json')) as { frames: { origin: string; fields: { label: string; maps: string }[] }[] };
+    expect(report).toMatchObject({ host: '127.0.0.1', detection: 'no known application system', accountWall: false });
+    expect(report.frames.map(({ origin }) => new URL(origin).hostname)).toEqual(['127.0.0.1', 'localhost']);
+    expect(report.frames[1]!.fields).toContainEqual({ label: 'Email address', kind: 'text', required: true, maps: 'contact.email' });
+    expect(run.stderr).toContain('Unknown-portal report saved to');
+    expect(run.stderr).toContain('2 frame(s), 5 field(s), 3 mapped to the profile.');
+  });
+
   it('saves the filled generic form with no filled values and no scripts', async () => {
     const run = await capture('/generic/form.html', [async (page) => {
       await page.locator('#fullName').fill('Quillfeather Typed');

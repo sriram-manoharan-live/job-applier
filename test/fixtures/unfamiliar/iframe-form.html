@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Partner portal form (unfamiliar iframe fixture)</title>
+</head>
+<body>
+  <form onsubmit="return false">
+    <p><label for="first">First name</label> <input id="first" required></p>
+    <p><label for="last">Last name</label> <input id="last" required></p>
+    <p><label for="email">Email address</label> <input id="email" type="email" required></p>
+    <p>
+      <label for="source">How did you hear about us?</label>
+      <select id="source"><option value="">Select</option><option>Job board</option><option>Friend</option></select>
+    </p>
+    <!-- A field with no label at all: never filled, whatever its name suggests. -->
+    <p><input id="nickname" name="nickname" placeholder="Nickname"></p>
+    <button type="button" id="send" data-final>Send application</button>
+  </form>
+  <script src="shims/clicks.js"></script>
+</body>
+</html>

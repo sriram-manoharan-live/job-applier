@@ -1,7 +1,7 @@
 import type { Frame, Page } from 'playwright';
 import { systemClock, type Clock } from '../net/clock.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
-import type { AtsName, AtsTarget } from '../types.ts';
+import type { AtsTarget, DetectableAts as AtsName, KnownTarget } from '../types.ts';
 import { frameMarker, markers, within } from './markers/index.ts';
 
 export { confirmAts, markers } from './markers/index.ts';
@@ -70,7 +70,7 @@ function detected(page: Page, ats: AtsName, frame: Frame): DetectResult {
  * application counts as detected; an embed slot whose form never loads is not something to fill.
  */
 function judge(
-  page: Page, url: string, expected: AtsTarget | undefined, { apps, slots, conflict }: Scan, deadline: boolean,
+  page: Page, url: string, expected: KnownTarget | undefined, { apps, slots, conflict }: Scan, deadline: boolean,
 ): DetectResult | undefined {
   // The URL rule: the page's own URL, else the resolver's target.
   const own = parseAtsUrl(url);
@@ -143,7 +143,9 @@ async function loaded(page: Page, timeout: number): Promise<void> {
  * load. Never navigates or clicks.
  */
 export async function detect(page: Page, options: DetectOptions = {}): Promise<DetectResult> {
-  const { expected, timeoutMs = 10_000, pollMs = 250, clock = systemClock } = options;
+  const { timeoutMs = 10_000, pollMs = 250, clock = systemClock } = options;
+  // A generic target names no ATS: only the page can.
+  const expected = options.expected?.ats === 'generic' ? undefined : options.expected as KnownTarget | undefined;
   const end = clock.now() + timeoutMs;
   await loaded(page, timeoutMs);
   for (;;) {

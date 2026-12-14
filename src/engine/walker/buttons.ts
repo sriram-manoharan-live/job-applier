@@ -48,9 +48,19 @@ const finalWord = /\b(?:submit|apply|send|finish|complete|absenden|bewerben|send
 /** A word that advances, in a name that is not one of the whole names above. */
 const advanceWord = /\b(?:next|continue|proceed|weiter|fortfahren|suivant|continuer|siguiente|continuar|avanti|continua|volgende|doorgaan|proximo|seguinte|dalej)\b/;
 
-export function classifyButton(name: string): ButtonClass {
+/** A driver's own whole names (R48), checked before the tables: final first. */
+export interface ButtonRules {
+  advance?: readonly string[];
+  final?: readonly string[];
+}
+
+const inRule = (names: readonly string[] | undefined, normal: string) => !!names?.some((name) => normalizeName(name) === normal);
+
+export function classifyButton(name: string, rules?: ButtonRules): ButtonClass {
   const normal = normalizeName(name);
   if (!normal) return 'other';
+  if (inRule(rules?.final, normal)) return 'final';
+  if (inRule(rules?.advance, normal)) return 'advance';
   if (finalNames.has(normal)) return 'final';
   if (advanceNames.has(normal)) return 'advance';
   if (backNames.has(normal)) return 'back';
@@ -73,7 +83,11 @@ export type Choice =
   | { kind: 'ambiguous'; options: string[] };
 
 /** Whether a button would leave the page forward, plainly or by a half-match. */
-export const goesForward = (button: Button): boolean => ['advance', 'ambiguous'].includes(classifyButton(button.name));
+export const goesForward = (button: Button): boolean => movesOn(button);
+
+/** `goesForward` under a driver's own button names (R48). */
+export const movesOn = (button: Button, rules?: ButtonRules): boolean =>
+  ['advance', 'ambiguous'].includes(classifyButton(button.name, rules));
 
 /**
  * The one button that leaves the page forward. Two different advance names, or any half-match,
@@ -82,14 +96,14 @@ export const goesForward = (button: Button): boolean => ['advance', 'ambiguous']
  * profile's, so a clear Next on another application's page wins over it. A name repeated (a top
  * and a bottom Next) is one.
  */
-export function chooseAdvance(buttons: readonly Button[], chosen?: string): Choice {
+export function chooseAdvance(buttons: readonly Button[], chosen?: string, rules?: ButtonRules): Choice {
   const usable = buttons.filter((button) => !button.disabled);
   // The first of buttons sharing a name (the top one of a top and a bottom Next).
   const advance: Button[] = [];
   const unclear: Button[] = [];
   const seen = new Set<string>();
   for (const button of usable) {
-    const kind = classifyButton(button.name);
+    const kind = classifyButton(button.name, rules);
     const name = `${kind}:${normalizeName(button.name)}`;
     if ((kind !== 'advance' && kind !== 'ambiguous') || seen.has(name)) continue;
     seen.add(name);

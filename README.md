@@ -178,6 +178,21 @@ Capturing clears input values, textareas, checked and selected options, and remo
 query strings and fragments. It cannot recognise every place a page repeats what was typed (option lists filtered by a
 search, custom widgets, visible text), so read the trimmed fixture before committing it.
 
+## Unknown portals and new drivers (R48)
+
+- **Generic driver.** When no driver matches a link and the page (or exactly one frame in it) holds an application
+  form, `apply <url>` uses the conservative generic driver. It fills only what it can match with high confidence (a
+  saved answer for that exact label, or one exact profile match, through a native control), walks the pages, and
+  stops at review, at an account wall, and at anything ambiguous (a label used twice, a custom widget or two possible
+  values on a required field). The review summary lists what it filled and what it left blank. It never submits.
+- **Unknown-portal report.** `apply capture <url> --report --profile <dummy>` saves
+  `~/.job-applier/captures/<host>/<NN>-report.json`: the form's labels, control kinds, which profile value each label
+  maps to, and its buttons, with no values. Share it so a dedicated driver can be added.
+- **Driver kit.** A driver is a declarative `AtsSpec` (`src/drivers/kit/spec.ts`: URL rules, DOM markers and embed
+  slots, field map, review markers, advance/final/dangerous buttons, verification senders, account-wall markers) plus
+  hooks for custom widgets, built with `defineDriver(spec, hooks)`. Greenhouse is built this way. `apply new-driver
+  <name>` scaffolds a spec, driver, fixture, mock-ATS flow stub and tests, and prints the remaining manual steps.
+
 ## Development setup
 
 Requires Node >= 23.6 (native TypeScript type stripping; no build step).
