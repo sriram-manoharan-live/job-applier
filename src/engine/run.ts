@@ -13,6 +13,7 @@ import { loadDriver } from '../drivers/registry.ts';
 import { configuredMailProvider, type MailProvider } from '../email/index.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
 import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
+import { sanitizeUrl } from '../log/url.ts';
 import { getJobHints } from '../metadata/index.ts';
 import { applicationProfileFingerprint, isDryRun, normalizeQuestionKey, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
@@ -153,9 +154,12 @@ export async function resolveUrl(url: string, deps: Pick<EngineDeps, 'resolve'>)
     return { kind: 'error', step: 'resolve', message: messageOf(error) };
   }
   if (!('kind' in resolved)) return resolved;
-  return resolved.kind === 'blocked'
-    ? blocked('resolve', resolved.reason, resolved.detail)
-    : { kind: 'unsupported', step: 'resolve', message: 'This URL is not a supported job application.' };
+  if (resolved.kind === 'blocked') return blocked('resolve', resolved.reason, resolved.detail);
+  const { destination } = resolved;
+  const where = destination
+    ? ` The job board points to ${destination.ats ?? 'an employer site'} (${sanitizeUrl(destination.url)}), which has no driver yet.`
+    : '';
+  return { kind: 'unsupported', step: 'resolve', message: `This URL is not a supported job application.${where}` };
 }
 
 export async function run(input: string, options: RunOptions, overrides: Partial<EngineDeps> = {}): Promise<CommandOutcome> {
