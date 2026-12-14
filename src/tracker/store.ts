@@ -4,6 +4,7 @@ import path from 'node:path';
 import { writeFileAtomic, type AtomicDeps } from '../home/atomic.ts';
 import type { HomePaths } from '../home/layout.ts';
 import { expectedCompany } from '../submission/gate.ts';
+import { BOARDS, canonicalJobUrl, isBoardName, type AssistOffer } from '../boards/index.ts';
 import { ApplicationStore, readAudit, type ApplicationState } from '../state/index.ts';
 import { parseJson, validate } from '../state/schema.ts';
 import { readPrivateFile, withFileLock } from '../state/files.ts';
@@ -12,6 +13,8 @@ import { normalizeCompany, normalizeTitle } from './company.ts';
 import { trackerFileSchema, type Source, type TrackerEntry, type TrackerEvent, type TrackerFile } from './schema.ts';
 
 const MIN_ID_PREFIX = 8;
+/** A board's "your application was viewed" mail class (R52). */
+export const VIEWED = 'viewed';
 const MAX_TEXT = 500;
 const MAX_NOTE = MAX_TEXT;
 
@@ -45,6 +48,13 @@ export interface AppliedElsewhere {
 }
 
 export interface ImportedApplied { added: number; duplicates: number }
+
+/** The status `mark` takes for "I applied on the board myself" (R52): recorded as `submitted`. */
+export const APPLIED = 'applied';
+
+/** The tracker ID of an assisted (in-board) application: one per board posting. */
+export const assistedAppId = (board: string, jobUrl: string): string =>
+  createHash('sha256').update(JSON.stringify(['assisted', board, canonicalJobUrl(jobUrl)])).digest('hex');
 
 export interface TrackerOptions {
   now?: () => Date;
@@ -156,8 +166,11 @@ export class Tracker {
   }
 
   /** The candidate's (or the portal's, or the mail monitor's) own word on where an application stands. */
-  async mark(id: string, status: string, options: { note?: string; source?: Source } = {}): Promise<TrackerEntry> {
-    if (!isStatus(status)) throw new Error(`Unknown status "${status}"; use one of: ${STATUSES.join(', ')}`);
+  async mark(id: string, given: string, options: { note?: string; source?: Source } = {}): Promise<TrackerEntry> {
+    // "applied": the candidate sent it themselves (on a job board, R52). It is a submission like any other.
+    const applied = given === APPLIED;
+    const status = applied ? 'submitted' : given;
+    if (!isStatus(status)) throw new Error(`Unknown status "${status}"; use one of: ${APPLIED}, ${STATUSES.join(', ')}`);
     const note = options.note?.trim();
     if (note !== undefined && (note.length === 0 || note.length > MAX_NOTE)) {
       throw new Error(`A note must be 1 to ${MAX_NOTE} characters`);
@@ -167,7 +180,8 @@ export class Tracker {
       if (entry.status !== status) assertTransition(entry.appId, entry.status, status);
       entry.status = status;
       addEvent(entry, {
-        type: 'mark', at: this.stamp(), source: options.source ?? 'cli', status, ref: 'mark',
+        type: applied ? APPLIED : 'mark', at: this.stamp(), source: options.source ?? 'cli', status,
+        ref: applied && isBoardName(entry.ats) ? entry.ats : 'mark',
         ...(note !== undefined && { note }),
       });
       return entry;
@@ -181,6 +195,7 @@ export class Tracker {
    * the timeline is not recorded twice. Only the message ref, its date, the class and the rule are kept.
    */
   async applyMail(id: string, mail: MailEvidence, options: { strict?: boolean; source?: Source } = {}): Promise<MailApplied> {
+    if (mail.class === VIEWED) return this.viewed(id, mail, options.source ?? 'mail');
     if (!isStatus(mail.class)) throw new Error(`Unknown status "${mail.class}"; use one of: ${STATUSES.join(', ')}`);
     const next = mail.class;
     const at = new Date(mail.at).toISOString();
@@ -226,6 +241,57 @@ export class Tracker {
         result.added++;
       }
       return result;
+    });
+  }
+
+  /** "Your application was viewed" (a board's mail, R52): news on the timeline, never a move. */
+  private async viewed(id: string, mail: MailEvidence, source: Source): Promise<MailApplied> {
+    const at = new Date(mail.at).toISOString();
+    const ref = mail.ref.slice(0, MAX_TEXT);
+    return this.run((file) => {
+      const entry = find(file, id);
+      if (entry.events.some((event) => event.type === 'mail' && event.ref === ref)) return { entry, outcome: 'duplicate' };
+      addEvent(entry, { type: 'mail', at, source, status: entry.status, ref, note: `${VIEWED} by ${mail.rule}`.slice(0, MAX_NOTE) });
+      return { entry, outcome: 'same' };
+    });
+  }
+
+  /**
+   * R52: the candidate is applying to a job board posting themselves, with the answer panel. One entry per posting
+   * (asking again returns it), at `at-review` until they say they applied. Job data only. Like an imported
+   * application it lives in the tracker alone: no stored application state backs it.
+   */
+  async startAssisted(offer: AssistOffer, options: { role?: string | null; source?: Source } = {}): Promise<TrackerEntry> {
+    const jobUrl = canonicalJobUrl(offer.jobUrl);
+    const appId = assistedAppId(offer.board, jobUrl);
+    return this.run((file) => {
+      const known = file.applications.find((entry) => entry.appId === appId);
+      if (known) return known;
+      const at = this.stamp();
+      const entry: TrackerEntry = {
+        appId, ats: offer.board, company: (offer.company?.trim() || BOARDS[offer.board].label).slice(0, MAX_TEXT),
+        title: offer.title?.trim().slice(0, MAX_TEXT) || null, jobUrl, status: 'at-review', createdAt: at, updatedAt: at,
+        events: [{ type: 'assisted', at, source: options.source ?? 'cli', status: 'at-review', ref: offer.board }],
+        ...(options.role && { role: options.role }),
+      };
+      file.applications.push(entry);
+      return entry;
+    });
+  }
+
+  /** The company and title of an assisted application, as the candidate corrects them in the panel (R52). */
+  async describe(id: string, job: { company?: string; title?: string }): Promise<TrackerEntry> {
+    const company = job.company?.trim();
+    const title = job.title?.trim();
+    for (const value of [company, title]) {
+      if (value !== undefined && value.length > MAX_TEXT) throw new Error(`Company and title must be at most ${MAX_TEXT} characters`);
+    }
+    return this.run((file) => {
+      const entry = find(file, id);
+      if (!isBoardName(entry.ats)) throw new Error('Only an assisted application can be renamed');
+      if (company) entry.company = company;
+      if (title !== undefined) entry.title = title || null;
+      return entry;
     });
   }
 

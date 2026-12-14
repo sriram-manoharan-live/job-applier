@@ -1,3 +1,4 @@
+import { BOARDS, BOARD_NAMES } from '../boards/index.ts';
 import { senderInDomain } from '../email/provider.ts';
 import { escapeRegExp } from '../log/redact.ts';
 import type { Status } from '../tracker/index.ts';
@@ -46,12 +47,16 @@ export const ATS_SENDER_DOMAINS: Readonly<Record<string, readonly string[]>> = {
   ashby: ['ashbyhq.com'],
   workday: ['myworkday.com', 'workday.com'],
   jobvite: ['jobvite.com'],
+  // R52: a job board's mail counts towards applications made on it, like an ATS's (never as the employer's own).
+  ...Object.fromEntries(BOARD_NAMES.map((name) => [name, BOARDS[name].mailDomains])),
 };
 
 /** Hosts that serve postings for many employers: a job URL on one says nothing about the employer's domain. */
 const ATS_JOB_HOSTS = [
   'greenhouse.io', 'ashbyhq.com', 'myworkdayjobs.com', 'myworkdaysite.com', 'workday.com', 'jobvite.com', 'lever.co',
   'smartrecruiters.com', 'icims.com', 'workable.com', 'bamboohr.com', 'recruitee.com', 'teamtailor.com',
+  // Job boards: a posting on one says nothing about the employer's own domain (R52).
+  ...BOARD_NAMES.flatMap((name) => [...BOARDS[name].hosts, ...BOARDS[name].mailDomains]),
 ];
 /** Host labels and company fallbacks that name no one in particular. */
 const GENERIC = new Set(['jobs', 'job', 'careers', 'career', 'apply', 'boards', 'board', 'www', 'hire', 'hiring', 'talent', 'recruiting']);

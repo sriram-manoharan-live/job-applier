@@ -264,3 +264,31 @@ export function summaryText(shown: number, total: number): string {
   const noun = total === 1 ? 'application' : 'applications';
   return shown === total ? `${total} tracked ${noun}` : `${shown} of ${total} tracked ${noun} shown`;
 }
+
+/** The job boards the candidate applies on themselves, with the answer panel (R52). */
+export const BOARD_ATS: readonly string[] = ['indeed', 'linkedin', 'ziprecruiter', 'glassdoor', 'dice', 'wellfound'];
+
+/** An application on a job board, not an imported one: it has an answer panel. */
+export const hasAnswerPanel = (application: Pick<Summary, 'ats' | 'status'>): boolean =>
+  BOARD_ATS.includes(application.ats) && application.status !== 'applied-elsewhere';
+
+export interface AssistField {
+  id: string;
+  group: string;
+  label: string;
+  value: string;
+  source: string;
+  multiline?: boolean;
+}
+
+const GROUPS: readonly [string, string][] = [
+  ['contact', 'Contact'], ['links', 'Links'], ['work', 'Work and eligibility'], ['documents', 'Resume and cover letter'], ['answers', 'Saved answers'],
+];
+
+/** The panel's fields by group, in the order a board's form asks them; empty groups left out. */
+export function assistGroups(fields: readonly AssistField[]): { group: string; label: string; fields: AssistField[] }[] {
+  const known = new Set(GROUPS.map(([group]) => group));
+  return [...GROUPS, ['other', 'Other']]
+    .map(([group, label]) => ({ group: group!, label: label!, fields: fields.filter((field) => (known.has(field.group) ? field.group : 'other') === group) }))
+    .filter(({ fields: items }) => items.length > 0);
+}

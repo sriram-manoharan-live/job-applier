@@ -4,8 +4,9 @@
 import {
   allowedMoves, atsOptions, badgesFor, canResume, canWithdraw, filterApplications, groupByStatus, nextFocus, NO_FILTERS,
   parseRoute, pendingItems, roleOptions, safeJobUrl, screenshotItems, statusCounts, statusLabel, summaryText,
-  timelineItems, formatWhen, routeHref,
+  timelineItems, formatWhen, routeHref, hasAnswerPanel,
 } from './view.ts';
+import { assistPanel } from './assist.js';
 import { answersBank } from './answers.js';
 import { applyPage } from './apply.js';
 import { loadSession } from './api.js';
@@ -313,6 +314,12 @@ async function renderDetail(appId: string, mine = generation): Promise<void> {
     el('p', {}, jobUrl ? el('a', { href: jobUrl, id: 'job-link', target: '_blank', rel: 'noopener noreferrer' }, 'Open the job page') : 'No job page link.'),
     actions(detail),
     detail.profileChanged ? el('p', { class: 'flag' }, 'Profile changed since fill: re-fill before answering or resuming.') : el('span'),
+    // R52: a job board posting the candidate applies to themselves: their answers, ready to copy.
+    ...(hasAnswerPanel(application) ? [assistPanel(appId, {
+      open: detail.open,
+      onApplied: () => act(appId, 'Marked as applied', () => mark(appId, 'applied', '')),
+      onChanged: () => act(appId, 'Job details saved', async () => undefined),
+    })] : []),
     section('Pending questions', questions.length
       ? el('ul', { id: 'questions' }, ...questions.map(({ label, detail: about }) => el('li', {}, el('strong', {}, label), ` (${about})`)))
       : el('p', {}, 'No questions are pending.'),
@@ -374,6 +381,13 @@ async function loadApplications(): Promise<void> {
   if (route.view !== 'detail') renderListing(route.view);
 }
 
+/** After an Apply-page run: a job board posting opens its answer panel (R52); anything else shows on the board. */
+async function afterApply(job: { appId: string | null } | null): Promise<void> {
+  await loadApplications();
+  const made = job?.appId ? applications.find((application) => application.appId === job.appId) : undefined;
+  if (made && hasAnswerPanel(made)) location.hash = routeHref({ view: 'detail', appId: made.appId });
+}
+
 async function start(): Promise<void> {
   let loaded: { applications: Summary[] };
   [session, loaded] = await Promise.all([api<Session>('/api/session'), api<{ applications: Summary[] }>('/api/applications')]);
@@ -381,7 +395,7 @@ async function start(): Promise<void> {
   editor = profileEditor(ui.profile, { onDummy: (dummy: boolean) => { dummyProfile = dummy; showBanner(); }, onSaved: () => void loadApplications() });
   bank = answersBank(ui.answers, { onOpen: (appId: string) => { location.hash = routeHref({ view: 'detail', appId }); } });
   // A run started from the Apply page is followed like any job; the board then shows the new application.
-  applier = applyPage(ui.apply, { dryRun: session.dryRun, liveAnswers: session.liveAnswers === true, onStarted: () => void followJob(ui.jobStatus).then(loadApplications) });
+  applier = applyPage(ui.apply, { dryRun: session.dryRun, liveAnswers: session.liveAnswers === true, onStarted: () => void followJob(ui.jobStatus).then(afterApply) });
   showBanner();
   void followJob(ui.jobStatus); // a job started before this page was opened
   applications = loaded.applications;

@@ -245,7 +245,7 @@ describe('mark', () => {
   it('refuses an unknown status and an unusable note before touching anything', async () => {
     const state = await application();
     await tracker.upsert(state);
-    await expect(tracker.mark(state.appId, 'hired')).rejects.toThrow('Unknown status "hired"; use one of: draft,');
+    await expect(tracker.mark(state.appId, 'hired')).rejects.toThrow('Unknown status "hired"; use one of: applied, draft,');
     await expect(tracker.mark(state.appId, 'submitted', { note: '   ' })).rejects.toThrow('A note must be 1 to 500 characters');
     await expect(tracker.mark(state.appId, 'submitted', { note: 'x'.repeat(501) })).rejects.toThrow('A note must be 1 to 500 characters');
     expect((await tracker.get(state.appId)).status).toBe('draft');
