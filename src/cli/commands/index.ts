@@ -5,6 +5,7 @@ import { detectCommand } from './detect.ts';
 import { draftCommand } from './draft.ts';
 import { fillCommand } from './fill.ts';
 import { importCommand } from './import.ts';
+import { ownedCommand } from './owned.ts';
 import { portalCommand } from './portal.ts';
 import { mailCommand } from './mail.ts';
 import { pruneCommand } from './prune.ts';
@@ -36,4 +37,5 @@ export const commandRegistry = {
   draft: draftCommand,
   setup: setupCommand,
   answers: answersCommand,
+  owned: ownedCommand,
 };
