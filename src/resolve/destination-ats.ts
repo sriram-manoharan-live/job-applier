@@ -1,0 +1,31 @@
+/**
+ * Application systems that are recognised from the employer link but have no driver yet (R49).
+ * The resolver reports them so the candidate knows what the board pointed to.
+ */
+const destinations: ReadonlyArray<readonly [string, RegExp]> = [
+  ["lever", /(?:^|\.)lever\.co$/],
+  ["smartrecruiters", /(?:^|\.)smartrecruiters\.com$/],
+  ["workable", /(?:^|\.)workable\.com$/],
+  ["icims", /(?:^|\.)icims\.com$/],
+  ["oracle", /(?:^|\.)(?:taleo\.net|oraclecloud\.com)$/],
+  ["successfactors", /(?:^|\.)(?:successfactors\.(?:com|eu)|sapsf\.(?:com|eu))$/],
+  ["bamboohr", /(?:^|\.)bamboohr\.com$/],
+  ["rippling", /(?:^|\.)rippling\.com$/],
+  ["recruitee", /(?:^|\.)recruitee\.com$/],
+  ["teamtailor", /(?:^|\.)teamtailor\.com$/],
+  ["jazzhr", /(?:^|\.)(?:applytojob\.com|jazz\.co)$/],
+  ["breezy", /(?:^|\.)breezy\.hr$/],
+  ["personio", /(?:^|\.)personio\.(?:de|com)$/],
+  ["gem", /(?:^|\.)gem\.com$/],
+  ["dover", /(?:^|\.)dover\.com$/],
+  ["pinpoint", /(?:^|\.)pinpointhq\.com$/],
+  ["ukg", /(?:^|\.)(?:ultipro\.com|ukg\.com)$/],
+  ["adp", /(?:^|\.)adp\.com$/],
+  ["paylocity", /(?:^|\.)paylocity\.com$/],
+  ["dayforce", /(?:^|\.)dayforcehcm\.com$/],
+];
+
+export function detectDestinationAts(url: URL): string | undefined {
+  const host = url.hostname.replace(/\.$/, "");
+  return destinations.find(([, pattern]) => pattern.test(host))?.[0];
+}

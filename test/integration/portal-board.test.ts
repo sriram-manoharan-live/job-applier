@@ -5,7 +5,9 @@
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { fileSource } from '../../src/profile/index.ts';
 import path from 'node:path';
-import type { Page } from 'playwright';
+import { createServer, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { BrowserContextOptions, Page } from 'playwright';
 import { afterAll, afterEach, describe, expect, it, vi, type RunnerTask } from 'vitest';
 import { writeFileAtomic } from '../../src/home/atomic.ts';
 import { JobRunner, startPortal, type Portal } from '../../src/portal/index.ts';
@@ -13,6 +15,9 @@ import type { Spawner } from '../../src/portal/jobs.ts';
 import { Tracker, type TrackerEntry } from '../../src/tracker/index.ts';
 import { useFixtureBrowser } from '../support/browser.ts';
 import { fakeChild, QUESTIONS, seedHome, type Seeded } from '../unit/portal/helpers.ts';
+import { syntheticProfile } from '../unit/profile/fixture.ts';
+import { fakeModel, typed } from '../unit/ai/fixture.ts';
+import type { LlmProvider } from '../../src/llm/provider.ts';
 
 /** A real 1×1 PNG, so the gallery's image actually decodes. */
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
@@ -68,7 +73,9 @@ const entry = (appId: string, fields: Partial<TrackerEntry>): TrackerEntry => ({
 });
 
 /** A temp home with five applications across statuses, ATSes and event sources, a portal over it, and a page signed in. */
-async function openBoard(options: { runner?: JobRunner; before?: (page: Page) => Promise<void> } = {}): Promise<Board> {
+async function openBoard(options: {
+  runner?: JobRunner; before?: (page: Page) => Promise<void>; context?: BrowserContextOptions; llm?: () => LlmProvider;
+} = {}): Promise<Board> {
   const seeded = await seedHome(QUESTIONS);
   const shots = seeded.store.paths(seeded.appId).screenshots;
   await writeFile(path.join(shots, '01-start.png'), PIXEL, { mode: 0o600 });
@@ -104,9 +111,10 @@ async function openBoard(options: { runner?: JobRunner; before?: (page: Page) =>
   await writeFileAtomic(path.join(seeded.home.root, 'tracker.json'), JSON.stringify({ schemaVersion: 1, applications }));
   const portal = await startPortal({
     home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: 'dry-run', ...(options.runner && { runner: options.runner }),
+    ...(options.llm && { llm: options.llm }),
     logger: { info: () => undefined } as never,
   });
-  const page = await newPage();
+  const page = await newPage(options.context);
   await page.coverage.startJSCoverage({ resetOnNavigation: false });
   await options.before?.(page);
   const board = { seeded, portal, page, ...ids };
@@ -351,6 +359,102 @@ describe('portal board', () => {
     await page.getByRole('link', { name: 'Applications' }).click();
     await expect.poll(() => page.locator('#summary').textContent()).toBe('6 tracked applications');
     expect((await tracker.get(added)).company).toBe('Hooli');
+  });
+
+  it('[R52] assisted apply: a job board posting opens its answer panel; copy, answer, draft, "I applied"; the board is never touched', async () => {
+    // The "board": a loopback page standing in for Indeed, opened in the candidate's own browser. It records every request.
+    const requests: { method: string; url: string }[] = [];
+    const boardServer = createServer((request: IncomingMessage, response) => {
+      requests.push({ method: request.method!, url: request.url! });
+      response.setHeader('content-type', 'text/html');
+      response.end('<form method="post" action="/apply"><input name="email"><button>Submit your application</button></form>');
+    });
+    await new Promise<void>((done) => boardServer.listen(0, '127.0.0.1', done));
+    const boardOrigin = `http://127.0.0.1:${(boardServer.address() as AddressInfo).port}`;
+    try {
+      const child = fakeChild();
+      const spawn = vi.fn<Spawner>(() => child.child as never);
+      const model = fakeModel(typed('I like building Go services.', 'profile', 'skills: Go, TypeScript'));
+      const board = await openBoard({
+        runner: new JobRunner({ spawn }), llm: () => model,
+        context: { permissions: ['clipboard-read', 'clipboard-write'] },
+      });
+      const { page, seeded } = board;
+      await writeFile(seeded.profilePath, JSON.stringify(syntheticProfile({
+        skills: ['Go', 'TypeScript'], answers: { 'Desired salary': '$150,000', 'Cover letter': 'Dear hiring team,\nI would love to join.' },
+      })), { mode: 0o600 });
+      const portalRequests: string[] = [];
+      page.on('request', (request) => portalRequests.push(request.url()));
+
+      // Apply page: an Indeed link runs `apply --assisted`; the run tracks the posting and the page opens its panel.
+      await page.locator('.card').first().waitFor();
+      await page.getByRole('link', { name: 'Apply' }).click();
+      await page.getByLabel('Job URL').fill('https://www.indeed.com/viewjob?jk=abc');
+      await page.getByRole('button', { name: 'Start dry run' }).click();
+      await expect.poll(() => spawn.mock.calls.length).toBe(1);
+      expect(spawn.mock.calls[0]![1]).toContain('--assisted');
+      const { appId } = await new Tracker(seeded.home).startAssisted({ board: 'indeed', jobUrl: 'https://www.indeed.com/viewjob?jk=abc', company: 'Contoso Robotics' });
+      child.finish(0, `{"status":"review","step":"assisted","appId":"${appId}"}\n`);
+      await page.waitForURL(new RegExp(`#/applications/${appId}$`));
+      await page.locator('#assist-intro').waitFor();
+      expect(await page.locator('#assist-intro').textContent()).toContain('Apply on Indeed yourself');
+
+      // The candidate's own browser, on the board's page (the opener's one visit).
+      const candidate = await newPage();
+      await candidate.goto(`${boardOrigin}/viewjob?jk=abc`);
+
+      // Every value with a Copy button: the click puts it on the clipboard.
+      const row = (id: string) => page.locator(`li.assist-field[data-field="${id}"]`);
+      await expect.poll(() => row('profile.email').locator('input').inputValue()).toBe('taylor@example.com');
+      await row('profile.email').getByRole('button', { name: 'Copy Email' }).click();
+      await expect.poll(() => page.locator('#assist-status').textContent()).toBe('Copied Email.');
+      expect(await page.evaluate<string>('navigator.clipboard.readText()')).toBe('taylor@example.com');
+      await row('answer.Cover letter').getByRole('button', { name: 'Copy Cover letter' }).click();
+      expect(await page.evaluate<string>('navigator.clipboard.readText()')).toBe('Dear hiring team,\nI would love to join.');
+      expect(await row('answer.Desired salary').locator('input').inputValue()).toBe('$150,000');
+      expect(await page.locator('section.assist-group h4').allTextContents()).toEqual(['Contact', 'Work and eligibility', 'Resume and cover letter']);
+
+      // The job's own details, as the board shows them.
+      await page.locator('#assist-title').fill('Widget Specialist');
+      await page.getByRole('button', { name: 'Save job details' }).click();
+      await expect.poll(() => page.locator('#detail-heading').textContent()).toBe('Contoso Robotics — Widget Specialist');
+
+      // A question the board asks that nothing covers: answered here and saved to the profile.
+      await page.locator('#assist-question').fill('Do you have a driving licence?');
+      await page.locator('#assist-answer').fill('Yes');
+      await page.getByRole('button', { name: 'Save answer' }).click();
+      await expect.poll(() => page.locator('#assist-status').textContent()).toBe('Answer saved to your profile.');
+      expect(JSON.parse(await readFile(seeded.profilePath, 'utf8')).answers).toMatchObject({ 'do you have a driving licence': 'Yes' });
+      await expect.poll(() => row('answer.do you have a driving licence').count()).toBe(1);
+
+      // An AI draft is only saved once the candidate accepts it.
+      await page.locator('#assist-question').fill('Why do you want this job?');
+      await page.getByRole('button', { name: 'Draft with AI' }).click();
+      await expect.poll(() => page.locator('#assist-answer').inputValue()).toBe('I like building Go services.');
+      await page.locator('#assist-draft-note').waitFor();
+      await page.getByRole('button', { name: 'Reject draft' }).click();
+      await expect.poll(() => page.locator('#assist-status').textContent()).toBe('Draft rejected.');
+      await page.getByRole('button', { name: 'Draft with AI' }).click();
+      await expect.poll(() => page.locator('#assist-answer').inputValue()).toBe('I like building Go services.');
+      await page.locator('#assist-answer').fill('I like building Go services for robots.');
+      await page.getByRole('button', { name: 'Accept draft' }).click();
+      await expect.poll(() => page.locator('#assist-status').textContent()).toBe('Answer saved to your profile.');
+      expect(JSON.parse(await readFile(seeded.profilePath, 'utf8')).answers).toMatchObject({ 'why do you want this job': 'I like building Go services for robots.' });
+
+      // The candidate submits on the board themselves, then says so here.
+      await page.getByRole('button', { name: 'I applied' }).click();
+      await expect.poll(() => page.locator('#action-status').textContent()).toBe('Marked as applied');
+      const entry = await new Tracker(seeded.home).get(appId);
+      expect(entry.status).toBe('submitted');
+      expect(entry.events.at(-1)).toMatchObject({ type: 'applied', source: 'portal', ref: 'indeed' });
+      expect(await page.locator('#assist-applied').count()).toBe(0);
+
+      // No automation touched the board: one page load by the candidate, no form post, and the portal never asked for it.
+      expect(requests).toEqual([{ method: 'GET', url: '/viewjob?jk=abc' }]);
+      expect(portalRequests.filter((url) => !url.startsWith(board.portal.origin))).toEqual([]);
+    } finally {
+      await new Promise((done) => boardServer.close(done));
+    }
   });
 
   it('resumes through the job runner, and says why when it cannot', async () => {

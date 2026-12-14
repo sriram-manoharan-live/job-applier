@@ -23,6 +23,7 @@ export const ASSETS: Readonly<Record<string, { file: string; type: string; strip
   '/answers.js': { file: 'answers.js', type: 'text/javascript; charset=utf-8' },
   '/apply.js': { file: 'apply.js', type: 'text/javascript; charset=utf-8' },
   '/ai-review.js': { file: 'ai-review.js', type: 'text/javascript; charset=utf-8' },
+  '/assist.js': { file: 'assist.js', type: 'text/javascript; charset=utf-8' },
 };
 
 export async function readAsset(pathname: string): Promise<{ body: Buffer; type: string } | undefined> {

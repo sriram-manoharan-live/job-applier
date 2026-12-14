@@ -34,12 +34,12 @@ export function createAccountServices({ driver, logger, emailClient, io, mock }:
   const policy = verificationPolicy(driver, mock);
   return {
     keychain: () => (keychain ??= mock ? createMemoryKeychain((secret) => logger.addSecret(secret), mockStore(mock)) : createTenantKeychain({ logger })),
-    async confirmCreate(tenantHost, email) {
+    async confirmCreate(tenantHost) {
       if (!io?.isTTY) return false;
       const asker = createLineAsker(io);
       try {
         const answer = await asker.ask(
-          `No saved ${plain(driver.ats)} account for ${plain(tenantHost)}. Create one for ${plain(email)} with a ` +
+          `No saved ${plain(driver.ats)} account for ${plain(tenantHost)}. Create one for the email address in your profile with a ` +
           'generated password stored only in your Keychain, accepting the site\'s account terms and privacy notice? [yes/no]: ',
         );
         return /^\s*y(?:es)?\s*$/i.test(answer ?? '');

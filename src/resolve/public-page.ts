@@ -14,7 +14,7 @@ function decodeAttribute(value: string): string {
 }
 
 /** Read opening tags without executing markup or treating script contents as links. */
-function* elements(html: string, wanted: string): Generator<{ attributes: Map<string, string>; content?: string }> {
+export function* elements(html: string, wanted: string): Generator<{ attributes: Map<string, string>; content?: string }> {
   const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|code)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^'"<>])*)>([\s\S]*?)(?:<\/\1\s*>|$)|<([a-z][\w:-]*)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^'"<>])*)>/gi;
   for (const tag of html.matchAll(tags)) {
     if ((tag[1] ?? tag[4])?.toLowerCase() !== wanted) continue;

@@ -1,0 +1,34 @@
+[
+  { "board": "indeed", "sender": "Indeed Apply <indeedapply@indeed.com>", "subject": "Indeed Application: Platform Engineer", "text": "Your application has been sent to Example Robotics. Good luck!", "class": "confirmed", "rule": "indeed.application" },
+  { "board": "indeed", "sender": "Indeed <alert@indeed.com>", "subject": "Application submitted", "text": "Platform Engineer at Example Robotics. We will let you know when there is news.", "class": "confirmed", "rule": "indeed.submitted" },
+  { "board": "indeed", "sender": "Indeed <noreply@indeed.com>", "subject": "Your application was viewed", "text": "Example Robotics viewed your application for Platform Engineer.", "class": "viewed", "rule": "indeed.viewed" },
+  { "board": "indeed", "sender": "Example Robotics via Indeed <reply-1@indeedemail.com>", "subject": "Example Robotics wants to interview you", "text": "Pick a time that works for you.", "class": "interview", "rule": "interview.subject" },
+  { "board": "indeed", "sender": "Example Robotics via Indeed <reply-2@indeedemail.com>", "subject": "Update on Platform Engineer", "text": "Unfortunately, we have decided not to move forward with your application.", "class": "rejected", "rule": "rejected.not-moving-forward" },
+  { "board": "indeed", "sender": "Indeed <noreply@indeed.com>", "subject": "Platform Engineer at Example Robotics", "text": "Requested an interview: reply to the employer from your Indeed messages.", "class": "interview", "rule": "indeed.interview" },
+
+  { "board": "linkedin", "sender": "LinkedIn <jobs-noreply@linkedin.com>", "subject": "Example Co: your application was sent to Example Co", "text": "Your application was sent to Example Co. Engineer · Remote", "class": "confirmed", "rule": "linkedin.sent" },
+  { "board": "linkedin", "sender": "LinkedIn <jobs-noreply@linkedin.com>", "subject": "Your application was viewed by Example Co", "text": "Engineer · Remote", "class": "viewed", "rule": "linkedin.viewed" },
+  { "board": "linkedin", "sender": "LinkedIn <jobs-noreply@linkedin.com>", "subject": "Your application to Engineer at Example Co", "text": "Thank you for your interest. Unfortunately, we will not be moving forward with your application.", "class": "rejected", "rule": "rejected.not-moving-forward" },
+  { "board": "linkedin", "sender": "LinkedIn <jobs-noreply@linkedin.com>", "subject": "Example Co would like to invite you to an interview", "text": "Example Co would like to invite you to an interview for Engineer.", "class": "interview", "rule": "interview.invite" },
+
+  { "board": "ziprecruiter", "sender": "ZipRecruiter <no-reply@ziprecruiter.com>", "subject": "You applied for Engineer at Example Inc", "text": "Your application was delivered to Example Inc.", "class": "confirmed", "rule": "ziprecruiter.applied" },
+  { "board": "ziprecruiter", "sender": "ZipRecruiter <no-reply@ziprecruiter.com>", "subject": "Good news: Example Inc viewed your application", "text": "Engineer at Example Inc", "class": "viewed", "rule": "ziprecruiter.viewed" },
+  { "board": "ziprecruiter", "sender": "ZipRecruiter <no-reply@ziprecruiter.com>", "subject": "Example Inc is interested in you", "text": "Engineer at Example Inc", "class": "interview", "rule": "ziprecruiter.interested" },
+  { "board": "ziprecruiter", "sender": "ZipRecruiter <no-reply@ziprecruiter.com>", "subject": "Update from Example Inc", "text": "We regret to inform you that the position has been filled.", "class": "rejected", "rule": "rejected.regret" },
+
+  { "board": "glassdoor", "sender": "Glassdoor <noreply@glassdoor.com>", "subject": "Application sent to Example Corp", "text": "You applied for Data Engineer.", "class": "confirmed", "rule": "glassdoor.applied" },
+  { "board": "glassdoor", "sender": "Glassdoor <noreply@glassdoor.com>", "subject": "Example Corp viewed your application", "text": "Data Engineer", "class": "viewed", "rule": "glassdoor.viewed" },
+  { "board": "glassdoor", "sender": "Glassdoor <noreply@glassdoor.com>", "subject": "Data Engineer at Example Corp", "text": "We have decided to pursue other candidates.", "class": "rejected", "rule": "rejected.other-candidates" },
+  { "board": "glassdoor", "sender": "Glassdoor <noreply@glassdoor.com>", "subject": "Next steps: interview with Example Corp", "text": "Please schedule a phone screen.", "class": "interview", "rule": "interview.subject" },
+
+  { "board": "dice", "sender": "Dice <noreply@dice.com>", "subject": "You applied to Backend Engineer", "text": "Example Systems received your application.", "class": "confirmed", "rule": "dice.applied" },
+  { "board": "dice", "sender": "Dice <noreply@dice.com>", "subject": "A recruiter viewed your profile", "text": "A recruiter viewed your profile after you applied to Backend Engineer at Example Systems.", "class": "viewed", "rule": "dice.profile-viewed" },
+  { "board": "dice", "sender": "Dice <noreply@dice.com>", "subject": "Backend Engineer at Example Systems", "text": "You have not been selected for this role.", "class": "rejected", "rule": "rejected.not-selected" },
+  { "board": "dice", "sender": "Dice <noreply@dice.com>", "subject": "Example Systems: let us schedule your interview", "text": "Please book an interview with our team.", "class": "interview", "rule": "interview.schedule" },
+  { "board": "dice", "sender": "Dice <noreply@dice.com>", "subject": "Your application has been viewed", "text": "Backend Engineer at Example Systems", "class": "viewed", "rule": "dice.viewed" },
+
+  { "board": "wellfound", "sender": "Wellfound <team@wellfound.com>", "subject": "You applied to Example Startup", "text": "Founding Engineer", "class": "confirmed", "rule": "wellfound.applied" },
+  { "board": "wellfound", "sender": "Wellfound <team@wellfound.com>", "subject": "Example Startup viewed your application", "text": "Founding Engineer", "class": "viewed", "rule": "wellfound.viewed" },
+  { "board": "wellfound", "sender": "Wellfound <team@wellfound.com>", "subject": "Example Startup wants to chat with you", "text": "Founding Engineer", "class": "interview", "rule": "wellfound.intro" },
+  { "board": "wellfound", "sender": "Wellfound <team@angel.co>", "subject": "Founding Engineer at Example Startup", "text": "Unfortunately, the team has decided to move forward with other candidates.", "class": "rejected", "rule": "rejected.other-candidates" }
+]

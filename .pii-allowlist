@@ -20,3 +20,5 @@ test/unit/cli/mail.test.ts:email
 src/scaffold/new-driver.ts:profile-value
 test/unit/scaffold/new-driver.test.ts:profile-value
 test/integration/driver-kit.test.ts:street-address
+# R52: each job board's own sending addresses (Indeed, LinkedIn, ...): the board rules key on their domains.
+test/fixtures/boards/mail.json:email

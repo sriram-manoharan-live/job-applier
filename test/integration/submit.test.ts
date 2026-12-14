@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -87,6 +87,8 @@ async function holding(options: {
   const stderr = () => err.write.mock.calls.map(([text]) => text).join('');
   return {
     running, out, err, stderr,
+    /** The review window's page. */
+    page: () => browser!.context.pages()[0]!,
     /** Closes the review window, which ends the held run. */
     close: async () => { await browser!.context.pages()[0]!.close(); return running; },
   };
@@ -142,7 +144,7 @@ describe('a real profile', () => {
     expect(submitClicks()).toBe(1);
     const entries = await audit();
     expect(entries.filter((entry) => entry['outcome'] === 'submitted')).toEqual([{
-      appId, ats: 'greenhouse', jobId: '1', timestamp: '2026-12-09T11:59:00.000Z', outcome: 'submitted',
+      appId, ats: 'greenhouse', jobId: '1', timestamp: '2026-12-09T11:59:00.000Z', outcome: 'submitted', by: 'tool',
     }]);
     expect(await state()).toMatchObject({ finished: true, lastResult: { status: 'submitted', step: 'submit' } });
     // The tracker agrees: submitted, with the event that says how.
@@ -155,6 +157,44 @@ describe('a real profile', () => {
     expect(submitClicks()).toBe(1);
     expect((await audit()).filter((entry) => entry['outcome'] === 'submitted')).toHaveLength(1);
     expect(await held.close()).toBe(0);
+  });
+
+  it('records the candidate\'s own click on Submit in the open window, and then never clicks itself (R34)', async () => {
+    const held = await holding({ behavior: 'done' });
+    expect(await audit()).toEqual([]);
+    // The window is listening once it takes `apply submit` requests; the candidate needs longer than this to click.
+    await vi.waitFor(() => access(socketPath(home, appId)), { timeout: 15_000, interval: 50 });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    // The ATS answers the candidate's click with its confirmation.
+    await held.page().evaluate("document.body.insertAdjacentHTML('beforeend', '<p>Your application has been submitted.</p>')");
+    // The audit entry comes first, then the state and the tracker.
+    await vi.waitFor(async () => expect((await state()).finished).toBe(true), { timeout: 15_000 });
+    await vi.waitFor(() => expect(held.stderr()).toContain('you submitted'), { timeout: 15_000 });
+    expect(await audit()).toEqual([expect.objectContaining({ appId, outcome: 'submitted', by: 'candidate' })]);
+    expect(await state()).toMatchObject({ finished: true, lastResult: { status: 'submitted', step: 'submit' } });
+    expect(held.stderr()).toContain('you submitted this application in the open window');
+    const tracker = JSON.parse(await readFile(path.join(home, 'tracker.json'), 'utf8')) as { applications: { status: string }[] };
+    expect(tracker.applications).toMatchObject([{ appId, status: 'submitted' }]);
+    // `apply submit` after the candidate's click is refused, and the tool never clicks.
+    expect((await applySubmit(...confirm())).stderr).toContain('already submitted');
+    expect(submitClicks()).toBe(0);
+    expect(await held.close()).toBe(0);
+    expect((await audit()).map((entry) => entry['outcome'])).toEqual(['submitted', 'blocked']);
+  });
+
+  it('records a declined application when the window closes with nothing sent (R34)', async () => {
+    const held = await holding({ behavior: 'done' });
+    expect(await held.close()).toBe(0);
+    expect(await audit()).toEqual([expect.objectContaining({ appId, outcome: 'declined' })]);
+    expect(await audit()).toEqual([expect.not.objectContaining({ by: expect.anything() })]);
+    expect(submitClicks()).toBe(0);
+  });
+
+  it('does not record a decline after the tool submitted', async () => {
+    const held = await holding({ behavior: 'done' });
+    expect((await applySubmit(...confirm())).code).toBe(0);
+    expect(await held.close()).toBe(0);
+    expect((await audit()).map((entry) => entry['outcome'])).toEqual(['submitted']);
   });
 
   it('still submits when the tracker refuses the update, and says why in the step log', async () => {
@@ -207,14 +247,15 @@ describe('a real profile', () => {
     expect(await held.close()).toBe(0);
   });
 
-  it('asks the candidate when the mail is link-only, showing only sender and subject', async () => {
+  it('asks the candidate when the mail is link-only, showing only the sender', async () => {
     const held = await holding({ behavior: 'verification', engine: { emailClient: orca('fake-orca-link') } });
     const asked = await applySubmit(...confirm());
     expect(asked.code).toBe(10);
     expect(asked.result).toMatchObject({ status: 'needs-input', step: 'verification' });
     // The sender is named, but the CLI's output redaction (R24) hides email addresses.
-    expect(asked.stderr).toContain('Open the email from [REDACTED] with the subject "Message-specific subject"');
-    expect(asked.stderr).toContain('Message-specific subject');
+    expect(asked.stderr).toContain('Open the verification email from [REDACTED] and click');
+    // The subject can carry the candidate's name, so it is not printed.
+    expect(asked.stderr).not.toContain('Message-specific subject');
     expect(asked.stderr).not.toMatch(/https?:|token=/);
     expect(codes).toEqual([]);
     expect(submitClicks()).toBe(1);

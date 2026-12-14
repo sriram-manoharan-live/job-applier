@@ -176,3 +176,21 @@ describe('portal view model', () => {
     expect(summaryText(0, 1)).toBe('0 of 1 tracked application shown');
   });
 });
+
+describe('[R52] answer panel view model', () => {
+  it('shows the panel for job board applications, not for ATS ones or imported history', async () => {
+    const { hasAnswerPanel } = await import('../../../src/portal/public/view.ts');
+    expect(hasAnswerPanel({ ats: 'indeed', status: 'at-review' })).toBe(true);
+    expect(hasAnswerPanel({ ats: 'wellfound', status: 'submitted' })).toBe(true);
+    expect(hasAnswerPanel({ ats: 'linkedin', status: 'applied-elsewhere' })).toBe(false);
+    expect(hasAnswerPanel({ ats: 'greenhouse', status: 'at-review' })).toBe(false);
+  });
+
+  it('groups fields in the order a board asks them, leaving empty groups out', async () => {
+    const { assistGroups } = await import('../../../src/portal/public/view.ts');
+    const field = (id: string, group: string) => ({ id, group, label: id, value: 'v', source: 'profile' });
+    expect(assistGroups([field('a', 'answers'), field('e', 'contact'), field('x', 'mystery'), field('w', 'work')]).map(({ group, label, fields }) => [group, label, fields.map(({ id }) => id)]))
+      .toEqual([['contact', 'Contact', ['e']], ['work', 'Work and eligibility', ['w']], ['answers', 'Saved answers', ['a']], ['other', 'Other', ['x']]]);
+    expect(assistGroups([])).toEqual([]);
+  });
+});

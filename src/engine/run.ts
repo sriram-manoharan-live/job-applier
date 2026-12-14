@@ -14,9 +14,11 @@ import { loadDriver } from '../drivers/registry.ts';
 import { configuredMailProvider, type MailProvider } from '../email/index.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
 import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
+import { sanitizeUrl } from '../log/url.ts';
 import { getJobHints } from '../metadata/index.ts';
 import { applicationProfileFingerprint, isDryRun, normalizeQuestionKey, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
+import { boardOf, canonicalJobUrl } from '../boards/index.ts';
 import { parseAtsUrl, publicUrl } from '../resolve/ats-url.ts';
 import { appIdSchema } from '../state/schema.ts';
 import {
@@ -31,6 +33,8 @@ import { stateScope } from '../ai/gate.ts';
 import { outlineField } from './page-scripts/highlight.ts';
 import { aiRecords } from '../draft/provenance.ts';
 import type { ProfileSource } from '../profile/source.ts';
+import { confirmationWatch } from '../drivers/submit.ts';
+import { watchManualSubmit } from '../submission/manual.ts';
 import { attemptSubmit, promptSubmit, type LiveSession } from '../submission/session.ts';
 import { Tracker } from '../tracker/index.ts';
 import { createAccountServices } from './account.ts';
@@ -152,9 +156,24 @@ export async function resolveUrl(url: string, deps: Pick<EngineDeps, 'resolve'>)
     return { kind: 'error', step: 'resolve', message: messageOf(error) };
   }
   if (!('kind' in resolved)) return resolved;
-  if (resolved.kind === 'blocked') return blocked('resolve', resolved.reason, resolved.detail);
+  if (resolved.kind === 'blocked') {
+    const result = blocked('resolve', resolved.reason, resolved.detail);
+    // R52: a job board's own apply flow (sign-in, in-board apply, bot check). The run stops here;
+    // the caller may offer assisted mode.
+    const board = boardOf(url);
+    return board ? { ...result, assist: { board, jobUrl: canonicalJobUrl(url) } } : result;
+  }
+  const { destination } = resolved;
   // A public page no resolver knows may still hold an application form: the generic driver decides (R48).
-  return genericTarget(url) ?? { kind: 'unsupported', step: 'resolve', message: 'This URL is not a supported job application.' };
+  // A job board that points to an employer site is not such a page: the board's own message stands.
+  if (!destination && !boardOf(url)) {
+    const target = genericTarget(url);
+    if (target) return target;
+  }
+  const where = destination
+    ? ` The job board points to ${destination.ats ?? 'an employer site'} (${sanitizeUrl(destination.url)}), which has no driver yet.`
+    : '';
+  return { kind: 'unsupported', step: 'resolve', message: `This URL is not a supported job application.${where}` };
 }
 
 /**
@@ -296,6 +315,8 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
   if (!current.mock && (isDryRun(options.profile) || options.mode !== 'live')) return closed;
   // Review is reached from filling, which sets both, and the session is recorded before the browser opens.
   const { driver, context: running } = current.filling!;
+  // What the page shows at review is taken first: a confirmation that is there already is not the candidate's click.
+  const watched = confirmationWatch(running.page, running.frame);
   const live: LiveSession = {
     sessionId: app.state.session!.id, appId, target, mode: options.mode, profile: { dummy: isDryRun(options.profile) }, driver, context: running,
     ...(options.source && { source: options.source }),
@@ -314,8 +335,12 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
       options.io?.output.write(`apply submit cannot reach this window (${messageOf(error)}). Submit from this terminal or the window itself.\n`);
     });
   const prompting = options.io?.isTTY ? promptSubmit(live, options.io, closed).catch(ignore) : undefined;
+  // R34: the candidate may click Submit in the window themselves; that is recorded, and a window closed unsent too.
+  const watching = watched
+    .then((confirmed) => watchManualSubmit(live, { confirmed, closed, say: (text) => { options.io?.output.write(`${text}\n`); } }))
+    .catch(ignore);
   await closed;
-  await Promise.allSettled([prompting, channel?.close()]);
+  await Promise.allSettled([prompting, watching, channel?.close()]);
 }
 
 /** Marks the session over, so the submission gate never trusts a closed review window. */
