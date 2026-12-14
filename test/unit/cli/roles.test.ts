@@ -105,7 +105,7 @@ describe('apply profile [R55]', () => {
     step = await run(['profile', 'list', '--json']);
     expect(step.result!['roles']).toEqual([{ slug: 'default', title: 'Default', default: true }]);
 
-    expect((await run(['profile', 'explode'])).stderr).toContain('profile requires list, create <name>');
+    expect((await run(['profile', 'explode'])).stderr).toContain('profile requires list, check, create <name>');
     expect((await run(['profile', 'list', '--profile', '/tmp/x.json'])).stderr).toContain('--profile is not used by profile');
     expect((await run(['profile', 'list', '--role', 'lead'])).stderr).toContain('--role is not valid with profile');
   });

@@ -31,6 +31,8 @@ import { stateScope } from '../ai/gate.ts';
 import { outlineField } from './page-scripts/highlight.ts';
 import { aiRecords } from '../draft/provenance.ts';
 import type { ProfileSource } from '../profile/source.ts';
+import { confirmationWatch } from '../drivers/submit.ts';
+import { watchManualSubmit } from '../submission/manual.ts';
 import { attemptSubmit, promptSubmit, type LiveSession } from '../submission/session.ts';
 import { Tracker } from '../tracker/index.ts';
 import { createAccountServices } from './account.ts';
@@ -287,6 +289,8 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
   if (!current.mock && (isDryRun(options.profile) || options.mode !== 'live')) return closed;
   // Review is reached from filling, which sets both, and the session is recorded before the browser opens.
   const { driver, context: running } = current.filling!;
+  // What the page shows at review is taken first: a confirmation that is there already is not the candidate's click.
+  const watched = confirmationWatch(running.page, running.frame);
   const live: LiveSession = {
     sessionId: app.state.session!.id, appId, target, mode: options.mode, profile: { dummy: isDryRun(options.profile) }, driver, context: running,
     ...(options.source && { source: options.source }),
@@ -305,8 +309,12 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
       options.io?.output.write(`apply submit cannot reach this window (${messageOf(error)}). Submit from this terminal or the window itself.\n`);
     });
   const prompting = options.io?.isTTY ? promptSubmit(live, options.io, closed).catch(ignore) : undefined;
+  // R34: the candidate may click Submit in the window themselves; that is recorded, and a window closed unsent too.
+  const watching = watched
+    .then((confirmed) => watchManualSubmit(live, { confirmed, closed, say: (text) => { options.io?.output.write(`${text}\n`); } }))
+    .catch(ignore);
   await closed;
-  await Promise.allSettled([prompting, channel?.close()]);
+  await Promise.allSettled([prompting, watching, channel?.close()]);
 }
 
 /** Marks the session over, so the submission gate never trusts a closed review window. */

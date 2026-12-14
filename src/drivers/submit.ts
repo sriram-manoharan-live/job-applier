@@ -116,3 +116,22 @@ export function createSubmitter(
     };
   };
 }
+
+/**
+ * R34: a way to notice that the candidate clicked Submit themselves. Takes the page's confirmations as they are now
+ * (a confirmation already showing is not an answer) and returns a check that is true once a new one appears. A page
+ * that has moved on or closed is no confirmation.
+ */
+export async function confirmationWatch(page: Page, frame?: Frame): Promise<() => Promise<boolean>> {
+  const at = (): Root[] => [frame && !frame.isDetached() ? frame : page, page];
+  // A page already closed has no confirmation to wait for.
+  const seen = await baselines(at()).catch(() => undefined);
+  if (!seen) return async () => false;
+  return async () => {
+    try {
+      return (await Promise.all(at().map(async (root) => await confirmations(root) > (seen.get(root)!.confirmations)))).some(Boolean);
+    } catch {
+      return false;
+    }
+  };
+}
