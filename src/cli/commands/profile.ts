@@ -2,11 +2,22 @@ import { resolveHomeRoot } from '../../home/layout.ts';
 import {
   copyRole, createRole, deleteRole, listRoles, migrateLegacyProfile, renameRole, setDefaultRole,
 } from '../../profile/index.ts';
+import { checkProfile, describeCheck, usable } from '../../profile/check.ts';
+import type { ProfileSource } from '../../profile/index.ts';
 import type { CommandOutcome } from './types.ts';
+
+/**
+ * `apply profile check`: whether the real profile can be used (R34). Prints statuses and field paths only, so the
+ * candidate's values never reach a terminal an agent may be reading. Nothing but a usable real profile exits 0.
+ */
+export async function profileCheckCommand(source: ProfileSource): Promise<CommandOutcome> {
+  const profileCheck = await checkProfile(source);
+  return { kind: usable(profileCheck) ? 'review' : 'error', step: 'profile-check', profileCheck, message: describeCheck(profileCheck) };
+}
 
 /** Each `apply profile` subcommand and how many arguments it takes. */
 export const PROFILE_SUBCOMMANDS: Readonly<Record<string, number>> = {
-  list: 0, create: 1, copy: 2, rename: 2, delete: 1, default: 1,
+  list: 0, check: 0, create: 1, copy: 2, rename: 2, delete: 1, default: 1,
 };
 
 export const validProfileArgs = (args: string[]): boolean =>

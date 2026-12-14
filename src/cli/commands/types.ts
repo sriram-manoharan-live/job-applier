@@ -1,4 +1,5 @@
 import type { LoadedProfile, ProfileSource, RoleSummary } from '../../profile/index.ts';
+import type { ProfileCheck } from '../../profile/check.ts';
 import type { InboxItem, SyncReport } from '../../monitor/index.ts';
 import type { TrackerEntry } from '../../tracker/index.ts';
 import type { AtsName, BlockedReason, FieldStatus, Outcome, PendingQuestion, RunMode } from '../../types.ts';
@@ -75,6 +76,21 @@ export interface DraftSummary {
   sources: number;
 }
 
+/** What `apply report` says about one application for the QA record: no value, company, title or URL. */
+export interface ApplicationReport {
+  appId: string;
+  ats: AtsName;
+  mode: RunMode;
+  /** The application's last result, `none` when it has none. */
+  status: string;
+  finished: boolean;
+  steps: { step: string; completed: boolean; fields: Partial<Record<FieldStatus['status'], number>> }[];
+  /** Who sent it, when, from the audit log (a submission by the candidate's own click says `candidate`). */
+  audit: { outcome: string; by?: string; at: string }[];
+  /** Absolute local paths. */
+  screenshots: string[];
+}
+
 export interface CommandOutcome {
   kind: Outcome;
   appId?: string;
@@ -101,6 +117,10 @@ export interface CommandOutcome {
   imported?: ImportSummary;
   /** `apply draft`: each pending question's draft state (R46). */
   drafts?: DraftSummary[];
+  /** `apply profile check`. */
+  profileCheck?: ProfileCheck;
+  /** `apply report`. */
+  report?: ApplicationReport;
   /** Applications whose stored progress `prune` removed. */
   pruned?: string[];
   /** Settles when the browser left open at review is done with; the process stays alive until then. */
