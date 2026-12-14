@@ -2,7 +2,7 @@ import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BOARD_NAMES, type BoardName } from '../../../src/boards/index.ts';
+import { BOARDS, BOARD_NAMES, type BoardName } from '../../../src/boards/index.ts';
 import { DEFAULT_ATS_SENDER_DOMAINS, type MonitorConfig } from '../../../src/config/index.ts';
 import { ensureHome, type HomePaths } from '../../../src/home/layout.ts';
 import { BOARD_RULES, classifyBoardMail } from '../../../src/monitor/classify.ts';
@@ -27,7 +27,8 @@ describe('[R52] board mail rules', () => {
   });
 
   it('covers confirmation, viewed, interview and rejection mail for every board, and every board rule has an example', () => {
-    for (const board of BOARD_NAMES) {
+    // R53 boards have no mail rules (no mail domains) and fall back to the generic rules.
+    for (const board of BOARD_NAMES.filter((name) => BOARDS[name].mailDomains.length > 0)) {
       expect(new Set(FIXTURES.filter((fixture) => fixture.board === board).map((fixture) => fixture.class)), board)
         .toEqual(new Set(['confirmed', 'viewed', 'interview', 'rejected']));
     }

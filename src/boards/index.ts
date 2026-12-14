@@ -4,7 +4,10 @@
  * there themselves with the answer panel's help. Pure data and host matching: nothing here touches a browser.
  */
 
-export const BOARD_NAMES = ['indeed', 'linkedin', 'ziprecruiter', 'glassdoor', 'dice', 'wellfound'] as const;
+export const BOARD_NAMES = ['indeed', 'linkedin', 'ziprecruiter', 'glassdoor', 'dice', 'wellfound',
+  // R53: boards whose own apply flow or sign-in wall stops the resolver. No application mail rules yet (empty mailDomains).
+  'monster', 'careerbuilder', 'simplyhired', 'handshake', 'usajobs', 'adzuna', 'jooble', 'remoteok', 'weworkremotely',
+] as const;
 export type BoardName = (typeof BOARD_NAMES)[number];
 
 export interface Board {
@@ -23,6 +26,15 @@ export const BOARDS: Readonly<Record<BoardName, Board>> = {
   glassdoor: { name: 'glassdoor', label: 'Glassdoor', hosts: ['glassdoor.com', 'glassdoor.co.uk', 'glassdoor.ca'], mailDomains: ['glassdoor.com'] },
   dice: { name: 'dice', label: 'Dice', hosts: ['dice.com'], mailDomains: ['dice.com'] },
   wellfound: { name: 'wellfound', label: 'Wellfound', hosts: ['wellfound.com', 'angel.co'], mailDomains: ['wellfound.com', 'angel.co'] },
+  monster: { name: 'monster', label: 'Monster', hosts: ['monster.com'], mailDomains: [] },
+  careerbuilder: { name: 'careerbuilder', label: 'CareerBuilder', hosts: ['careerbuilder.com'], mailDomains: [] },
+  simplyhired: { name: 'simplyhired', label: 'SimplyHired', hosts: ['simplyhired.com'], mailDomains: [] },
+  handshake: { name: 'handshake', label: 'Handshake', hosts: ['joinhandshake.com'], mailDomains: [] },
+  usajobs: { name: 'usajobs', label: 'USAJobs', hosts: ['usajobs.gov'], mailDomains: [] },
+  adzuna: { name: 'adzuna', label: 'Adzuna', hosts: ['adzuna.com'], mailDomains: [] },
+  jooble: { name: 'jooble', label: 'Jooble', hosts: ['jooble.org'], mailDomains: [] },
+  remoteok: { name: 'remoteok', label: 'Remote OK', hosts: ['remoteok.com', 'remoteok.io'], mailDomains: [] },
+  weworkremotely: { name: 'weworkremotely', label: 'We Work Remotely', hosts: ['weworkremotely.com'], mailDomains: [] },
 };
 
 /** A posting the candidate can apply to inside a board with the tool's help (R52): job data only. */

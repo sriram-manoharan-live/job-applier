@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
+import { resolveUrl } from "../../../src/engine/run.ts";
 import { createHttpClient } from "../../../src/net/index.ts";
 import { isIdentityProvider, resolve } from "../../../src/resolve/index.ts";
 import { boardFor } from "../../../src/resolve/boards.ts";
@@ -439,5 +440,44 @@ describe("[R53] board registry and tracking", () => {
   it("strips the new boards' click parameters and keeps job identifiers", () => {
     const url = new URL("https://x.example/j?jobid=1&htidocid=2&ved=a&usg=b&searchid=c&mstr_dist=d&siteid=e&cbrecursioncnt=1&ckey=f&id=3");
     expect(stripTracking(url).href).toBe("https://x.example/j?jobid=1&htidocid=2&id=3");
+  });
+});
+
+// [R53] The new boards plug into assisted mode (R52): a stop on their own apply flow or sign-in wall carries the
+// offer, a Google or Hacker News stop (no board of their own) does not.
+describe("[R53] assisted mode for the new boards", () => {
+  const run = async (url: string, routes: Record<string, Response> = {}) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const response = routes[String(input)];
+      if (!response) throw new Error(`Unexpected request to ${String(input)}`);
+      return response;
+    });
+    let now = 0;
+    const client = createHttpClient({ fetch, clock: { now: () => now, sleep: async (ms: number) => { now += ms; } } });
+    return { fetch, outcome: await resolveUrl(url, { resolve: (input) => resolve(input, client) }) };
+  };
+
+  it.each([
+    ["handshake", "https://app.joinhandshake.com/stu/jobs/123"],
+    ["usajobs", "https://www.usajobs.gov/job/456"],
+  ])("%s: assisted offer with no request", async (board, url) => {
+    const { outcome, fetch } = await run(url);
+    expect(outcome).toMatchObject({ kind: "blocked", blocked: { reason: "login-required" }, assist: { board, jobUrl: url } });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("an in-board Monster job is offered assisted mode after one public request", async () => {
+    const url = "https://www.monster.com/job-openings/engineer-acme--1";
+    const html = await readFile(new URL("../../fixtures/resolve/boards/monster-inboard.html", import.meta.url), "utf8");
+    const { outcome, fetch } = await run(url, { [url]: new Response(html) });
+    expect(outcome).toMatchObject({ kind: "blocked", assist: { board: "monster" } });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a Google Jobs consent stop has no board to assist", async () => {
+    const url = "https://www.google.com/search?q=staff+engineer+acme&ibp=htl%3Bjobs&htidocid=AbC%3D%3D";
+    const { outcome } = await run(url, { [url]: Response.redirect("https://consent.google.com/m?continue=x") });
+    expect(outcome).toMatchObject({ kind: "blocked" });
+    expect(outcome).not.toHaveProperty("assist");
   });
 });

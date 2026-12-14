@@ -15,6 +15,15 @@ describe('[R52] job boards', () => {
     ['https://www.dice.com/job-detail/x', 'dice'],
     ['https://wellfound.com/jobs/1', 'wellfound'],
     ['https://angel.co/jobs/1', 'wellfound'],
+    ['https://www.monster.com/job-openings/engineer-1', 'monster'],
+    ['https://www.careerbuilder.com/job/J1', 'careerbuilder'],
+    ['https://www.simplyhired.com/job/abc', 'simplyhired'],
+    ['https://app.joinhandshake.com/stu/jobs/1', 'handshake'],
+    ['https://www.usajobs.gov/job/123', 'usajobs'],
+    ['https://www.adzuna.com/details/1', 'adzuna'],
+    ['https://jooble.org/desc/1', 'jooble'],
+    ['https://remoteok.com/remote-jobs/x-1', 'remoteok'],
+    ['https://weworkremotely.com/remote-jobs/x', 'weworkremotely'],
   ])('%s is on %s', (url, board) => {
     expect(boardOf(url)).toBe(board);
     expect(boardOf(new URL(url))).toBe(board);
