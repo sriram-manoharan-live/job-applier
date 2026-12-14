@@ -1652,4 +1652,16 @@ describe("readVerificationCode with an exact subject (the mock ATS's entry, R32)
     expect(await readVerificationCode({ ...mock, ...change }, trigger, { client, pollWindowMs: 1 })).toEqual({ kind: "ask-candidate" });
     expect(client.search).not.toHaveBeenCalled();
   });
+  it("takes the real Orca read, which names no authenticated sender, only for the self-sent entry", async () => {
+    const real = message(body, { subject });
+    delete real.authenticatedSender;
+    expect(await readVerificationCode({ ...mock, selfSent: true }, trigger, { client: clientFor([real]), now: () => 0 }))
+      .toEqual({ kind: "code", code: "AB12CD" });
+    expect(await readVerificationCode(mock, trigger, { client: clientFor([real]), pollWindowMs: 1 })).toEqual({ kind: "ask-candidate" });
+  });
+
+  it("still refuses a self-sent entry's message that names another authenticated sender", async () => {
+    const client = clientFor([message(body, { subject, authenticatedSender: "spoof@ats.example" })]);
+    expect(await readVerificationCode({ ...mock, selfSent: true }, trigger, { client, pollWindowMs: 1 })).toEqual({ kind: "ask-candidate" });
+  });
 });

@@ -121,7 +121,7 @@ describe('the mock grant', () => {
 
   it('builds the mock-only mail policy from the grant: own address, exact subject, anchored wording', () => {
     const policy = mockVerificationPolicy(createMockAtsGrant(port, 'me@mail.example'));
-    expect(policy).toMatchObject({ senders: ['me@mail.example'], subject: MOCK_CODE_SUBJECT, subjectTerms: ['job-applier mock'] });
+    expect(policy).toMatchObject({ senders: ['me@mail.example'], subject: MOCK_CODE_SUBJECT, subjectTerms: ['job-applier mock'], selfSent: true });
     expect(isVerificationCodePattern(policy.codePattern)).toBe(true);
     expect(policy.codePattern.exec('Your job-applier mock verification code is: AB12CD')?.[1]).toBe('AB12CD');
     expect(policy.codePattern.test('Your verification code is: AB12CD')).toBe(false);

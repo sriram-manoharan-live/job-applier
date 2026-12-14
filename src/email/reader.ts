@@ -16,6 +16,11 @@ export interface VerificationEmailConfig {
   subject?: string;
   /** Plain words the provider's search narrows the subject by. */
   subjectTerms?: readonly string[];
+  /**
+   * The mock ATS's own entry only: Orca's Gmail read reports no authenticated sender, so a message
+   * that names none counts when its sender is the allowlisted address. One that names another still fails.
+   */
+  selfSent?: boolean;
 }
 
 export interface ReaderOptions {
@@ -289,7 +294,7 @@ export async function readVerificationCode(
               message.sender.toLowerCase() !== sender.toLowerCase() ||
               !isAfterTrigger(message, triggerMs) ||
               (config.subject !== undefined && message.subject.trim() !== config.subject) ||
-              message.authenticatedSender?.toLowerCase() !== message.sender.toLowerCase()
+              (message.authenticatedSender ?? (config.selfSent ? message.sender : undefined))?.toLowerCase() !== message.sender.toLowerCase()
             ) continue;
             const code = message.complete === false ? undefined : codeFrom(message.body, config.codePattern);
             if (code) {

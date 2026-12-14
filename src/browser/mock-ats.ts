@@ -100,6 +100,7 @@ export function mockVerificationPolicy(grant: MockAtsGrant): VerificationEmailCo
     senders: [grant.mailbox],
     subject: MOCK_CODE_SUBJECT,
     subjectTerms: ['job-applier mock'],
+    selfSent: true,
     codePattern: /^Your job-applier mock verification code is: ([A-Z0-9]{6})$/,
   };
 }
