@@ -1,3 +1,4 @@
+import type { AssistOffer } from '../../boards/index.ts';
 import type { LoadedProfile, ProfileSource, RoleSummary } from '../../profile/index.ts';
 import type { InboxItem, SyncReport } from '../../monitor/index.ts';
 import type { TrackerEntry } from '../../tracker/index.ts';
@@ -81,6 +82,8 @@ export interface CommandOutcome {
   step: string;
   pendingQuestions?: PendingQuestion[];
   blocked?: { reason: BlockedReason; detail: string };
+  /** R52: the posting is applied to inside a job board; assisted mode can help the candidate do it themselves. */
+  assist?: AssistOffer;
   screenshotDir?: string;
   message?: string;
   applications?: ApplicationSummary[];

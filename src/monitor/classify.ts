@@ -4,9 +4,12 @@
  * alternation of literals with bounded optional words (no nested quantifiers), so matching is linear in the input.
  */
 
-export const MAIL_CLASSES = ['confirmed', 'assessment', 'interview', 'rejected', 'offer', 'other'] as const;
+import type { BoardName } from '../boards/index.ts';
+
+/** `viewed` (R52): a job board says the employer opened the application. News for the timeline, never a move. */
+export const MAIL_CLASSES = ['confirmed', 'assessment', 'interview', 'rejected', 'offer', 'viewed', 'other'] as const;
 export type MailClass = (typeof MAIL_CLASSES)[number];
-export type StageClass = Exclude<MailClass, 'other'>;
+export type StageClass = Exclude<MailClass, 'other' | 'viewed'>;
 
 export interface Rule {
   id: string;
@@ -60,11 +63,17 @@ const CONDITION_WINDOW = 60;
 /** Words a real rejection carries next to its phrase, so one that also thanks you for applying still counts. */
 const DECIDED = /\b(?:unfortunately|regret|sorry|decided|decision|after (?:careful )?(?:review|consideration))\b/;
 
-const GLOBAL = new Map(RULES.map((rule) => [rule, new RegExp(rule.pattern.source, 'g')]));
+const GLOBAL = new Map<Rule | BoardRule, RegExp>();
+/** The rule's pattern with the `g` flag, made once per rule. */
+const global = (rule: Rule | BoardRule): RegExp => {
+  let found = GLOBAL.get(rule);
+  if (!found) GLOBAL.set(rule, found = new RegExp(rule.pattern.source, 'g'));
+  return found;
+};
 
-function unconditional(rule: Rule, input: string): boolean {
+function unconditional(rule: Rule | BoardRule, input: string): boolean {
   if (!rule.pattern.test(input)) return false;
-  for (const found of input.matchAll(GLOBAL.get(rule) as RegExp)) {
+  for (const found of input.matchAll(global(rule))) {
     const before = input.slice(Math.max(0, found.index - CONDITION_WINDOW), found.index);
     const clause = before.slice(Math.max(before.lastIndexOf('.'), before.lastIndexOf(';')) + 1);
     if (!CONDITIONAL.test(clause)) return true;
@@ -115,4 +124,69 @@ export function classify(subject: string, text: string): Classification {
   const proposed = PRIORITY.find((candidate) => all.has(candidate))!;
   const ambiguous = all.size > 1 || proposed === 'offer';
   return { class: proposed, rule: all.get(proposed)!, ambiguous };
+}
+
+export interface BoardRule {
+  id: string;
+  class: StageClass | 'viewed';
+  in: 'subject' | 'text' | 'both';
+  pattern: RegExp;
+}
+
+const viewed = (board: BoardName): BoardRule => ({
+  id: `${board}.viewed`, class: 'viewed', in: 'both',
+  pattern: /\b(?:your application (?:was|has been) (?:viewed|opened|seen)|(?:employer|recruiter|hiring manager|company) (?:has )?viewed your application|viewed your application)\b/,
+});
+
+/**
+ * R52: each job board's own application mail, applied only to mail from that board's domains. They say what the
+ * generic rules miss (LinkedIn's "Your application was sent to Acme", Indeed's "Indeed Application: …") and add
+ * `viewed` (checked first: a "viewed" mail often repeats what was applied to). Same pattern discipline as `RULES`: literal alternations with bounded optional words.
+ */
+export const BOARD_RULES: Readonly<Record<BoardName, readonly BoardRule[]>> = {
+  indeed: [
+    viewed('indeed'),
+    { id: 'indeed.application', class: 'confirmed', in: 'subject', pattern: /\bindeed application:/ },
+    { id: 'indeed.submitted', class: 'confirmed', in: 'both', pattern: /\b(?:application submitted|your application has been sent|you applied (?:to|for))\b/ },
+    { id: 'indeed.interview', class: 'interview', in: 'both', pattern: /\b(?:wants to interview you|interview request|requested an interview)\b/ },
+  ],
+  linkedin: [
+    viewed('linkedin'),
+    { id: 'linkedin.sent', class: 'confirmed', in: 'both', pattern: /\byour application was sent to\b/ },
+  ],
+  ziprecruiter: [
+    viewed('ziprecruiter'),
+    { id: 'ziprecruiter.applied', class: 'confirmed', in: 'both', pattern: /\b(?:you(?:'ve)? applied (?:to|for)|application (?:sent|delivered) to|your application (?:to|for) [\w&.,' -]{1,80} (?:was|has been) (?:sent|delivered))\b/ },
+    { id: 'ziprecruiter.interested', class: 'interview', in: 'both', pattern: /\b(?:is interested in you|wants to (?:interview|talk to) you)\b/ },
+  ],
+  glassdoor: [
+    viewed('glassdoor'),
+    { id: 'glassdoor.applied', class: 'confirmed', in: 'both', pattern: /\b(?:you applied (?:to|for)|application (?:sent|submitted) (?:to|for)|your application (?:has been|was) (?:sent|submitted))\b/ },
+  ],
+  dice: [
+    viewed('dice'),
+    { id: 'dice.profile-viewed', class: 'viewed', in: 'both', pattern: /\b(?:recruiter|employer) viewed your (?:profile|application)\b/ },
+    { id: 'dice.applied', class: 'confirmed', in: 'both', pattern: /\b(?:you applied (?:to|for)|application (?:sent|submitted|received) (?:to|for)|your application (?:has been|was) (?:sent|submitted))\b/ },
+  ],
+  wellfound: [
+    viewed('wellfound'),
+    { id: 'wellfound.applied', class: 'confirmed', in: 'both', pattern: /\b(?:you applied to|application sent to|your application to [\w&.,' -]{1,80} (?:was|has been) sent)\b/ },
+    { id: 'wellfound.intro', class: 'interview', in: 'both', pattern: /\b(?:wants to (?:chat|talk|interview|connect) with you|requested an intro(?:duction)?)\b/ },
+  ],
+};
+
+/**
+ * A job board's mail (R52). The generic rules still decide anything consequential they find (a rejection, an offer,
+ * an interview or an assessment); otherwise the board's own rules say whether it confirms the application, invites
+ * an interview, or reports it viewed. Conditional phrases never count, as for every rule.
+ */
+export function classifyBoardMail(board: BoardName, subject: string, text: string): Classification {
+  const generic = classify(subject, text);
+  if (generic.class !== 'other' && generic.class !== 'confirmed') return generic;
+  const inputs = { subject: subject.toLowerCase(), text: text.toLowerCase() };
+  for (const rule of BOARD_RULES[board]) {
+    const where = rule.in === 'both' ? [inputs.subject, inputs.text] : [inputs[rule.in]];
+    if (where.some((input) => unconditional(rule, input))) return { class: rule.class, rule: rule.id, ambiguous: false };
+  }
+  return generic;
 }

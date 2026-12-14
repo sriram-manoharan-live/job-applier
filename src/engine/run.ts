@@ -16,6 +16,7 @@ import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
 import { getJobHints } from '../metadata/index.ts';
 import { applicationProfileFingerprint, isDryRun, normalizeQuestionKey, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
+import { canonicalJobUrl } from '../boards/index.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
 import { appIdSchema } from '../state/schema.ts';
 import {
@@ -148,6 +149,10 @@ export async function resolveUrl(url: string, deps: Pick<EngineDeps, 'resolve'>)
     return { kind: 'error', step: 'resolve', message: messageOf(error) };
   }
   if (!('kind' in resolved)) return resolved;
+  if (resolved.kind === 'blocked' && resolved.board) {
+    // R52: a job board's own apply flow. The run stops here; the caller may offer assisted mode.
+    return { ...blocked('resolve', resolved.reason, resolved.detail), assist: { board: resolved.board, jobUrl: canonicalJobUrl(url), ...resolved.job } };
+  }
   return resolved.kind === 'blocked'
     ? blocked('resolve', resolved.reason, resolved.detail)
     : { kind: 'unsupported', step: 'resolve', message: 'This URL is not a supported job application.' };

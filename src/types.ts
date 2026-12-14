@@ -36,7 +36,9 @@ export type BlockedReason =
   | 'account-required'
   | 'captcha'
   | 'challenge'
-  | 'needs-employer-link';
+  | 'needs-employer-link'
+  /** R52: the posting can only be applied to inside a job board (Easy Apply, Indeed Apply): assisted mode. */
+  | 'in-board-apply';
 
 export interface FieldStatus {
   key: string;

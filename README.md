@@ -158,6 +158,29 @@ waits until you have reviewed every AI answer it uses** (R46 is now "review befo
   answers in `profiles/<role>/company-answers.json`. An opt-in smoke test calls the real API:
   `JOB_APPLIER_LIVE_LLM=1 npx vitest run test/integration/llm-live.test.ts`.
 
+## Assisted apply on job boards (R52)
+
+Indeed Apply, LinkedIn Easy Apply, ZipRecruiter, Glassdoor, Dice and Wellfound only take some applications on their own
+site, and their terms forbid bots. On those boards the tool never clicks, types, scrapes or submits anything, never logs
+in, and never stores their cookies or credentials. It helps you apply there yourself instead:
+
+    apply https://www.indeed.com/viewjob?jk=…            # asks first on a terminal; --assisted says yes up front
+
+- Indeed and LinkedIn links are fetched once, without cookies, to look for **Apply on company site**. When there is
+  one and it leads to a supported ATS, the normal flow runs. Other boards' links are not fetched at all.
+- Otherwise the job page opens in your own default browser, and the application is tracked at review.
+- In the portal (`apply portal`), the application's **Assisted apply** panel lists your contact details, links, work
+  authorization and sponsorship, years of experience, salary and cover letter (when saved), the resume's location and
+  your other saved answers, each with a **Copy** button. Type a question the board asks to save your answer to the
+  profile, or have Claude draft one from your own sources; a draft is saved only once you accept or edit it.
+- After you submit on the board, click **I applied** (or run `apply mark <appId> applied`). The portal's Apply page
+  does all of this when you give it a job board link.
+- `apply mail sync` reads each board's confirmation, "viewed", interview and rejection mail. A board's shared sending
+  domain never proves who the employer is, so a rejection or offer from a board waits in `apply mail inbox` for you.
+- Limits: like imported LinkedIn applications, these entries live only in `tracker.json`, so rebuilding the tracker
+  loses them. Board page layouts change, so the company-site check may miss a link; when that happens you still get
+  assisted mode.
+
 ## Authoring fixtures
 
 Driver fixtures are built from rendered pages, because Workday and Ashby forms do not exist in the server's HTML.

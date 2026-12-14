@@ -29,7 +29,8 @@ describe('rule table', () => {
   it('has one example per rule, ids are unique and every class but other has rules', () => {
     expect(new Set(RULES.map((rule) => rule.id)).size).toBe(RULES.length);
     expect(Object.keys(EXAMPLES).sort()).toEqual(RULES.map((rule) => rule.id).sort());
-    expect(new Set(RULES.map((rule) => rule.class))).toEqual(new Set(MAIL_CLASSES.filter((name) => name !== 'other')));
+    // `viewed` comes only from a job board's own mail (R52): see BOARD_RULES.
+    expect(new Set(RULES.map((rule) => rule.class))).toEqual(new Set(MAIL_CLASSES.filter((name) => name !== 'other' && name !== 'viewed')));
   });
 
   it.each(RULES.map((rule) => [rule.id, rule] as const))('%s classifies its example', (_id, rule) => {

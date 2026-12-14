@@ -179,24 +179,23 @@ describe("LinkedIn public pages", () => {
       [linkedIn]: new Response(external),
       [jobvite]: Response.redirect(linkedIn),
     });
-    expect(await resolve(linkedIn, redirected.client)).toMatchObject({
-      kind: "blocked", reason: "needs-employer-link",
-    });
+    // [R52] no company site: the candidate applies inside LinkedIn (assisted mode).
+    expect(await resolve(linkedIn, redirected.client)).toMatchObject({ kind: "blocked", reason: "in-board-apply", board: "linkedin" });
     expect(redirected.fetch.mock.calls.map(([url]) => url)).toEqual([linkedIn, jobvite]);
   });
 
-  it.each(["linkedin-easy", "linkedin-no-link"])("asks for the employer link for %s", async (name) => {
+  it.each(["linkedin-easy", "linkedin-no-link"])("[R52] offers assisted mode for %s", async (name) => {
     const { client, fetch } = offline({ [linkedIn]: new Response(await fixture(name)) });
-    expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "needs-employer-link" });
+    expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "in-board-apply", board: "linkedin" });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("does not follow a redirect to sign in or directly fetch a login URL", async () => {
     const login = "https://www.linkedin.com/login";
     const { client, fetch } = offline({ [linkedIn]: Response.redirect(login) });
-    for (const url of [login, linkedIn]) {
-      expect(await resolve(url, client)).toMatchObject({ kind: "blocked", reason: "needs-employer-link" });
-    }
+    expect(await resolve(login, client)).toMatchObject({ kind: "blocked", reason: "needs-employer-link" });
+    // [R52] the job page sends a visitor to sign in: assisted mode, in the candidate's own browser session.
+    expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "login-required", board: "linkedin" });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -221,7 +220,7 @@ describe("LinkedIn public pages", () => {
       '<code id="applyUrl"><!-- /company/example --></code>',
     ].join("");
     const { client, fetch } = offline({ [linkedIn]: new Response(html) });
-    expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "needs-employer-link" });
+    expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "in-board-apply", board: "linkedin" });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -296,7 +295,7 @@ describe("LinkedIn public pages", () => {
     responses[linkedIn] = new Response(html);
     for (const url of urls.slice(0, 5)) responses[url] = new Response("No ATS");
     const { client, fetch } = offline(responses);
-    expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "needs-employer-link" });
+    expect(await resolve(linkedIn, client)).toMatchObject({ kind: "blocked", reason: "in-board-apply", board: "linkedin" });
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([linkedIn, ...urls.slice(0, 5)]);
   });
 });

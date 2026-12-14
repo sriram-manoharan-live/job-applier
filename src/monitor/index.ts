@@ -1,4 +1,4 @@
-export { classify, MAIL_CLASSES, RULES, type Classification, type MailClass, type Rule, type StageClass } from './classify.ts';
+export { BOARD_RULES, classify, classifyBoardMail, MAIL_CLASSES, RULES, type BoardRule, type Classification, type MailClass, type Rule, type StageClass } from './classify.ts';
 export {
   ATS_SENDER_DOMAINS, companyDomains, matchApplication, registrableDomain, senderAddress,
   type MatchCandidate, type MatchMessage, type MatchResult, type MatchSettings,

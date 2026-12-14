@@ -138,6 +138,34 @@ describe('mail monitor end to end', () => {
     expect(files).not.toMatch(/https?:|tracking\.example/);
   });
 
+  it('[R52] updates applications the candidate made on job boards: "I applied", confirmation, viewed, interview, and a rejection to confirm', async () => {
+    const tracker = new Tracker(home, { now: () => new Date('2026-12-13T07:00:00.000Z') });
+    const indeed = await tracker.startAssisted({ board: 'indeed', jobUrl: 'https://www.indeed.com/viewjob?jk=abc', company: 'Contoso Robotics', title: 'Widget Specialist' });
+    const linkedin = await tracker.startAssisted({ board: 'linkedin', jobUrl: 'https://www.linkedin.com/jobs/view/77', company: 'Fabrikam', title: 'Data Engineer' });
+    const box = fakeMailbox();
+    for (const { appId } of [indeed, linkedin]) expect((await cli(['mark', appId.slice(0, 12), 'applied'], box)).code).toBe(0);
+    box.deliver(
+      mail('indeedapply@indeed.com', 'Indeed Application: Widget Specialist', text('Your application has been sent to Contoso Robotics.'), '2026-12-13T08:00:00.000Z'),
+      mail('jobs-noreply@linkedin.com', 'Your application was sent to Fabrikam', text('Data Engineer'), '2026-12-13T08:01:00.000Z'),
+      mail('jobs-noreply@linkedin.com', 'Your application was viewed by Fabrikam', text('Data Engineer'), '2026-12-13T09:00:00.000Z'),
+      mail('reply-1@indeedemail.com', 'Contoso Robotics wants to interview you', text('Widget Specialist: pick a time that works for you.'), '2026-12-13T10:00:00.000Z'),
+      mail('jobs-noreply@linkedin.com', 'Your application to Data Engineer at Fabrikam', text('Unfortunately, we will not be moving forward.'), '2026-12-13T11:00:00.000Z'),
+    );
+    const { code, result } = await cli(['mail', 'sync'], box);
+    expect(code).toBe(0);
+    expect(result.mailSync).toMatchObject({ inboxed: 1 });
+    expect((await tracker.get(indeed.appId)).status).toBe('interview');
+    const fabrikam = await tracker.get(linkedin.appId);
+    expect(fabrikam.status).toBe('confirmed');
+    expect(fabrikam.events.map((event) => event.note ?? event.type)).toEqual(['assisted', 'applied', 'confirmed by linkedin.sent', 'viewed by linkedin.viewed']);
+    // A board's shared domain never proves the employer: the rejection waits for the candidate, who confirms it.
+    const inbox = (await cli(['mail', 'inbox'], box)).result.inbox;
+    expect(inbox).toMatchObject([{ class: 'rejected', reason: 'unverified-sender', candidates: [linkedin.appId] }]);
+    expect((await cli(['mail', 'confirm', inbox[0].id], box)).code).toBe(0);
+    expect((await tracker.get(linkedin.appId)).status).toBe('rejected');
+    expect(await stored()).not.toContain(MARKER);
+  });
+
   it('never applies unmatched or ambiguous mail; the candidate assigns or confirms it', async () => {
     const box = fakeMailbox([
       mail(GH, 'Interview invitation', text('Pick a time.'), '2026-12-13T08:00:00.000Z'),

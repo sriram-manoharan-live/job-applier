@@ -14,7 +14,7 @@ function decodeAttribute(value: string): string {
 }
 
 /** Read opening tags without executing markup or treating script contents as links. */
-function* elements(html: string, wanted: string): Generator<{ attributes: Map<string, string>; content?: string }> {
+export function* elements(html: string, wanted: string): Generator<{ attributes: Map<string, string>; content?: string }> {
   const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|code)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^'"<>])*)>([\s\S]*?)(?:<\/\1\s*>|$)|<([a-z][\w:-]*)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^'"<>])*)>/gi;
   for (const tag of html.matchAll(tags)) {
     if ((tag[1] ?? tag[4])?.toLowerCase() !== wanted) continue;
@@ -107,4 +107,63 @@ export function linksToHackajobLogin(html: string, page: URL, postingId: string)
     if (url && isHackajobLogin(url) && url.searchParams.get("job") === postingId) return true;
   }
   return false;
+}
+
+/** What the public page says about the posting (its JSON-LD JobPosting), for the tracker. Job data only. */
+export interface JobHint { title?: string; company?: string }
+
+const MAX_HINT = 200;
+const hintText = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const text = value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_HINT);
+  return text || undefined;
+};
+
+function* jsonLdNodes(value: unknown): Generator<Record<string, unknown>> {
+  if (Array.isArray(value)) {
+    for (const item of value) yield* jsonLdNodes(item);
+  } else if (value && typeof value === "object") {
+    const node = value as Record<string, unknown>;
+    yield node;
+    if (node["@graph"] !== undefined) yield* jsonLdNodes(node["@graph"]);
+  }
+}
+
+export function jobPostingHint(html: string): JobHint {
+  for (const { attributes, content } of elements(html, "script")) {
+    if (attributes.get("type")?.toLowerCase() !== "application/ld+json") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content!);
+    } catch {
+      continue;
+    }
+    for (const node of jsonLdNodes(parsed)) {
+      if (node["@type"] !== "JobPosting") continue;
+      const organization = node["hiringOrganization"];
+      const title = hintText(node["title"]);
+      const company = hintText(organization && typeof organization === "object" ? (organization as Record<string, unknown>)["name"] : organization);
+      return { ...(title && { title }), ...(company && { company }) };
+    }
+  }
+  return {};
+}
+
+const INDEED_REDIRECTS = /^\/(?:applystart|rc\/clk|pagead\/clk)\/?$/;
+
+/**
+ * Indeed's "Apply on company site" links: its own outbound redirects, or a marked anchor straight to the employer.
+ * A posting without one uses Indeed Apply, inside the board.
+ */
+export function* indeedApplyLinks(html: string, page: URL): Generator<URL> {
+  for (const tag of ["a", "button"]) {
+    for (const { attributes } of elements(html, tag)) {
+      const href = attributes.get("href") ?? attributes.get("data-href");
+      const link = href ? publicUrl(href, page) : null;
+      if (!link) continue;
+      const label = `${attributes.get("aria-label") ?? ""} ${attributes.get("data-testid") ?? ""}`;
+      const onIndeed = link.hostname === page.hostname;
+      if (onIndeed ? INDEED_REDIRECTS.test(link.pathname) : /company site|companysite|apply-?button-?external/i.test(label)) yield link;
+    }
+  }
 }

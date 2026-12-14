@@ -1,12 +1,16 @@
 import { z } from 'zod';
 import { appIdSchema, atsName, roleSlug, timestamp } from '../state/schema.ts';
 import { STATUSES } from './lifecycle.ts';
+import { BOARD_NAMES } from '../boards/index.ts';
 
 const text = z.string().min(1).max(500);
 
 export const statusSchema = z.enum(STATUSES);
-/** The ATS of an application made through this tool, or `linkedin` for one imported from the candidate's own export. */
-export const entryAts = z.union([atsName, z.literal('linkedin')]);
+/**
+ * The ATS of an application made through this tool, `linkedin` for one imported from the candidate's own export, or
+ * the job board the candidate applied on themselves in assisted mode (R52).
+ */
+export const entryAts = z.union([atsName, z.enum(BOARD_NAMES)]);
 
 export const sourceSchema = z.enum(['cli', 'portal', 'mail', 'import']);
 export type Source = z.infer<typeof sourceSchema>;
