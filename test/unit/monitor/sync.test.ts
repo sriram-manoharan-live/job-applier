@@ -32,7 +32,7 @@ async function submitted(target: AtsTarget): Promise<string> {
 const acmeTarget: AtsTarget = { ats: 'greenhouse', jobId: '4012345', boardToken: 'acme', applyUrl: 'https://job-boards.greenhouse.io/acme/jobs/4012345' };
 const initechTarget: AtsTarget = { ats: 'greenhouse', jobId: '5550001', boardToken: 'initech', applyUrl: 'https://job-boards.greenhouse.io/initech/jobs/5550001' };
 
-const deps = (extra: Partial<SyncDeps> = {}): SyncDeps => ({ provider: box, tracker, store, settings, ...extra });
+const deps = (extra: Partial<SyncDeps> = {}): SyncDeps => ({ provider: box, tracker, store, settings, now, ...extra });
 const status = async (appId: string) => (await tracker.get(appId)).status;
 
 beforeEach(async () => {
