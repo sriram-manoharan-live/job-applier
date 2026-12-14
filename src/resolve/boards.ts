@@ -3,6 +3,8 @@
  * outbound redirects to the employer, and which markup means "apply inside the board".
  * Nothing here logs in or reads more than the public job page.
  */
+import { aggregators } from "./aggregators.ts";
+
 export interface BoardSpec {
   readonly name: string;
   owns(host: string): boolean;
@@ -14,6 +16,19 @@ export interface BoardSpec {
   outbound?(url: URL): boolean;
   /** Markup that offers an in-board apply. */
   readonly inBoard?: RegExp;
+  /** Why an always-in-board posting stops, when the board needs saying more than "needs an account" (R53). */
+  readonly inBoardDetail?: string;
+  /** The board's own class/id marker on its external apply link, besides the shared ones (R53). */
+  readonly applyMarker?: RegExp;
+  /** A redirect that means the board is challenging the request (consent wall, bot check): never followed. */
+  challenge?(url: URL): boolean;
+  /**
+   * Reads the apply options itself (Google Jobs, Hacker News). They may point at other job boards: employer
+   * and ATS links are tried first, and other boards are never followed (R53).
+   */
+  links?(html: string, page: URL): Iterable<URL>;
+  /** What to ask for when the page gives no apply option. */
+  readonly noLinkDetail?: string;
 }
 
 const id = /^[\w-]+$/;
@@ -25,7 +40,7 @@ function canonical(url: URL, path: string, query = ""): URL {
 
 const domain = (pattern: RegExp) => (host: string) => pattern.test(host);
 
-export const boards: readonly BoardSpec[] = [
+const r50Boards: readonly BoardSpec[] = [
   {
     name: "Indeed",
     owns: domain(/(?:^|\.)indeed\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/),
@@ -87,6 +102,8 @@ export const boards: readonly BoardSpec[] = [
     inBoard: /apply-?in-?platform|job_application_button_internal/i,
   },
 ];
+
+export const boards: readonly BoardSpec[] = [...r50Boards, ...aggregators];
 
 export function boardFor(url: URL): BoardSpec | undefined {
   const host = url.hostname.replace(/\.$/, "");

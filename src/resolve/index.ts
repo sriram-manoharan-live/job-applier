@@ -24,7 +24,18 @@ function embeddedJob(url: URL): { ats: "greenhouse" | "jobvite"; id: string } | 
   if (jobvite) return { ats: "jobvite", id: jobvite[1]! };
 }
 
-function resolveKnownUrl(url: URL): AtsTarget | typeof loginRequired | undefined {
+/** Government and identity sign-in services (login.gov, ID.me): never requested, never automated (R53). */
+const identityLogin = {
+  kind: "blocked", reason: "login-required",
+  detail: "This application signs in through login.gov or ID.me, which this tool never automates. Apply there yourself.",
+} as const;
+
+export function isIdentityProvider(url: URL): boolean {
+  return /(?:^|\.)(?:login\.gov|id\.me)$/.test(url.hostname.replace(/\.$/, ""));
+}
+
+function resolveKnownUrl(url: URL): AtsTarget | typeof loginRequired | typeof identityLogin | undefined {
+  if (isIdentityProvider(url)) return identityLogin;
   return isHackajobLogin(url) ? loginRequired : parseAtsUrl(url);
 }
 
