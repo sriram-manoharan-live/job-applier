@@ -53,7 +53,7 @@ describe('[R46] deciding on a stored draft', () => {
     expect(draft.status).toBe('accepted');
     expect(await bank(seed.profilePath)).toEqual({ ...before, [Q.languages.key]: 'Go and TypeScript' });
     expect(await approvedKeys(seed.home, 'profile')).toEqual([Q.languages.key]);
-    expect(JSON.parse(await readFile(provenancePath(seed.home), 'utf8'))).toEqual({ version: 1, scopes: { profile: { [Q.languages.key]: { source: AI_DRAFT_APPROVED, at: at.toISOString() } } } });
+    expect(JSON.parse(await readFile(provenancePath(seed.home), 'utf8'))).toEqual({ version: 2, scopes: { profile: { [Q.languages.key]: { source: AI_DRAFT_APPROVED, at: at.toISOString() } } } });
     expect(currentDrafts(await readDrafts(seed.store, seed.appId), QUESTIONS)[0]).toMatchObject({ status: 'accepted', value: 'Go and TypeScript' });
     expect((await stat(draftsPath(seed.store, seed.appId))).mode & 0o777).toBe(0o600);
   });

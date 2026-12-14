@@ -25,7 +25,7 @@ function setup(handler: CommandHandler = () => ({ kind: 'review', step: 'review'
 describe('CLI command registry', () => {
   it('registers every command', () => {
     const names = Object.keys(commandRegistry) as (keyof typeof commandRegistry)[];
-    expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'mail', 'list', 'mark', 'show', 'portal', 'import', 'draft']);
+    expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'mail', 'list', 'mark', 'show', 'portal', 'import', 'draft', 'setup', 'answers']);
   });
 });
 

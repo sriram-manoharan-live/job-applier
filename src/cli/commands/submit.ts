@@ -1,3 +1,4 @@
+import { aiReview } from '../../ai/gate.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../../home/layout.ts';
 import { requestSubmit, socketPath } from '../../submission/channel.ts';
 import { expectedCompany, pidAlive, refusal } from '../../submission/gate.ts';
@@ -40,7 +41,7 @@ export function createSubmitCommand(deps: SubmitDeps = {}): CommandHandler {
       await appendAudit(paths, { appId, ats: state.ats, jobId: state.target.jobId, timestamp: now().toISOString(), outcome: 'blocked' });
       return refused(appId, message);
     };
-    const why = refusal({ profile: context.profile, mode: context.mode, state, isAlive });
+    const why = refusal({ profile: context.profile, mode: context.mode, state, isAlive, ai: await aiReview(paths, state) });
     if (why) return refuse(why);
     const asker = context.io.isTTY ? createLineAsker(context.io) : undefined;
     try {

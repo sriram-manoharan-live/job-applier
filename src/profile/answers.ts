@@ -46,3 +46,21 @@ export async function saveAnswer(source: ProfileSource | string, key: string, va
   (record['answers'] as Record<string, unknown>)[normalized] = parsedValue.data;
   await writeProfile(real, raw);
 }
+
+/** Removes one answer from the bank it is saved in (the role's, the base's, or the profile file's). */
+export async function removeAnswer(source: ProfileSource, key: string): Promise<void> {
+  const normalized = normalizeQuestionKey(key);
+  if (source.kind === 'role') {
+    const { roleAnswers, baseAnswers } = await readRoleFiles(source.home, source.role);
+    const without = (bank: AnswerBank) => Object.fromEntries(Object.entries(bank).filter(([stored]) => stored !== normalized));
+    if (Object.hasOwn(roleAnswers, normalized)) await writeRoleFiles(source.home, source.role, { roleAnswers: without(roleAnswers) });
+    else if (Object.hasOwn(baseAnswers, normalized)) await writeRoleFiles(source.home, source.role, { baseAnswers: without(baseAnswers) });
+    return;
+  }
+  const real = await realpath(source.path);
+  const raw = JSON.parse(await readFile(real, 'utf8')) as Record<string, unknown>;
+  const answers = raw['answers'] as Record<string, unknown> | undefined;
+  if (!answers || !Object.hasOwn(answers, normalized)) return;
+  delete answers[normalized];
+  await writeProfile(real, raw);
+}

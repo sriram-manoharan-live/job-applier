@@ -11,7 +11,7 @@ let home: string;
 beforeEach(async () => { home = await mkdtemp(path.join(tmpdir(), 'ja-config-')); });
 afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
-const DEFAULT_LLM = { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high', maxDraftCostUsd: 2 };
+const DEFAULT_LLM = { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high', maxDraftCostUsd: 2, liveAnswers: false, maxSetupCostUsd: 5, maxApplicationCostUsd: 1, setupEffort: 'high', liveEffort: 'medium' };
 
 describe('config.json', () => {
   it('defaults to Gmail when the file or the mail section is missing', async () => {
@@ -25,7 +25,7 @@ describe('config.json', () => {
   it('[R45] defaults the resume model to Opus 5.5 at high effort on the Anthropic API, and reads overrides', async () => {
     expect((await loadConfig(home)).llm).toEqual(DEFAULT_LLM);
     await writeFile(configPath(home), JSON.stringify({ llm: { provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium' } }));
-    expect((await loadConfig(home)).llm).toEqual({ provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium', maxDraftCostUsd: 2 });
+    expect((await loadConfig(home)).llm).toEqual({ provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium', maxDraftCostUsd: 2, liveAnswers: false, maxSetupCostUsd: 5, maxApplicationCostUsd: 1, setupEffort: 'high', liveEffort: 'medium' });
     await writeFile(configPath(home), JSON.stringify({ llm: { provider: 'openai', model: 'x y', effort: 'extreme' } }));
     await expect(loadConfig(home)).rejects.toThrow('config.json is invalid at llm.provider, llm.model, llm.effort');
   });

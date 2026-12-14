@@ -91,7 +91,7 @@ describe('POST /api/import/resume', () => {
     expect(proposal.changes.find(({ label }: any) => label === 'Add skill: Kubernetes').quote).toBe('Kubernetes');
     expect(JSON.stringify(proposal)).not.toMatch(/Hooli|Rust|invented/);
     expect(await readFile(seeded.profilePath, 'utf8')).toBe(before);
-    expect(seen).toEqual([{ provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high', maxDraftCostUsd: 2 }]);
+    expect(seen).toEqual([{ provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high', maxDraftCostUsd: 2, liveAnswers: false, maxSetupCostUsd: 5, maxApplicationCostUsd: 1, setupEffort: 'high', liveEffort: 'medium' }]);
     expect(calls).toHaveLength(1);
     expect(await readProposal(seeded.home, 'resume')).toEqual(proposal);
     expect(await gets(session)).toMatchObject({ proposal: { source: 'resume' } });

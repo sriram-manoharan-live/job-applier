@@ -153,8 +153,8 @@ describe('[R45] apply import resume', () => {
     await writeFile(path.join(home.root, 'config.json'), JSON.stringify({ llm: { model: 'claude-sonnet-5-5', effort: 'medium' } }));
     await apply(['import', 'resume', '--provider', 'claude-code'], { provider: fake(fakeExtraction(), seen) });
     expect(seen).toEqual([
-      { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high', maxDraftCostUsd: 2 },
-      { provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium', maxDraftCostUsd: 2 },
+      { provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high', maxDraftCostUsd: 2, liveAnswers: false, maxSetupCostUsd: 5, maxApplicationCostUsd: 1, setupEffort: 'high', liveEffort: 'medium' },
+      { provider: 'claude-code', model: 'claude-sonnet-5-5', effort: 'medium', maxDraftCostUsd: 2, liveAnswers: false, maxSetupCostUsd: 5, maxApplicationCostUsd: 1, setupEffort: 'high', liveEffort: 'medium' },
     ]);
   });
 

@@ -63,10 +63,10 @@ describe('[R46] apply draft arguments', () => {
     expect((await apply(['draft'])).stderr).toContain('draft requires exactly one URL or appId');
     expect((await apply(['list', '--draft'])).stderr).toContain('--draft is only valid with apply <url> and resume');
     expect((await apply(['resume', seed.appId, '--draft', '--answers', 'a.json'])).stderr).toContain('--draft and --answers cannot be used together');
-    expect((await apply(['list', '--yes'])).stderr).toContain('--yes is only valid with draft or --draft');
-    expect((await apply(['status', '--provider', 'anthropic'])).stderr).toContain('--provider is only valid with import resume, draft or --draft');
+    expect((await apply(['list', '--yes'])).stderr).toContain('--yes is only valid with draft, --draft or setup');
+    expect((await apply(['status', '--provider', 'anthropic'])).stderr).toContain('--provider is only valid with import resume, draft, --draft or setup');
     expect((await apply(['draft', seed.appId, '--provider', 'openai'])).stderr).toContain('--provider takes anthropic or claude-code');
-    expect((await apply(['list', '--accept', 'all'])).stderr).toContain('--accept is only valid with import and draft');
+    expect((await apply(['list', '--accept', 'all'])).stderr).toContain('--accept is only valid with import, draft and answers');
     expect((await apply(['list', '--copy'])).stderr).toContain('--copy and --no-applications are only valid with import');
   });
 });

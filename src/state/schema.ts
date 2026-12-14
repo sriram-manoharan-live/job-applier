@@ -29,6 +29,7 @@ const field = z.object({
   step: text,
   label: text.optional(),
   status: z.enum(['filled', 'mismatch', 'skipped']),
+  ai: z.literal(true).optional(),
 }) satisfies z.ZodType<FieldStatus>;
 const question = z.object({
   key: text,
@@ -80,6 +81,11 @@ export const stateSchema = z.object({
   walker: z.object({
     pages: z.array(text).min(1).max(100),
   }).optional(),
+  /**
+   * Answers the model wrote during this application's runs (R56): the form key, and the provenance record that says
+   * whether the candidate has reviewed it. A real submit waits until every one is reviewed.
+   */
+  aiAnswers: z.array(z.object({ key: text, scope: z.string().min(1).max(300), recordKey: text })).max(500).optional(),
   /**
    * The run that last drove the application; the submission gate (R17) checks it is still current:
    * not ended, and its pid is the running process.
