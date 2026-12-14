@@ -7,6 +7,7 @@ import { pageFill, walkApplication } from '../../engine/walker/dom.ts';
 import { fillEntry } from './fields.ts';
 import { fingerprintOf, labelAt, pendingQuestions, scan, type Entry, type Root } from './form.ts';
 import { selectors } from './selectors.ts';
+import { createSubmitter } from '../submit.ts';
 
 export interface AshbyOptions {
   /** How long the client-rendered form may take to appear. */
@@ -167,6 +168,8 @@ export function createAshbyDriver(
       { class: 'submit', role: 'button', name: /submit application/i },
     ],
     verificationSenders: [],
+    // Only the submission gate calls this, with its one-time token (R17).
+    submitApplication: createSubmitter((root) => root.locator(selectors.submitButton)),
   };
 }
 

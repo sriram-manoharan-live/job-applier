@@ -1,10 +1,14 @@
 import { PassThrough } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMockAtsGrant, mockVerificationPolicy } from '../../../src/browser/mock-ats.ts';
 import { createAccountServices } from '../../../src/engine/account.ts';
 import type { AtsDriver } from '../../../src/types.ts';
 
 const mocks = vi.hoisted(() => ({ keychain: vi.fn(), read: vi.fn() }));
-vi.mock('../../../src/secrets/index.ts', () => ({ createTenantKeychain: mocks.keychain }));
+vi.mock('../../../src/secrets/index.ts', async (importOriginal) => ({
+  createTenantKeychain: mocks.keychain,
+  createMemoryKeychain: (await importOriginal<typeof import('../../../src/secrets/index.ts')>()).createMemoryKeychain,
+}));
 vi.mock('../../../src/email/index.ts', () => ({ readVerificationCode: mocks.read }));
 
 const driver = (extra: Partial<AtsDriver> = {}): AtsDriver => ({
@@ -75,5 +79,36 @@ describe('the account services of a live run', () => {
     const services = createAccountServices({ driver: driver(), logger, emailClient });
     expect(await services.verificationEmail(new Date())).toEqual({ kind: 'ask-candidate' });
     expect(mocks.read).not.toHaveBeenCalled();
+  });
+});
+
+describe('the account services of a mock ATS run (R32)', () => {
+  const grant = createMockAtsGrant(43_210, 'me@mail.example');
+
+  it('keeps passwords in memory, never the Keychain, shared by the runs of one grant and hidden from logs', async () => {
+    const first = createAccountServices({ driver: driver(), logger, emailClient, mock: grant });
+    await first.keychain().setPassword('127.0.0.1', 'Generated-1!');
+    const addSecret = vi.fn();
+    const second = createAccountServices({ driver: driver(), logger: { addSecret }, emailClient, mock: grant });
+    expect(await second.keychain().getPassword('127.0.0.1')).toBe('Generated-1!');
+    expect(addSecret).toHaveBeenCalledWith('Generated-1!');
+    expect(logger.addSecret).toHaveBeenCalledWith('Generated-1!');
+    await second.keychain().deletePassword('127.0.0.1');
+    expect(await first.keychain().getPassword('127.0.0.1')).toBeNull();
+    // Another grant has its own accounts.
+    const other = createAccountServices({ driver: driver(), logger, emailClient, mock: createMockAtsGrant(43_211, 'me@mail.example') });
+    await first.keychain().setPassword('127.0.0.1', 'Generated-2!');
+    expect(await other.keychain().getPassword('127.0.0.1')).toBeNull();
+    expect(mocks.keychain).not.toHaveBeenCalled();
+  });
+
+  it('reads only the mock\'s own mail, never the driver\'s senders', async () => {
+    mocks.read.mockResolvedValue({ kind: 'code', code: 'AB12CD' });
+    const since = new Date();
+    const services = createAccountServices({
+      driver: driver({ verificationEmail: { codePattern: /^code (\d{6})$/ } }), logger, emailClient, mock: grant,
+    });
+    expect(await services.verificationEmail(since)).toEqual({ kind: 'code', code: 'AB12CD' });
+    expect(mocks.read).toHaveBeenCalledWith(mockVerificationPolicy(grant), since, { client: mailProvider });
   });
 });

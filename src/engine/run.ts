@@ -4,6 +4,7 @@ import type { BrowserContext, Frame, Page, Response } from 'playwright';
 import { detectChallenge } from '../browser/challenge.ts';
 import { createActionGuard, GuardStop } from '../browser/guard.ts';
 import { launchBrowser } from '../browser/launcher.ts';
+import { confineToMockOrigin, mockAtsAllows, type MockAtsGrant } from '../browser/mock-ats.ts';
 import { captureScreenshot } from '../browser/screenshots.ts';
 import type { CommandIo, CommandOutcome } from '../cli/commands/types.ts';
 import { redactText } from '../cli/result.ts';
@@ -71,6 +72,11 @@ export interface EngineDeps {
   emailClient: () => Promise<MailProvider>;
   now: () => Date;
   isAlive: (pid: number) => boolean;
+  /**
+   * R32: the loopback mock ATS a test harness started. Only that harness passes it; with it, a dummy
+   * profile acts for real on the mock's own origin and nowhere else.
+   */
+  mockAts?: MockAtsGrant;
 }
 
 const defaults: EngineDeps = {
@@ -116,6 +122,8 @@ interface Run {
   authority: SubmissionAuthority;
   /** Where the run is, for the result and the log. */
   step: string;
+  /** Set when a dummy profile runs against the loopback mock ATS (R32). */
+  mock?: MockAtsGrant;
   /** How many times live answers re-entered the form (R56). */
   liveRounds?: number;
   /** Normalized keys of answers the model wrote that the candidate has not reviewed: highlighted when filled (R56). */
@@ -177,7 +185,10 @@ export async function run(input: string, options: RunOptions, overrides: Partial
     if (!(error instanceof ApplicationLockBusy)) throw error;
     return { kind: 'error', appId, step: 'lock', message: hostBusy };
   }
-  return drive({ options, deps, target, appId, hints, step: 'start', authority: createSubmissionAuthority() }, release);
+  const mock = deps.mockAts && isDryRun(options.profile) && mockAtsAllows(deps.mockAts, target.applyUrl) ? deps.mockAts : undefined;
+  return drive({
+    options, deps, target, appId, hints, step: 'start', authority: createSubmissionAuthority(), ...(mock && { mock }),
+  }, release);
 }
 
 async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome> {
@@ -219,7 +230,11 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
       }
     }
     try {
-      browser = await deps.launch({ headless: options.headless, handleSignals: false });
+      // A mock run gets a throwaway browser profile that can reach nothing but the mock.
+      browser = await deps.launch({
+        headless: options.headless, handleSignals: false, ...(current.mock && { temporaryProfile: true, loopbackOnly: true }),
+      });
+      if (current.mock) await confineToMockOrigin(browser.context, current.mock);
     } catch (error) {
       return outcome = { kind: 'error', appId: current.appId, step: 'start', message: messageOf(error) };
     }
@@ -258,7 +273,7 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
   const { options, deps, target, appId } = current;
   const closed = deps.waitForClose(context, page);
   const app = current.app!;
-  if (isDryRun(options.profile) || options.mode !== 'live') return closed;
+  if (!current.mock && (isDryRun(options.profile) || options.mode !== 'live')) return closed;
   // Review is reached from filling, which sets both, and the session is recorded before the browser opens.
   const { driver, context: running } = current.filling!;
   const live: LiveSession = {
@@ -267,7 +282,7 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
     authority: current.authority, store: app.store, home: await deps.home(),
     // An unreadable mail config only means the candidate types the verification code.
     emailClient: await deps.emailClient().catch(() => undefined),
-    now: deps.now, isAlive: deps.isAlive, busy: false, spent: false,
+    now: deps.now, isAlive: deps.isAlive, busy: false, spent: false, ...(current.mock && { mock: current.mock }),
   };
   // A channel that cannot open only disables `apply submit`: the window stays open.
   const channel = await Promise.resolve()
@@ -375,7 +390,9 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
   const { logger } = current.app!;
   const guard = createActionGuard({
     mode: options.mode, logger, dangerousActions: driver.dangerousActions, consumeAuthorization: current.authority.consume,
+    ...(current.mock && { mockAts: current.mock }),
   });
+  const { mock } = current;
   current.step = 'fill';
   // Answers the model wrote that the candidate has not reviewed (the setup wizard's, or an earlier run's) are flagged when filled.
   if (!current.aiKeys) {
@@ -383,11 +400,12 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
     current.aiKeys = new Set(Object.keys(records).filter((key) => !records[key]!.reviewed));
   }
   const context: RunContext = {
-    page, frame, guard, target, mode: options.mode, appId, profile: options.profile, hints: current.hints,
+    // On the mock the driver takes its live paths; the guard still confines every dangerous action to the mock.
+    page, frame, guard, target, mode: mock ? 'live' : options.mode, appId, profile: options.profile, hints: current.hints,
     ...(current.resume && { resume: current.resume }),
     // Accounts are for a live run with the real profile only (R20); a dry run has no way to reach them.
-    ...(options.mode === 'live' && !isDryRun(options.profile) && {
-      account: createAccountServices({ driver, logger, emailClient: current.deps.emailClient, io: options.io }),
+    ...((mock || (options.mode === 'live' && !isDryRun(options.profile))) && {
+      account: createAccountServices({ driver, logger, emailClient: current.deps.emailClient, io: options.io, ...(mock && { mock }) }),
     }),
   };
   current.filling = { driver, context };

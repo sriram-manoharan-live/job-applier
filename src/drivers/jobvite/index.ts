@@ -8,6 +8,7 @@ import { pageFill, walkApplication } from '../../engine/walker/dom.ts';
 import { fillField, pendingQuestion, readFields, type Answer, type Field } from './form.ts';
 import { coverLabel, resumeLabel, selectors, submitName } from './selectors.ts';
 import { jobviteTables } from './synonyms.ts';
+import { createSubmitter } from '../submit.ts';
 
 type Section = 'details' | 'questions' | 'voluntary';
 
@@ -138,6 +139,8 @@ const driver: AtsDriver = {
   dangerousActions: [{ class: 'submit', role: 'button', name: submitName }],
   // Jobvite sends no verification code in this flow.
   verificationSenders: [],
+  // Only the submission gate calls this, with its one-time token (R17).
+  submitApplication: createSubmitter((root) => root.getByRole('button', { name: submitName })),
 };
 
 export default driver;

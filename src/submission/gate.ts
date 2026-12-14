@@ -1,4 +1,5 @@
 import { createSubmitAuthority } from '../browser/authorization.ts';
+import { mockAtsAllows, type MockAtsGrant } from '../browser/mock-ats.ts';
 import type { ApplicationState } from '../state/index.ts';
 import type { AtsTarget, RunMode } from '../types.ts';
 
@@ -44,6 +45,8 @@ export interface Submission {
   isAlive: (pid: number) => boolean;
   /** Set by the review session itself: the stored session must be this one. */
   current?: { id: string; pid: number };
+  /** R32: the loopback mock ATS a test harness started; only its own applications are exempt. */
+  mock?: MockAtsGrant;
   /** The application's AI answers that still need the candidate (R56). */
   ai?: { unreviewed: readonly string[]; stale: readonly string[] };
 }
@@ -51,9 +54,11 @@ export interface Submission {
 const listed = (labels: readonly string[]) => labels.slice(0, 10).map((label) => `\n  - ${label}`).join('') + (labels.length > 10 ? `\n  … and ${labels.length - 10} more` : '');
 
 /** R17: why this submission must be refused, or `undefined` when every condition holds. */
-export function refusal({ profile, mode, state, confirmation, isAlive, current, ai }: Submission): string | undefined {
-  if (profile.dummy === true) return 'A dummy profile never submits. Use your real profile.';
-  if (mode !== 'live') return 'Submitting needs --live.';
+export function refusal({ profile, mode, state, confirmation, isAlive, current, mock, ai }: Submission): string | undefined {
+  // The dummy profile submits to the loopback mock ATS and nowhere else; every other condition still holds.
+  const mockRun = profile.dummy === true && state !== undefined && mockAtsAllows(mock, state.target.applyUrl);
+  if (profile.dummy === true && !mockRun) return 'A dummy profile never submits. Use your real profile.';
+  if (mode !== 'live' && !mockRun) return 'Submitting needs --live.';
   if (!state) return 'No stored application has that ID.';
   if (state.finished) return 'This application was already submitted.';
   const { session } = state;

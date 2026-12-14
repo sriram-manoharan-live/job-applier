@@ -276,6 +276,25 @@
       const message = element('div', 'verifyEmailMessage');
       message.textContent = 'Check your email to verify your account.';
       slot.append(message);
+      // ?code=<value>: the tenant verifies by a code typed here (?code=silent never answers).
+      const code = params.get('code');
+      if (!code) return;
+      const label = document.createElement('label');
+      label.htmlFor = 'verification-code';
+      label.textContent = 'Verification Code';
+      const input = element('input', 'verificationCode', { id: 'verification-code' });
+      const button = element('button', 'verifyCodeButton', { type: 'button' });
+      button.textContent = 'Verify';
+      button.addEventListener('click', async () => {
+        fixture.clicks.push('verify-code');
+        if (code === 'silent') return;
+        if (input.value !== code) {
+          showError('Error: The verification code is not valid');
+          return;
+        }
+        await load('my-information');
+      });
+      slot.append(label, input, button);
     };
     const showError = (text) => {
       slot.querySelector(selector('errorMessage'))?.remove();

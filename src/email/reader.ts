@@ -1,4 +1,4 @@
-import { MailReadError, SAFE_SENDER, type MailMessage, type MailProvider } from "./provider.ts";
+import { MailReadError, SAFE_SENDER, SAFE_SUBJECT_TERM, type MailMessage, type MailProvider } from "./provider.ts";
 import { performance } from "node:perf_hooks";
 
 export type EmailCodeResult =
@@ -12,6 +12,15 @@ export interface VerificationEmailConfig {
   codePattern: RegExp;
   /** Anchored wording, optionally followed by a link from the provider's structured link metadata. */
   linkPattern?: RegExp;
+  /** When set, only mail with exactly this subject counts. */
+  subject?: string;
+  /** Plain words the provider's search narrows the subject by. */
+  subjectTerms?: readonly string[];
+  /**
+   * The mock ATS's own entry only: Orca's Gmail read reports no authenticated sender, so a message
+   * that names none counts when its sender is the allowlisted address. One that names another still fails.
+   */
+  selfSent?: boolean;
 }
 
 export interface ReaderOptions {
@@ -35,6 +44,8 @@ const MAX_READ_MS = 5_000;
 const MAX_REFS_PER_SENDER_PER_PASS = 4;
 const FINAL_PASS_RESERVE_MS = MAX_SEARCH_MS + MAX_READ_MS;
 const FINAL_POLL_INTERVAL_MS = 2_500;
+/** A one-line subject of printable text. */
+const SAFE_SUBJECT = /^[^\p{Cc}]{1,200}$/u;
 const LINK_PATTERN = /https?:\/\/[^\s<>"']+/i;
 const withDeadline = async <T>(
   timeoutMs: number,
@@ -61,7 +72,9 @@ const validConfig = (config: VerificationEmailConfig): boolean =>
   config.senders.length > 0 &&
   config.senders.every((sender) => SAFE_SENDER.test(sender)) &&
   isVerificationCodePattern(config.codePattern) &&
-  (config.linkPattern === undefined || isSafeEmailPattern(config.linkPattern));
+  (config.linkPattern === undefined || isSafeEmailPattern(config.linkPattern)) &&
+  (config.subject === undefined || (config.subject.trim() === config.subject && SAFE_SUBJECT.test(config.subject))) &&
+  (config.subjectTerms ?? []).every((term) => SAFE_SUBJECT_TERM.test(term));
 
 /** Accept only a bounded regex subset to keep untrusted message matching predictable. */
 export const isSafeEmailPattern = (pattern: RegExp | string): boolean => {
@@ -193,7 +206,8 @@ export async function readVerificationCode(
       } else {
         try {
           const result = await withDeadline(Math.min(deadline - now(), searchTimeout + 250), (signal) => client.search(
-            { senders: [sender], since: triggerMs }, searchTimeout, signal,
+            { senders: [sender], since: triggerMs, ...(config.subjectTerms && { subjectTerms: config.subjectTerms }) },
+            searchTimeout, signal,
           ));
           const freshRefs = result ?? [];
           const queuedRefs = cachedRefs?.filter((ref) => !seenRefs.has(ref)) ?? [];
@@ -279,7 +293,8 @@ export async function readVerificationCode(
             if (now() >= deadline ||
               message.sender.toLowerCase() !== sender.toLowerCase() ||
               !isAfterTrigger(message, triggerMs) ||
-              message.authenticatedSender?.toLowerCase() !== message.sender.toLowerCase()
+              (config.subject !== undefined && message.subject.trim() !== config.subject) ||
+              (message.authenticatedSender ?? (config.selfSent ? message.sender : undefined))?.toLowerCase() !== message.sender.toLowerCase()
             ) continue;
             const code = message.complete === false ? undefined : codeFrom(message.body, config.codePattern);
             if (code) {

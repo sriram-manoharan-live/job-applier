@@ -27,6 +27,15 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
+it('sends everything but loopback to a dead proxy, with no service workers, when asked to stay on loopback (R32)', async () => {
+  const browser = await launchBrowser({ loopbackOnly: true, temporaryProfile: true });
+  expect(chromium.launchPersistentContext).toHaveBeenLastCalledWith('', expect.objectContaining({
+    proxy: { server: 'http://127.0.0.1:1', bypass: '127.0.0.1' },
+    serviceWorkers: 'block',
+  }));
+  await browser.close();
+});
+
 it('defaults to headed, resolves the home and forwards the Chrome channel', async () => {
   const browser = await launchBrowser();
   expect(chromium.launchPersistentContext).toHaveBeenLastCalledWith(path.join(home, 'browser'), {

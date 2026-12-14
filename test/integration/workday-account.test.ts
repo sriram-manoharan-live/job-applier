@@ -337,6 +337,88 @@ describe('a live run', () => {
     expect(detailOf(results)).toContain('Click the link in the email yourself');
   });
 
+  describe('a tenant that verifies by a code (R21, R32)', () => {
+    const code = (value: string) => vi.fn<AccountServices['verificationEmail']>(async () => ({ kind: 'code' as const, code: value }));
+
+    it('types the code from the candidate\'s mail, presses Verify and goes on', async () => {
+      const { account } = liveAccount(undefined, { verificationEmail: code('AB12CD') });
+      const page = await open('&verify=1&code=AB12CD');
+      const { results } = await drive(runContext(page, 'live', { account }));
+      expect(results[0]).toMatchObject({ kind: 'filled', step: 'account' });
+      const fields = (results[0] as Extract<StepResult, { kind: 'filled' }>).fields;
+      expect(fields.map(({ key }) => key)).toContain('account.verificationCode');
+      expect(JSON.stringify(fields)).not.toContain('AB12CD');
+      expect((await clicks(page)).slice(0, 2)).toEqual(['create-account', 'verify-code']);
+      expect(results.length).toBeGreaterThan(1);
+    });
+
+    it('stops when the tenant refuses the code', async () => {
+      const { account } = liveAccount(undefined, { verificationEmail: code('ZZZZZZ') });
+      const page = await open('&verify=1&code=AB12CD');
+      const { results } = await drive(runContext(page, 'live', { account }));
+      expect(results).toHaveLength(1);
+      expect(detailOf(results)).toContain('did not accept the verification code');
+      expect(detailOf(results)).not.toContain('ZZZZZZ');
+    });
+
+    it('stops when Verify gets no answer', async () => {
+      const { account } = liveAccount(undefined, { verificationEmail: code('AB12CD') });
+      const page = await open('&verify=1&code=silent');
+      const { results } = await drive(runContext(page, 'live', { account }));
+      expect(detailOf(results)).toContain('Click the link in the email yourself');
+      expect(await clicks(page)).toEqual(['create-account', 'verify-code']);
+    });
+
+    it('asks the candidate to verify when the page has no code field, or the code does not stay typed', async () => {
+      const { account } = liveAccount(undefined, { verificationEmail: code('AB12CD') });
+      const bare = await open('&verify=1');
+      expect(detailOf((await drive(runContext(bare, 'live', { account }))).results)).toContain('Click the link in the email yourself');
+
+      const second = liveAccount(undefined, { verificationEmail: code('AB12CD') });
+      const page = await open('&verify=1&code=AB12CD');
+      // A page that clears what is typed into the code field.
+      await page.evaluate(`document.addEventListener('input', (event) => {
+        if (event.target.id === 'verification-code') event.target.value = '';
+      }, true)`);
+      expect(detailOf((await drive(runContext(page, 'live', { account: second.account }))).results)).toContain('Click the link in the email yourself');
+      expect(await clicks(page)).toEqual(['create-account']);
+    });
+
+    it('stops safely when the guard refuses Verify', async () => {
+      const { account } = liveAccount(undefined, { verificationEmail: code('AB12CD') });
+      const page = await open('&verify=1&code=AB12CD');
+      const live = guardFor('live');
+      const guard = (async (target, action, token) => {
+        if (await target.getAttribute('data-automation-id') === 'verifyCodeButton') throw new GuardStop('create-account', 'refused');
+        return live(target, action, token);
+      }) as RunContext['guard'];
+      const { results } = await drive(runContext(page, 'live', { account, guard }));
+      expect(detailOf(results)).toContain('could not be used safely');
+    });
+
+    it('lets errors other than a refusal through', async () => {
+      const { account } = liveAccount(undefined, { verificationEmail: code('AB12CD') });
+      const page = await open('&verify=1&code=AB12CD');
+      const live = guardFor('live');
+      const guard = (async (target, action, token) => {
+        if (await target.getAttribute('data-automation-id') === 'verifyCodeButton') throw new Error('browser gone');
+        return live(target, action, token);
+      }) as RunContext['guard'];
+      expect((await drive(runContext(page, 'live', { account, guard }))).error).toMatchObject({ message: 'browser gone' });
+    });
+
+    it('never presses Verify in a dry run: the guard counts it as account creation', async () => {
+      const page = await open('&verify=1&code=AB12CD');
+      await page.locator('[data-automation-id="createAccountLink"]').click();
+      await page.locator('#create-password').fill('Same-1!');
+      await page.locator('#create-verify').fill('Same-1!');
+      await page.locator('[data-automation-id="createAccountSubmitButton"]').click();
+      const verify = page.locator('[data-automation-id="verifyCodeButton"]');
+      await verify.waitFor();
+      await expect(guardFor('dry-run')(verify, { kind: 'click' })).rejects.toMatchObject({ actionClass: 'create-account' });
+    });
+  });
+
   it('reports a refused account without reading mail', async () => {
     // The fixture refuses a new account when the two passwords differ.
     const { account, saved } = liveAccount();

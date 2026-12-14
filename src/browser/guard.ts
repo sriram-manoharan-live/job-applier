@@ -2,6 +2,7 @@ import type { ElementHandle, Locator } from 'playwright';
 import type { Logger } from '../log/index.ts';
 import type { ActionClass, ActionMatcher, RunMode } from '../types.ts';
 import { verifySubmitAuthorization, type ConsumeSubmitAuthorization, type SubmitAuthorization } from './authorization.ts';
+import { onMockOrigin, type MockAtsGrant } from './mock-ats.ts';
 
 export type BrowserAction =
   | { kind: 'click' | 'dblclick' | 'tap' | 'check' | 'uncheck' | 'submit' | 'requestSubmit' }
@@ -15,6 +16,11 @@ interface GuardOptions {
   logger: Pick<Logger, 'warn'>;
   dangerousActions?: readonly ActionMatcher[];
   consumeAuthorization?: ConsumeSubmitAuthorization;
+  /**
+   * R32: in a dry run, dangerous actions are allowed only on the loopback mock ATS this grant names,
+   * checked on the element's own frame and every frame above it. Submit still needs a token.
+   */
+  mockAts?: MockAtsGrant;
 }
 
 export class GuardStop extends Error {
@@ -186,8 +192,11 @@ async function dispatchWithoutNativeSubmit(element: ResolvedElement, action: Bro
 export type ActionGuard = ReturnType<typeof createActionGuard>;
 
 export function createActionGuard({
-  mode, logger, dangerousActions = [], consumeAuthorization,
+  mode, logger, dangerousActions = [], consumeAuthorization, mockAts,
 }: GuardOptions) {
+  // A dry run acts only where the mock exception holds for this very element.
+  const acts = async (kind: ActionClass, element: ResolvedElement) =>
+    mode === 'live' || (kind !== 'safe' && mockAts !== undefined && await onMockOrigin(mockAts, element));
   return async (target: Locator, requestedAction: BrowserAction, token?: SubmitAuthorization) => {
     const action = { ...requestedAction };
     let element: ResolvedElement | undefined;
@@ -197,7 +206,7 @@ export function createActionGuard({
         element = await target.elementHandle(actionTimeout);
         if (action.kind === 'press') await element.focus();
         kind = await classify(target, element, action, dangerousActions);
-        if ((kind === 'safe' || (mode === 'live' && kind !== 'submit')) && isPointerActivation(action)) {
+        if ((kind === 'safe' || (kind !== 'submit' && await acts(kind, element))) && isPointerActivation(action)) {
           // Playwright can wait for the element to become actionable. Check its
           // semantics again after that wait before requesting a real activation.
           await dispatch(element, action, true);
@@ -207,7 +216,7 @@ export function createActionGuard({
         if (error instanceof GuardStop) throw error;
         throw new GuardStop('safe', 'Action target could not be verified');
       }
-      if (kind !== 'safe' && mode === 'dry-run') {
+      if (kind !== 'safe' && !await acts(kind, element)) {
         throw new GuardStop(kind, 'Dangerous action refused in dry-run');
       }
       if (kind === 'submit') {

@@ -26,11 +26,11 @@ export default tseslint.config(
     languageOptions: { globals: { document: 'readonly', fetch: 'readonly', location: 'readonly', window: 'readonly', setTimeout: 'readonly' } },
   },
   {
-    // Fixture shims are classic browser scripts.
-    files: ['test/fixtures/**/*.js'],
+    // Fixture shims and the mock ATS overlay are classic browser scripts.
+    files: ['test/fixtures/**/*.js', 'test/mock-ats/public/*.js'],
     languageOptions: {
       sourceType: 'script',
-      globals: { window: 'readonly', document: 'readonly', fetch: 'readonly', FormData: 'readonly', URLSearchParams: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly' },
+      globals: { window: 'readonly', document: 'readonly', fetch: 'readonly', FormData: 'readonly', URLSearchParams: 'readonly', Element: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly' },
     },
   },
 );

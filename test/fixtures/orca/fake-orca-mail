@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// A synthetic `orca gmail` for offline mock ATS runs (R32): `draft` and `send` keep mail in
+// $FAKE_ORCA_DIR/mail.json, and `search`/`read` answer from what was sent, in Orca's JSON shape.
+// Every message is from the account to itself, as the real self-sent code is.
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const dir = process.env.FAKE_ORCA_DIR;
+if (!dir) {
+  process.stderr.write('FAKE_ORCA_DIR is not set\n');
+  process.exit(2);
+}
+const file = path.join(dir, 'mail.json');
+const load = () => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return { drafts: [], sent: [] };
+  }
+};
+const save = (mail) => writeFileSync(file, JSON.stringify(mail), { mode: 0o600 });
+const [group, command, ...rest] = process.argv.slice(2);
+const option = (name) => {
+  const index = rest.indexOf(name);
+  return index < 0 ? undefined : rest[index + 1];
+};
+const out = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+if (group !== 'gmail' || !rest.includes('--json')) process.exit(2);
+
+const mail = load();
+if (command === 'draft') {
+  const to = option('--to');
+  const ref = `gmail:draft:${mail.drafts.length + 1}`;
+  mail.drafts.push({ ref, to, from: option('--account') ?? to, subject: option('--subject'), body: option('--body') });
+  save(mail);
+  out({ result: { draft: { ref } } });
+} else if (command === 'send') {
+  const draft = mail.drafts.find((item) => item.ref === rest[0]);
+  if (!draft) process.exit(3);
+  mail.sent.push({ ...draft, ref: `gmail:thread:mock-${mail.sent.length + 1}`, at: new Date().toISOString() });
+  save(mail);
+  out({ result: { sent: true } });
+} else if (command === 'search') {
+  const query = rest[0] ?? '';
+  const threads = mail.sent
+    .filter((item) => query.includes(`from:(${item.from})`) && query.includes('subject:("job-applier mock")'))
+    .reverse().map(({ ref }) => ({ ref }));
+  out({ result: { threads } });
+} else if (command === 'read') {
+  const item = mail.sent.find(({ ref }) => ref === rest[0]);
+  if (!item) process.exit(3);
+  out({
+    result: {
+      subject: item.subject,
+      messages: [{ from: `Candidate <${item.from}>`, at: item.at, body: item.body }],
+    },
+  });
+} else {
+  process.exit(2);
+}

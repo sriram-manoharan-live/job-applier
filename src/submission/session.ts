@@ -5,6 +5,7 @@ import type { CommandIo } from '../cli/commands/types.ts';
 import { createLineAsker, plain, type LineAsker } from '../cli/prompt.ts';
 import { readVerificationCode, type MailProvider } from '../email/index.ts';
 import type { HomePaths } from '../home/layout.ts';
+import { verificationPolicy, type MockAtsGrant } from '../browser/mock-ats.ts';
 import { Tracker } from '../tracker/index.ts';
 import { appendAudit, type ApplicationState, type ApplicationStore } from '../state/index.ts';
 import { stringLeaves } from '../log/index.ts';
@@ -42,6 +43,8 @@ export interface LiveSession {
    * window never clicks again, even when the outcome was an error or could not be recorded.
    */
   spent: boolean;
+  /** R32: the loopback mock ATS this dummy-profile session runs against. */
+  mock?: MockAtsGrant;
 }
 
 type AuditOutcome = 'submitted' | 'blocked' | 'error';
@@ -97,7 +100,7 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
     const state = await live.store.load(live.appId);
     const why = refusal({
       profile: live.profile, mode: live.mode, state, confirmation, isAlive: live.isAlive,
-      current: { id: live.sessionId, pid: process.pid },
+      current: { id: live.sessionId, pid: process.pid }, ...(live.mock && { mock: live.mock }),
       ...(state && { ai: await aiReview(live.home, state) }),
     });
     if (why) return await refuse(live, why);
@@ -147,10 +150,10 @@ async function verify(
   live: LiveSession, step: Extract<SubmitResult, { kind: 'verification' }>, trigger: Date, ask: Ask,
 ): Promise<Reported> {
   const { driver } = live;
-  const found = driver.verificationEmail && live.emailClient
-    ? await readVerificationCode(
-      { senders: driver.verificationSenders, ...driver.verificationEmail }, trigger, { client: live.emailClient },
-    )
+  // The mock's own allowlist entry replaces the driver's only on the loopback mock.
+  const policy = verificationPolicy(driver, live.mock);
+  const found = policy && live.emailClient
+    ? await readVerificationCode(policy, trigger, { client: live.emailClient })
     : { kind: 'ask-candidate' as const };
   if (found.kind === 'link') {
     // Only who sent it and what it is about; the link is the candidate's to open.

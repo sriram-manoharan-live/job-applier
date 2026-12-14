@@ -191,12 +191,38 @@ node bin/apply.ts --version
 
 | Script | What it does |
 |---|---|
-| `npm test` | all tests (unit and integration) |
+| `npm test` | all tests (unit and integration, which includes one mock ATS flow) |
 | `npm run test:unit` / `test:integration` | one Vitest project |
+| `npm run e2e:mock` | the four mock ATS flows end to end, offline (see below) |
+| `npm run e2e:mock:gmail` | the Greenhouse mock flow with the code mailed through your real Gmail (opt-in) |
 | `npm run coverage` | tests with v8 coverage; fails below 100% per file |
 | `npm run typecheck` | `tsc --noEmit` (also rejects enums and parameter properties) |
 | `npm run lint` | ESLint with typescript-eslint |
 | `npm run check` | typecheck, lint and coverage |
+
+### Local mock ATS (R32)
+
+`test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite- and Workday-style
+flows built from the sanitized fixtures, with working Submit, Create Account, Sign In and verification-code
+endpoints. `npm run e2e:mock` drives each flow through the CLI with the dummy profile: `apply <url>` stops for
+questions, `apply resume --answers` answers them with dummy values, Workday creates an account and enters the
+mailed code, the run holds at review, and `apply submit --company … --job-id …` submits and enters the code. The
+server records each submission (field names only). Screenshots and a report (statuses and paths, no codes and no
+mail bodies) go to `test-results/e2e-mock/`.
+
+The dummy profile may click submit, create-account and send-code controls **only** on the mock's own origin: exactly
+`http://127.0.0.1:<port>` on the port the harness started (an IPv6 listener on that port is refused). That check is hard-coded in
+`src/browser/mock-ats.ts`. The port reaches the engine only as a grant object the harness passes in code; no
+option, config or environment variable turns it on. A mock run's browser also blocks every request off the
+mock's origin and sends everything except 127.0.0.1 to a proxy that does not exist.
+
+Offline, a fake `orca` (`test/fixtures/orca/fake-orca-mail`) stands in for Gmail. For the real-Gmail variant, the
+mock sends the code from your connected account to itself with `orca gmail draft` and `orca gmail send`, subject
+`[job-applier mock] Your verification code`, and the normal reader picks it up through a mock-only allowlist entry:
+
+```sh
+E2E_GMAIL_ADDRESS=you@example.com npm run e2e:mock:gmail
+```
 
 The `apply` bin points at a `.ts` file. Node will not strip types under `node_modules`, so use it from a checkout (`npm link` works); `npm install -g` from a registry does not.
 

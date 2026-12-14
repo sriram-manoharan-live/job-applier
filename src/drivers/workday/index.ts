@@ -4,6 +4,7 @@ import type { ActionMatcher, AtsDriver, RunContext, StepResult } from '../../typ
 import { walk } from './navigator.ts';
 import { common } from './selectors.ts';
 import { loadSteps } from './steps/index.ts';
+import { createSubmitter } from '../submit.ts';
 
 export interface WorkdayDriverOptions {
   /** Where the step files are; tests point it at their own. */
@@ -18,6 +19,8 @@ export const dangerousActions: readonly ActionMatcher[] = [
   { class: 'submit', selector: `[data-automation-id="${common.next.automationId}"]`, name: /\bsubmit\b/i },
   { class: 'create-account', selector: '[data-automation-id="createAccountSubmitButton"]' },
   { class: 'sign-in', selector: '[data-automation-id="signInSubmitButton"]' },
+  // Confirming the account's email code finishes creating the account.
+  { class: 'create-account', selector: '[data-automation-id="verifyCodeButton"]' },
   // The step falls back to the button's name when a tenant lacks the id; so does the guard.
   { class: 'sign-in', role: 'button', name: /^\s*(?:sign|log)[\s-]*in\s*$/i },
 ];
@@ -33,6 +36,8 @@ export function createWorkdayDriver({ stepsDirectory, timeoutMs = 15_000 }: Work
     steps,
     dangerousActions,
     verificationSenders: [],
+    // The review page's footer button reads "Submit". Only the submission gate calls this (R17).
+    submitApplication: createSubmitter((root) => root.locator(`[data-automation-id="${common.next.automationId}"]`, { hasText: /\bsubmit\b/i })),
   };
 }
 
