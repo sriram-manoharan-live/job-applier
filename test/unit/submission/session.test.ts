@@ -70,7 +70,7 @@ describe('attemptSubmit', () => {
     expect(await attemptSubmit(live, right, noAnswer)).toEqual({ kind: 'review', step: 'submitted', message: 'Submitted.' });
     expect(issue).toHaveBeenCalledWith(locator, 'click');
     expect(await audit()).toEqual([{
-      appId, ats: 'greenhouse', jobId: '4012', timestamp: '2026-12-09T11:59:00.000Z', outcome: 'submitted',
+      appId, ats: 'greenhouse', jobId: '4012', timestamp: '2026-12-09T11:59:00.000Z', outcome: 'submitted', by: 'tool',
     }]);
     expect(await store.load(appId)).toMatchObject({ finished: true, lastResult: { status: 'submitted', step: 'submit' } });
     expect(live.busy).toBe(false);
@@ -189,13 +189,13 @@ describe('the verification step', () => {
     expect(await outcomes()).toEqual(['submitted']);
   });
 
-  it('shows only the sender and subject of a link-only mail, and does not enter anything', async () => {
+  it('shows only the sender of a link-only mail, and does not enter anything', async () => {
     const enter = vi.fn();
     const { live } = liveWith(async () => verifying(enter), {}, { emailClient: emailFrom('fake-orca-link') });
     const outcome = await attemptSubmit(live, right, noAnswer);
     expect(outcome).toMatchObject({ kind: 'needs-input', step: 'verification' });
     expect(outcome.message).toContain('verify@ats.example');
-    expect(outcome.message).toContain('"Message-specific subject"');
+    expect(outcome.message).not.toContain('Message-specific subject');
     expect(outcome.message).not.toMatch(/https?:|token/);
     expect(enter).not.toHaveBeenCalled();
     // The application was sent: it is recorded as submitted, and cannot be sent again.

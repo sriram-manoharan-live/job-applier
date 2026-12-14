@@ -47,11 +47,11 @@ export interface LiveSession {
   mock?: MockAtsGrant;
 }
 
-type AuditOutcome = 'submitted' | 'blocked' | 'error';
+type AuditOutcome = 'submitted' | 'blocked' | 'error' | 'declined';
 
-async function audit(live: LiveSession, outcome: AuditOutcome): Promise<void> {
+async function audit(live: LiveSession, outcome: AuditOutcome, by?: 'tool' | 'candidate'): Promise<void> {
   const { appId, target } = live;
-  await appendAudit(live.home, { appId, ats: target.ats, jobId: target.jobId, timestamp: live.now().toISOString(), outcome });
+  await appendAudit(live.home, { appId, ats: target.ats, jobId: target.jobId, timestamp: live.now().toISOString(), outcome, ...(by && { by }) });
 }
 
 /**
@@ -125,7 +125,7 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
       return failed(result.detail);
     }
     // The click cannot be undone, so it is recorded before anything that can still go wrong.
-    await audit(live, 'submitted');
+    await audit(live, 'submitted', 'tool');
     const sent = await live.store.update(live.appId, { finished: true, lastResult: { status: 'submitted', step: 'submit' } });
     await trackSubmit(live, sent);
     if (result.kind === 'submitted') return submitted;
@@ -136,6 +136,30 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
   } finally {
     live.busy = false;
   }
+}
+
+/**
+ * R34: the candidate clicked Submit in the open window themselves. Recorded like a submission by this tool, and
+ * this window never clicks afterwards. Returns false when a submission is already under way or recorded.
+ */
+export async function recordCandidateSubmit(live: LiveSession): Promise<boolean> {
+  if (live.busy || live.spent) return false;
+  live.busy = true;
+  live.spent = true;
+  try {
+    await audit(live, 'submitted', 'candidate');
+    await trackSubmit(live, await live.store.update(live.appId, { finished: true, lastResult: { status: 'submitted', step: 'submit' } }));
+    return true;
+  } finally {
+    live.busy = false;
+  }
+}
+
+/** R34: the window closed with nothing sent: recorded, so the outcome of a declined application is in the log. */
+export async function recordDeclined(live: LiveSession): Promise<boolean> {
+  if (live.busy || live.spent || (await live.store.load(live.appId))?.finished) return false;
+  await audit(live, 'declined');
+  return true;
 }
 
 const submitted: Reported = { kind: 'review', step: 'submitted', message: 'Submitted.' };
@@ -156,11 +180,11 @@ async function verify(
     ? await readVerificationCode(policy, trigger, { client: live.emailClient })
     : { kind: 'ask-candidate' as const };
   if (found.kind === 'link') {
-    // Only who sent it and what it is about; the link is the candidate's to open.
+    // Only who sent it (a subject can carry the candidate's name); the link is the candidate's to open.
     return {
       kind: 'needs-input', step: 'verification',
-      message: `Submitted. The site sent a verification link instead of a code. Open the email from ` +
-        `${plain(found.sender)} with the subject "${plain(found.subject)}" and click its link yourself.`,
+      message: `Submitted. The site sent a verification link instead of a code. Open the verification email from ` +
+        `${plain(found.sender)} and click its link yourself.`,
     };
   }
   const code = found.kind === 'code' ? found.code : (await ask('Verification code from your email: '))?.trim();
