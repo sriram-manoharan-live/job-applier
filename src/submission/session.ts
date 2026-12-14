@@ -12,6 +12,7 @@ import { stringLeaves } from '../log/index.ts';
 import type { AtsDriver, AtsTarget, RunContext, RunMode, SubmitContext, SubmitResult } from '../types.ts';
 import { failed, type Ask, type Reported } from './channel.ts';
 import { expectedCompany, refusal, type Confirmation, type SubmissionAuthority } from './gate.ts';
+import type { OwnedLimit } from './owned.ts';
 import { aiReview, usedAiAnswers } from '../ai/gate.ts';
 import { listAiAnswers } from '../ai/review.ts';
 import { reviewOnTerminal } from '../ai/terminal.ts';
@@ -36,6 +37,8 @@ export interface LiveSession {
   emailClient: MailProvider | undefined;
   now: () => Date;
   isAlive: (pid: number) => boolean;
+  /** R33: the board the test-owned profile is bound to; absent for any other profile. */
+  owned?: OwnedLimit | undefined;
   /** One submission at a time. */
   busy: boolean;
   /**
@@ -100,7 +103,7 @@ export async function attemptSubmit(live: LiveSession, confirmation: Confirmatio
     const state = await live.store.load(live.appId);
     const why = refusal({
       profile: live.profile, mode: live.mode, state, confirmation, isAlive: live.isAlive,
-      current: { id: live.sessionId, pid: process.pid }, ...(live.mock && { mock: live.mock }),
+      current: { id: live.sessionId, pid: process.pid }, ...(live.mock && { mock: live.mock }), ...(live.owned && { owned: live.owned }),
       ...(state && { ai: await aiReview(live.home, state) }),
     });
     if (why) return await refuse(live, why);

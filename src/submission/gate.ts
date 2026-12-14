@@ -1,5 +1,7 @@
 import { createSubmitAuthority } from '../browser/authorization.ts';
 import { mockAtsAllows, type MockAtsGrant } from '../browser/mock-ats.ts';
+import type { OwnedLimit } from './owned.ts';
+import { ownedTargetRefusal } from './owned.ts';
 import type { ApplicationState } from '../state/index.ts';
 import type { AtsTarget, RunMode } from '../types.ts';
 
@@ -47,6 +49,8 @@ export interface Submission {
   current?: { id: string; pid: number };
   /** R32: the loopback mock ATS a test harness started; only its own applications are exempt. */
   mock?: MockAtsGrant;
+  /** R33: set for the test-owned profile: it submits only to the board it is bound to. */
+  owned?: OwnedLimit;
   /** The application's AI answers that still need the candidate (R56). */
   ai?: { unreviewed: readonly string[]; stale: readonly string[] };
 }
@@ -54,12 +58,14 @@ export interface Submission {
 const listed = (labels: readonly string[]) => labels.slice(0, 10).map((label) => `\n  - ${label}`).join('') + (labels.length > 10 ? `\n  … and ${labels.length - 10} more` : '');
 
 /** R17: why this submission must be refused, or `undefined` when every condition holds. */
-export function refusal({ profile, mode, state, confirmation, isAlive, current, mock, ai }: Submission): string | undefined {
+export function refusal({ profile, mode, state, confirmation, isAlive, current, mock, ai, owned }: Submission): string | undefined {
   // The dummy profile submits to the loopback mock ATS and nowhere else; every other condition still holds.
   const mockRun = profile.dummy === true && state !== undefined && mockAtsAllows(mock, state.target.applyUrl);
   if (profile.dummy === true && !mockRun) return 'A dummy profile never submits. Use your real profile.';
   if (mode !== 'live' && !mockRun) return 'Submitting needs --live.';
   if (!state) return 'No stored application has that ID.';
+  const wrongBoard = ownedTargetRefusal(owned, state.target);
+  if (wrongBoard) return wrongBoard;
   if (state.finished) return 'This application was already submitted.';
   const { session } = state;
   if (!session || session.endedAt !== undefined || !isAlive(session.pid) ||

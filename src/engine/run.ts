@@ -36,6 +36,7 @@ import { attemptSubmit, promptSubmit, type LiveSession } from '../submission/ses
 import { Tracker } from '../tracker/index.ts';
 import { createAccountServices } from './account.ts';
 import { signals, waitForClose } from './hold.ts';
+import { ownedLimitFor, ownedTargetRefusal, type OwnedLimit } from '../submission/owned.ts';
 
 export type Stage = 'resolve' | 'detect' | 'fill' | 'review';
 
@@ -126,6 +127,8 @@ interface Run {
   step: string;
   /** Set when a dummy profile runs against the loopback mock ATS (R32). */
   mock?: MockAtsGrant;
+  /** Set for the test-owned profile (R33): the board it is bound to; the submission gate checks it again. */
+  owned?: OwnedLimit;
   /** How many times live answers re-entered the form (R56). */
   liveRounds?: number;
   /** Normalized keys of answers the model wrote that the candidate has not reviewed: highlighted when filled (R56). */
@@ -173,6 +176,10 @@ export async function run(input: string, options: RunOptions, overrides: Partial
     target = resolved;
   }
   const appId = applicationId(target);
+  // R33: the test identity never touches a target but its own board, in any mode, before a lock or a browser.
+  const owned = await ownedLimitFor(options.profile, options.source, await deps.home());
+  const ownedWhy = ownedTargetRefusal(owned, target);
+  if (ownedWhy) return { kind: 'blocked', appId, step: 'owned-board', message: ownedWhy };
   if (options.until === 'resolve') {
     return { kind: 'review', appId, step: 'resolve', message: `Resolved ${target.ats} job ${target.jobId}` };
   }
@@ -287,6 +294,7 @@ async function hold(current: Run, context: BrowserContext, page: Page): Promise<
     // An unreadable mail config only means the candidate types the verification code.
     emailClient: await deps.emailClient().catch(() => undefined),
     now: deps.now, isAlive: deps.isAlive, busy: false, spent: false, ...(current.mock && { mock: current.mock }),
+    owned: current.owned,
   };
   // A channel that cannot open only disables `apply submit`: the window stays open.
   const channel = await Promise.resolve()

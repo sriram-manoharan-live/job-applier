@@ -25,7 +25,7 @@ function setup(handler: CommandHandler = () => ({ kind: 'review', step: 'review'
 describe('CLI command registry', () => {
   it('registers every command', () => {
     const names = Object.keys(commandRegistry) as (keyof typeof commandRegistry)[];
-    expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'mail', 'list', 'mark', 'show', 'portal', 'import', 'draft', 'setup', 'answers', 'report']);
+    expect(names).toEqual(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'mail', 'list', 'mark', 'show', 'portal', 'import', 'draft', 'setup', 'answers', 'report', 'owned']);
   });
 });
 
@@ -208,7 +208,7 @@ describe('main', () => {
       ['mail'], ['mail', 'connect'], ['mail', 'connect', 'yahoo'], ['mail', 'status', 'x'], ['mail', 'disconnect', 'outlook'],
       ['mail', 'connect', 'outlook', 'x'], ['mail', 'sync', 'x'], ['mail', 'watch', 'x'], ['mail', 'inbox', 'x'],
       ['mail', 'confirm'], ['mail', 'dismiss', 'a', 'b'], ['mail', 'assign', 'a'], ['mail', 'assign', 'a', 'b', 'hired'],
-      ['mail', 'assign', 'a', 'b', 'offer', 'x'],
+      ['mail', 'assign', 'a', 'b', 'offer', 'x'], ['owned'], ['owned', 'bind'], ['owned', 'status', 'x'], ['owned', 'bind', 'a', 'b'],
       ['import'], ['import', 'linkedin'], ['import', 'facebook', 'x'], ['import', 'prune', 'x'], ['import', 'linkedin', 'a', 'b'],
       ['status', '--accept', 'all'], ['status', '--copy'], ['mail', 'sync', '--no-applications'],
     ];
