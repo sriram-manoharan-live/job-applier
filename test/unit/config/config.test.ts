@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { configPath, DEFAULT_ATS_SENDER_DOMAINS, loadConfig, saveMailProvider } from '../../../src/config/index.ts';
+import { configPath, DEFAULT_ATS_SENDER_DOMAINS, loadConfig, saveMailProvider, saveOwnedBoard } from '../../../src/config/index.ts';
 
 const DEFAULT_MONITOR = { atsSenderDomains: [...DEFAULT_ATS_SENDER_DOMAINS], intervalMinutes: 10, companyDomains: {} };
 
@@ -93,3 +93,30 @@ describe('config.json', () => {
     expect(JSON.parse(await readFile(configPath(home), 'utf8'))).toEqual({ mail: { provider: 'gmail' } });
   });
 });
+
+describe('ownedBoard (R33)', () => {
+  const board = { ats: 'greenhouse', board: 'my-test-board', jobUrl: 'https://boards.greenhouse.io/my-test-board/jobs/1', confirmedAt: '2026-12-14T10:00:00.000Z' } as const;
+
+  it('is absent until bound, then round-trips and keeps every other key', async () => {
+    expect((await loadConfig(home)).ownedBoard).toBeUndefined();
+    await writeFile(configPath(home), JSON.stringify({ other: { kept: true }, defaultRole: 'swe' }));
+    await saveOwnedBoard(home, board);
+    expect(await loadConfig(home)).toMatchObject({ other: { kept: true }, defaultRole: 'swe', ownedBoard: board });
+    expect(((await stat(configPath(home))).mode & 0o777).toString(8)).toBe('600');
+  });
+
+  it('rebinding replaces the old board', async () => {
+    await saveOwnedBoard(home, board);
+    await saveOwnedBoard(home, { ...board, ats: 'ashby', board: 'second' });
+    expect((await loadConfig(home)).ownedBoard).toMatchObject({ ats: 'ashby', board: 'second' });
+  });
+
+  it('refuses a binding that is not a lower-case Greenhouse or Ashby board over https', async () => {
+    for (const bad of [{ ats: 'workday' }, { board: 'Upper' }, { board: '' }, { board: 'a/b' }, { jobUrl: 'http://boards.greenhouse.io/x/jobs/1' }, { confirmedAt: 'yesterday' }, { extra: 1 }]) {
+      await expect(saveOwnedBoard(home, { ...board, ...bad } as never)).rejects.toThrow();
+      await writeFile(configPath(home), JSON.stringify({ ownedBoard: { ...board, ...bad } }));
+      await expect(loadConfig(home)).rejects.toThrow(/config.json is invalid at ownedBoard/);
+    }
+  });
+});
+

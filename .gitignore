@@ -25,6 +25,8 @@ Complete_LinkedInDataExport*
 
 # Runtime state, one-directory-per-purpose (anchored so src/browser etc. stay trackable)
 .job-applier/
+# R33: the candidate's test identity (profile, resume) never enters git.
+test-owned/
 /applications/
 /browser/
 /captures/
