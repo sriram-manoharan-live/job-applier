@@ -15,3 +15,8 @@
 test/integration/mail-monitor.test.ts:email
 test/unit/monitor/*.test.ts:email
 test/unit/cli/mail.test.ts:email
+
+# SRI-80: the scaffold and its tests use the reserved example.com host and a dummy profile address.
+src/scaffold/new-driver.ts:profile-value
+test/unit/scaffold/new-driver.test.ts:profile-value
+test/integration/driver-kit.test.ts:street-address
