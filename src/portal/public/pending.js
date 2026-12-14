@@ -88,17 +88,21 @@ function describeJob(current) {
   return `${what} finished for ${which}: ${current.status ?? `exit code ${current.exitCode}`}`;
 }
 
-/** Shows the running job's status in `node`, polling until it ends. Shows a job started before the page was opened. */
+/**
+ * Shows the running job's status in `node`, polling until it ends; resolves with the job as it ended (or null). Shows a
+ * job started before the page was opened.
+ */
 export async function followJob(node) {
   try {
     for (;;) {
       const { job } = await request('GET', '/api/jobs/current');
       say(node, job ? describeJob(job) : '');
-      if (!job || job.state !== 'running') return;
+      if (!job || job.state !== 'running') return job;
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
   } catch (error) {
     say(node, error.message, true);
+    return null;
   }
 }
 

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import type { MonitorConfig } from '../config/index.ts';
 import { addressDomain, senderInDomain, type MailMessage, type MailProvider } from '../email/provider.ts';
 import type { Status, Tracker, TrackerEntry } from '../tracker/index.ts';
-import { classify, type MailClass } from './classify.ts';
+import { BOARDS, BOARD_NAMES, isBoardName, type BoardName } from '../boards/index.ts';
+import { classify, classifyBoardMail, type MailClass } from './classify.ts';
 import { companyDomains, matchApplication, senderAddress, type MatchCandidate } from './match.ts';
 import { inboxId, MAX_READ_ATTEMPTS, seenKey, SUBJECT_KEPT, type Backlog, type InboxItem, type MonitorStore, type PassCursor } from './store.ts';
 import { normalizeSubject, plainText, withoutLinks } from './text.ts';
@@ -103,6 +104,10 @@ function moveOn(
   return { backlog: { before: new Date(before).toISOString(), startedAt: backlog?.startedAt ?? started } };
 }
 
+/** The job board a sender writes for, by its address's domain (R52). */
+const boardSending = (address: string): BoardName | undefined =>
+  BOARD_NAMES.find((name) => BOARDS[name].mailDomains.some((domain) => senderInDomain(address, domain)));
+
 /**
  * One pass over the mailbox (R41): ATS and employer mail since the oldest open application, each message classified
  * by rule and linked to an application only when that is clear. A clear class on a clear match is applied (forward
@@ -122,7 +127,9 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
   }
   const candidates = entries.map((entry) => candidateOf(entry, jobIds));
   const created = new Map(entries.map((entry) => [entry.appId, Date.parse(entry.createdAt)]));
-  const domains = [...new Set([...settings.atsSenderDomains, ...candidates.flatMap((candidate) => companyDomains(candidate, settings))])];
+  // R52: a job board's own mail is searched for when an application was made on that board.
+  const boardDomains = entries.flatMap((entry) => isBoardName(entry.ats) ? BOARDS[entry.ats].mailDomains : []);
+  const domains = [...new Set([...settings.atsSenderDomains, ...candidates.flatMap((candidate) => companyDomains(candidate, settings)), ...boardDomains])];
   const windowStart = Math.min(...open.map((entry) => Date.parse(entry.createdAt))) - DAY_MS;
   // After a complete pass only newer mail needs looking at; a day's overlap covers mail delivered late.
   const scope = createHash('sha256').update(`${provider.id}\n${[...domains].sort().join(',')}`).digest('hex').slice(0, 16);
@@ -175,7 +182,8 @@ export async function syncMail(deps: SyncDeps): Promise<SyncReport> {
     if (domains.some((domain) => senderInDomain(address, domain))) {
       report.scanned += 1;
       const subject = normalizeSubject(message.subject);
-      const found = classify(subject, plainText(message.body));
+      const board = boardSending(address);
+      const found = board ? classifyBoardMail(board, subject, plainText(message.body)) : classify(subject, plainText(message.body));
       // Mail older than an application (give or take the day the window allows) cannot be about it: an earlier
       // application's rejection never closes a new one at the same employer.
       const possible = candidates.filter((candidate) => Date.parse(message.receivedAt) >= created.get(candidate.appId)! - DAY_MS);

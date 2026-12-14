@@ -15,3 +15,5 @@
 test/integration/mail-monitor.test.ts:email
 test/unit/monitor/*.test.ts:email
 test/unit/cli/mail.test.ts:email
+# R52: each job board's own sending addresses (Indeed, LinkedIn, ...): the board rules key on their domains.
+test/fixtures/boards/mail.json:email

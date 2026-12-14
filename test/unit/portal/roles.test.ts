@@ -102,6 +102,8 @@ describe('POST /api/apply [R55]', () => {
     expect(argv.slice(-4)).toEqual(['https://boards.jobhost.test/acme/jobs/7', '--json', '--role', 'ic']);
     expect(argv).not.toContain('submit');
     expect(argv).not.toContain('--live');
+    // [R52] a job board posting is opened for the candidate to apply there themselves, with the answer panel.
+    expect(argv).toContain('--assisted');
     // The job takes the new application's ID from the run's result.
     child.finish(0, `{"status":"review","appId":"${'a'.repeat(64)}"}\n`);
     await vi.waitFor(async () => expect((await call(session, 'GET', '/api/jobs/current')).json()['job']).toMatchObject({

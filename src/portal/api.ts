@@ -20,6 +20,7 @@ import {
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
 import { InvalidTransition, isStatus, type Tracker, type TrackerEntry } from '../tracker/index.ts';
+import { assistRoutes } from './assist.ts';
 import { currentFingerprint, isOpen, profileChanged } from './freshness.ts';
 import { asObject, HttpError } from './http.ts';
 import type { JobRunner } from './jobs.ts';
@@ -465,7 +466,8 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
       // R56: the Apply page's "Answer unknown questions with AI" box; absent, config.json decides.
       const ai = request['ai'] === true ? ['--ai'] : request['ai'] === false ? ['--no-ai'] : [];
-      const args = [url, '--json', ...profileArgs(role), ...ai, ...context.runArgs];
+      // R52: a job board posting opens in the candidate's own browser, with the answer panel here; nothing is automated there.
+      const args = ['--assisted', url, '--json', ...profileArgs(role), ...ai, ...context.runArgs];
       return { status: 202, json: { job: runner.start(null, args, undefined, 'apply') } };
     }],
     ['GET', '/api/profile', async ({ query }) => {
@@ -681,6 +683,10 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         return { json: { profileDraft: null } };
       });
     }],
+    ...assistRoutes({
+      home: context.home, tracker, entry, sourceFor, provider: context.provider,
+      load: (chosen) => validated(() => loadFromSource(chosen)),
+    }),
   ];
   return routes.map(([method, pattern, handler]) => ({ method, pattern, handler }));
 }

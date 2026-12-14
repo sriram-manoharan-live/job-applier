@@ -17,6 +17,7 @@ import { sanitizeUrl } from '../log/url.ts';
 import { getJobHints } from '../metadata/index.ts';
 import { applicationProfileFingerprint, isDryRun, normalizeQuestionKey, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
+import { boardOf, canonicalJobUrl } from '../boards/index.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
 import { appIdSchema } from '../state/schema.ts';
 import {
@@ -154,7 +155,13 @@ export async function resolveUrl(url: string, deps: Pick<EngineDeps, 'resolve'>)
     return { kind: 'error', step: 'resolve', message: messageOf(error) };
   }
   if (!('kind' in resolved)) return resolved;
-  if (resolved.kind === 'blocked') return blocked('resolve', resolved.reason, resolved.detail);
+  if (resolved.kind === 'blocked') {
+    const result = blocked('resolve', resolved.reason, resolved.detail);
+    // R52: a job board's own apply flow (sign-in, in-board apply, bot check). The run stops here;
+    // the caller may offer assisted mode.
+    const board = boardOf(url);
+    return board ? { ...result, assist: { board, jobUrl: canonicalJobUrl(url) } } : result;
+  }
   const { destination } = resolved;
   const where = destination
     ? ` The job board points to ${destination.ats ?? 'an employer site'} (${sanitizeUrl(destination.url)}), which has no driver yet.`

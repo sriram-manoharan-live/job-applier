@@ -2,6 +2,7 @@ import type { BlockedReason, ExitCode, Outcome, PendingQuestion, RunMode } from 
 import type { ProfileCheck } from '../profile/check.ts';
 import type { ApplicationDetail, ApplicationReport, ApplicationSummary, DraftSummary, ImportSummary } from './commands/types.ts';
 import type { TrackerEntry } from '../tracker/index.ts';
+import type { AssistOffer } from '../boards/index.ts';
 import type { InboxItem, SyncReport } from '../monitor/index.ts';
 import { createRedactor } from '../log/index.ts';
 
@@ -13,6 +14,8 @@ export interface CliResult {
   exitCode: ExitCode;
   pendingQuestions?: PendingQuestion[];
   blocked?: { reason: BlockedReason; detail: string };
+  /** R52: assisted mode is available (blocked) or was started (step `assisted`) for this job board posting. */
+  assist?: AssistOffer;
   screenshotDir: string | null;
   applications?: ApplicationSummary[];
   application?: ApplicationDetail;

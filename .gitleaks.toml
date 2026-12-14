@@ -41,4 +41,7 @@ paths = [
   '''^test/integration/mail-monitor\.test\.ts$''',
   '''^test/unit/monitor/[^/]+\.test\.ts$''',
   '''^test/unit/cli/mail\.test\.ts$''',
+  # Mirrors .pii-allowlist: each job board's own public sending addresses (no-reply, relay); the
+  # board mail rules key on those domains.
+  '''^test/fixtures/boards/mail\.json$''',
 ]
