@@ -9,6 +9,7 @@
     greenhouse: '#application-form button[type=submit]',
     ashby: '.ashby-application-form-submit-button',
     jobvite: '#jv-application button[type=submit]',
+    smartrecruiters: '[data-test="oneclick-submit"]',
     workday: '[data-automation-id="bottom-navigation-next-button"]',
   };
 
@@ -68,6 +69,38 @@
     event.stopImmediatePropagation();
     void submitFlow();
   }, true);
+
+  // SmartRecruiters' SmartProfile wall: Create account mails a code and asks for it, as an account-based
+  // portal would. The driver never gets here (a dry run stops at the wall); the mock exercises the flow itself.
+  if (ats === 'smartrecruiters') {
+    document.addEventListener('click', async (event) => {
+      const control = event.target instanceof Element && event.target.closest('[data-test="create-account"]');
+      if (!control) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const wall = document.querySelector('[data-test="smartprofile-sign-in"]');
+      const started = await post('/__mock/flow', { ats, kind: 'create-account', jobId, fields: ['user', 'pass'] });
+      if (!started.ok) {
+        alert(wall, 'The account could not be created');
+        return;
+      }
+      wall.insertAdjacentHTML('beforeend', `
+        <div id="mock-account-code">
+          <label for="sr-code">Verification code</label>
+          <input id="sr-code" autocomplete="one-time-code">
+          <button type="button" id="sr-verify">Verify</button>
+        </div>`);
+      document.getElementById('sr-verify').addEventListener('click', async () => {
+        const code = document.getElementById('sr-code').value.trim();
+        const verified = await post('/__mock/verify', { flow: started.body.flow, code });
+        if (!verified.ok) {
+          alert(wall, 'That code is not right.');
+          return;
+        }
+        wall.innerHTML = '<h1 id="mock-account-created">Account created</h1>';
+      });
+    }, true);
+  }
 
   if (ats !== 'workday') return;
 

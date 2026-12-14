@@ -11,6 +11,7 @@ const urls: Record<AtsName, string> = {
   greenhouse: 'https://job-boards.greenhouse.io/acme/jobs/123',
   ashby: 'https://jobs.ashbyhq.com/acme/11111111-2222-3333-4444-555555555555/application',
   jobvite: 'https://jobs.jobvite.com/acme/job/oAbc1/apply',
+  smartrecruiters: 'https://jobs.smartrecruiters.com/Acme/743999912345678-platform-engineer',
 };
 const allAts = Object.keys(urls) as AtsName[];
 

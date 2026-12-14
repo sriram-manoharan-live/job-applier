@@ -47,6 +47,7 @@ export const ATS_SENDER_DOMAINS: Readonly<Record<string, readonly string[]>> = {
   ashby: ['ashbyhq.com'],
   workday: ['myworkday.com', 'workday.com'],
   jobvite: ['jobvite.com'],
+  smartrecruiters: ['smartrecruiters.com'],
   // R52: a job board's mail counts towards applications made on it, like an ATS's (never as the employer's own).
   ...Object.fromEntries(BOARD_NAMES.map((name) => [name, BOARDS[name].mailDomains])),
 };

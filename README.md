@@ -7,6 +7,7 @@ Applicant tracking systems to support (one driver each, behind a common interfac
 - Ashby (jobs.ashbyhq.com): single-page form.
 - Greenhouse (boards.greenhouse.io / gh_jid on company sites, often an iframe).
 - Jobvite (company career pages with ?p=job/<id>/apply, jobs.jobvite.com).
+- SmartRecruiters (jobs.smartrecruiters.com postings and oneclick apply; the privacy consent is asked once per company, the profile import is never used).
 - Others (e.g. hackajob, LinkedIn wrapper links): resolve to the underlying ATS link; if it needs a login the tool cannot do, stop and ask.
 
 Test links provided by the author:
@@ -265,7 +266,7 @@ node bin/apply.ts --version
 
 ### Local mock ATS (R32)
 
-`test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite- and Workday-style
+`test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite-, Workday- and SmartRecruiters-style
 flows built from the sanitized fixtures, with working Submit, Create Account, Sign In and verification-code
 endpoints. `npm run e2e:mock` drives each flow through the CLI with the dummy profile: `apply <url>` stops for
 questions, `apply resume --answers` answers them with dummy values, Workday creates an account and enters the

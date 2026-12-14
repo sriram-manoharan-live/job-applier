@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Apply: Platform Engineer (SmartRecruiters oneclick, single page, synthetic fixture)</title>
+  <style>oc-oneclick-form { display: block; } .field { margin: 0.5em 0; }</style>
+</head>
+<body>
+  <main>
+    <h1>Platform Engineer</h1>
+    <oc-oneclick-form>
+      <section data-test="import-profile">
+        <p>Fill in faster</p>
+        <button type="button" data-test="import-linkedin">Import from LinkedIn</button>
+        <button type="button" data-test="import-smartprofile">Import from SmartProfile</button>
+      </section>
+      <form data-test="oneclick-form" onsubmit="return false">
+        <div class="field"><label for="first">First name *</label> <input id="first" name="first" type="text" required></div>
+        <div class="field"><label for="last">Last name *</label> <input id="last" name="last" type="text" required></div>
+        <div class="field"><label for="mail">Email *</label> <input id="mail" name="mail" type="email" required></div>
+        <div class="field"><label for="tel">Phone number</label> <input id="tel" name="tel" type="tel"></div>
+        <div class="field"><label for="resume">Resume</label> <input id="resume" name="resume" type="file"></div>
+        <fieldset class="field">
+          <legend>Are you authorized to work in the United States? *</legend>
+          <label><input type="radio" name="auth" value="y"> Yes</label>
+          <label><input type="radio" name="auth" value="n"> No</label>
+        </fieldset>
+        <div class="field"><label for="why">Why do you want to join us?</label> <textarea id="why" name="why"></textarea></div>
+        <div class="field">
+          <label><input type="checkbox" id="privacy" name="privacy" required> I consent to the processing of my personal data as described in the Privacy Policy *</label>
+        </div>
+        <button type="button" data-test="oneclick-submit" data-final>Submit application</button>
+      </form>
+    </oc-oneclick-form>
+  </main>
+  <script src="../shims/clicks.js"></script>
+</body>
+</html>
