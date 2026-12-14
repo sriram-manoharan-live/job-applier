@@ -13,10 +13,11 @@ import { loadDriver } from '../drivers/registry.ts';
 import { configuredMailProvider, type MailProvider } from '../email/index.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
 import { createRedactor, stringLeaves, type Logger } from '../log/index.ts';
+import { sanitizeUrl } from '../log/url.ts';
 import { getJobHints } from '../metadata/index.ts';
 import { applicationProfileFingerprint, isDryRun, normalizeQuestionKey, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
-import { canonicalJobUrl } from '../boards/index.ts';
+import { boardOf, canonicalJobUrl } from '../boards/index.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
 import { appIdSchema } from '../state/schema.ts';
 import {
@@ -154,13 +155,18 @@ export async function resolveUrl(url: string, deps: Pick<EngineDeps, 'resolve'>)
     return { kind: 'error', step: 'resolve', message: messageOf(error) };
   }
   if (!('kind' in resolved)) return resolved;
-  if (resolved.kind === 'blocked' && resolved.board) {
-    // R52: a job board's own apply flow. The run stops here; the caller may offer assisted mode.
-    return { ...blocked('resolve', resolved.reason, resolved.detail), assist: { board: resolved.board, jobUrl: canonicalJobUrl(url), ...resolved.job } };
+  if (resolved.kind === 'blocked') {
+    const result = blocked('resolve', resolved.reason, resolved.detail);
+    // R52: a job board's own apply flow (sign-in, in-board apply, bot check). The run stops here;
+    // the caller may offer assisted mode.
+    const board = boardOf(url);
+    return board ? { ...result, assist: { board, jobUrl: canonicalJobUrl(url) } } : result;
   }
-  return resolved.kind === 'blocked'
-    ? blocked('resolve', resolved.reason, resolved.detail)
-    : { kind: 'unsupported', step: 'resolve', message: 'This URL is not a supported job application.' };
+  const { destination } = resolved;
+  const where = destination
+    ? ` The job board points to ${destination.ats ?? 'an employer site'} (${sanitizeUrl(destination.url)}), which has no driver yet.`
+    : '';
+  return { kind: 'unsupported', step: 'resolve', message: `This URL is not a supported job application.${where}` };
 }
 
 export async function run(input: string, options: RunOptions, overrides: Partial<EngineDeps> = {}): Promise<CommandOutcome> {

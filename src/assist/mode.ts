@@ -6,8 +6,8 @@
 import { boardOf, type AssistOffer } from '../boards/index.ts';
 import type { BlockedReason } from '../types.ts';
 
-/** The stops that assisted mode can help with: the board's own apply flow, its sign-in wall, or a bot check. */
-const ASSISTABLE: ReadonlySet<BlockedReason> = new Set(['in-board-apply', 'login-required', 'challenge']);
+/** The stops that assisted mode can help with: the board's own apply flow, its sign-in wall, a bot check, or a page with no employer link (LinkedIn Easy Apply). */
+const ASSISTABLE: ReadonlySet<BlockedReason> = new Set(['in-board-apply', 'login-required', 'challenge', 'needs-employer-link']);
 
 export interface BlockedOutcome {
   kind: string;

@@ -122,12 +122,12 @@ describe('[R52] assisted mode from the CLI', () => {
 
 describe('[R52] the engine passes the board on', () => {
   it('adds the assisted offer, with the job link without tracking, to a board stop', async () => {
-    const resolve = async () => ({ kind: 'blocked' as const, reason: 'in-board-apply' as const, detail: 'In the board.', board: 'indeed' as const, job: { title: 'Engineer' } });
+    const resolve = async () => ({ kind: 'blocked' as const, reason: 'login-required' as const, detail: 'In the board.' });
     expect(await resolveUrl(`${INDEED}&from=serp`, { resolve })).toEqual({
-      kind: 'blocked', step: 'resolve', blocked: { reason: 'in-board-apply', detail: 'In the board.' }, message: 'In the board.',
-      assist: { board: 'indeed', jobUrl: INDEED, title: 'Engineer' },
+      kind: 'blocked', step: 'resolve', blocked: { reason: 'login-required', detail: 'In the board.' }, message: 'In the board.',
+      assist: { board: 'indeed', jobUrl: INDEED },
     });
     const other = async () => ({ kind: 'blocked' as const, reason: 'login-required' as const, detail: 'Sign in.' });
-    expect(await resolveUrl(INDEED, { resolve: other })).not.toHaveProperty('assist');
+    expect(await resolveUrl('https://jobs.ashbyhq.com/x/1', { resolve: other })).not.toHaveProperty('assist');
   });
 });

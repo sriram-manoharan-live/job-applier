@@ -9,7 +9,7 @@ describe('[R52] mode selection', () => {
   });
 
   it('offers nothing for other stops, other outcomes, or a link off the board', () => {
-    expect(assistedModeFor({ kind: 'blocked', blocked: { reason: 'needs-employer-link' }, assist: offer })).toBeUndefined();
+    expect(assistedModeFor({ kind: 'blocked', blocked: { reason: 'captcha' }, assist: offer })).toBeUndefined();
     expect(assistedModeFor({ kind: 'blocked', blocked: { reason: 'captcha' }, assist: offer })).toBeUndefined();
     expect(assistedModeFor({ kind: 'blocked', blocked: { reason: 'in-board-apply' } })).toBeUndefined();
     expect(assistedModeFor({ kind: 'blocked', assist: offer })).toBeUndefined();
