@@ -181,6 +181,31 @@ in, and never stores their cookies or credentials. It helps you apply there your
   loses them. Board page layouts change, so the company-site check may miss a link; when that happens you still get
   assisted mode.
 
+## Guided real application (R34)
+
+Your real profile on a job you choose. You decide every step; any of them can be declined, and nothing is sent without
+your explicit confirmation (R17). Nothing here prints a profile value, so an agent driving the terminal never sees one.
+
+1. **Put your real profile in place** (`~/.job-applier/`, or a role: `apply profile create <name>`), then check it:
+
+       apply profile check [--role <name>]
+
+   Prints `profile: valid|invalid|unreadable`, `kind: real|dummy`, the field paths of any problem, `resume: ok|missing|not-a-pdf`
+   and how many answers are saved, never a value. Exit 0 only for a valid real profile with a PDF résumé.
+2. **Give the job link** and run it live: `apply <url> --live`. The run fills what it can and stops with the questions it
+   cannot answer (exit 10).
+3. **Answer each question yourself**: `apply resume <appId> --answers answers.json --live`. The answers are saved to the
+   profile for next time.
+4. **Review.** The browser window stays open at review with screenshots of every step. Submit in either of two ways:
+   click **Submit yourself** in the window (the run notices the site's confirmation and records it as submitted by you),
+   or run `apply submit <appId>` and retype the company name and job ID. Closing the window without submitting is recorded
+   as `declined`; nothing is sent.
+5. **Workday**: a tenant account is created only after you answer `yes` to the prompt. The generated password goes into the
+   macOS Keychain (`job-applier:<tenant-host>`), and the verification code is read from your Gmail through Orca.
+6. **Record the outcome:** `apply report <appId>` prints the ATS, statuses, audit outcomes (`submitted` by `tool` or
+   `candidate`, `blocked`, `declined`) and the absolute paths of the screenshots on this machine, with no profile value,
+   company name, job title or URL. That is all a QA report should carry.
+
 ## Authoring fixtures
 
 Driver fixtures are built from rendered pages, because Workday and Ashby forms do not exist in the server's HTML.

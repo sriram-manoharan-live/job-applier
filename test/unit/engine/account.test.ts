@@ -44,7 +44,9 @@ describe('the account services of a live run', () => {
       const services = createAccountServices({ driver: driver(), logger, emailClient, io });
       expect(await services.confirmCreate('tenant.test', 'taylor@example.com')).toBe(expected);
       expect(io.output.write).toHaveBeenCalledWith(expect.stringContaining('tenant.test'));
-      expect(io.output.write).toHaveBeenCalledWith(expect.stringMatching(/taylor@example\.com.*terms and privacy notice/));
+      // The prompt is read from the terminal by whoever drives the run: it never prints the profile's email address.
+      expect(io.output.write).toHaveBeenCalledWith(expect.stringMatching(/email address in your profile.*terms and privacy notice/));
+      expect(io.output.write).not.toHaveBeenCalledWith(expect.stringContaining('taylor@example.com'));
     },
   );
 

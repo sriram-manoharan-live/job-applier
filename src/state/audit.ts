@@ -12,7 +12,10 @@ const auditSchema = z.object({
   ats: atsName,
   jobId,
   timestamp,
-  outcome: z.enum(['submitted', 'blocked', 'error']),
+  /** `declined`: the review window closed with nothing sent (R34). */
+  outcome: z.enum(['submitted', 'blocked', 'error', 'declined']),
+  /** Who clicked Submit: this tool after the confirmation, or the candidate in the open window. Older entries have none. */
+  by: z.enum(['tool', 'candidate']).optional(),
 }).refine(entry => entry.appId === applicationId(entry));
 
 export type AuditEntry = z.infer<typeof auditSchema>;
