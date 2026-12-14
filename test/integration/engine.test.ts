@@ -197,11 +197,11 @@ describe('apply with a fake driver', () => {
     expect(mismatch.stderr).toBe('No form here.\n');
     // [R48] A contradiction between the link and the page is not an unknown portal: the generic driver is not tried.
     const contradiction = await cli(fakeDeps({
-      detect: async () => ({ kind: 'mismatch', urlAts: 'greenhouse', domAts: ['lever'], detail: 'The link says Greenhouse, the page says Lever.' }),
+      detect: async () => ({ kind: 'mismatch', urlAts: 'greenhouse', domAts: ['workday'], detail: 'The link says Greenhouse, the page says Workday.' }),
     }).deps);
     expect(contradiction.code).toBe(30);
     expect(contradiction.result).toMatchObject({ status: 'unsupported', step: 'detect' });
-    expect(contradiction.stderr).toBe('The link says Greenhouse, the page says Lever.\n');
+    expect(contradiction.stderr).toBe('The link says Greenhouse, the page says Workday.\n');
 
     const missing = await cli(fakeDeps({ loadDriver: (ats) => loadDriver(ats, path.join(home, 'browser')) }).deps);
     expect(missing.code).toBe(30);
