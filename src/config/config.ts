@@ -56,18 +56,33 @@ const llmSchema = z.object({
   }).optional(),
 });
 
+/**
+ * R33: the one job board the test-owned profile may act on. It is the candidate's own (a Greenhouse or Ashby trial),
+ * so an application there only ever reaches them. Written by `apply owned bind` after the candidate confirms it.
+ */
+const ownedBoardSchema = z.strictObject({
+  ats: z.enum(['greenhouse', 'ashby']),
+  /** Greenhouse board token or Ashby org, lower case. */
+  board: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,99}$/),
+  /** The test job's URL as the candidate gave it (no query or fragment). */
+  jobUrl: z.url({ protocol: /^https$/ }),
+  confirmedAt: z.iso.datetime(),
+});
+
 const configSchema = z.looseObject({
   mail: mailSchema.default({ provider: 'gmail' }),
   /** The role profile a run uses when none is chosen (R55). */
   defaultRole: z.string().regex(ROLE_SLUG).optional(),
   monitor: monitorSchema.prefault({}),
   llm: llmSchema.prefault({}),
+  ownedBoard: ownedBoardSchema.optional(),
 });
 
 export type AppConfig = z.infer<typeof configSchema>;
 export type MailConfig = AppConfig['mail'];
 export type MonitorConfig = AppConfig['monitor'];
 export type LlmSettings = AppConfig['llm'];
+export type OwnedBoard = z.infer<typeof ownedBoardSchema>;
 
 export const configPath = (home: string): string => path.join(home, 'config.json');
 
@@ -116,4 +131,9 @@ export async function saveDefaultRole(home: string, role: string): Promise<void>
 /** Turn live AI answers (R56) on or off, keeping every other key. */
 export async function saveLiveAnswers(home: string, on: boolean): Promise<void> {
   await updateConfig(home, (raw) => ({ ...raw, llm: { ...raw['llm'] as Record<string, unknown> | undefined, liveAnswers: on } }));
+}
+
+/** Bind the test-owned profile to one board (R33), keeping every other key. */
+export async function saveOwnedBoard(home: string, board: OwnedBoard): Promise<void> {
+  await updateConfig(home, (raw) => ({ ...raw, ownedBoard: ownedBoardSchema.parse(board) }));
 }

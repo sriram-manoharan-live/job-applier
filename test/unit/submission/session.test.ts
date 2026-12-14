@@ -115,6 +115,18 @@ describe('attemptSubmit', () => {
     expect(await outcomes()).toEqual(['blocked', 'blocked', 'blocked', 'blocked']);
   });
 
+  it('refuses the test-owned profile on any other board, and lets it submit on its own (R33)', async () => {
+    const submit = vi.fn(async (): Promise<SubmitResult> => ({ kind: 'submitted' }));
+    const binding = { ats: 'greenhouse', board: 'someone-else', jobUrl: 'https://boards.greenhouse.io/someone-else/jobs/1', confirmedAt: '2026-12-14T10:00:00.000Z' } as const;
+    const refused = await attemptSubmit(liveWith(submit, {}, { owned: { binding } }).live, right, noAnswer);
+    expect(refused).toMatchObject({ kind: 'blocked', message: expect.stringContaining('only acts on the board you bound') });
+    expect(await attemptSubmit(liveWith(submit, {}, { owned: { binding: undefined } }).live, right, noAnswer)).toMatchObject({ kind: 'blocked' });
+    expect(submit).not.toHaveBeenCalled();
+    const own = { ...binding, board: 'acme-corp' };
+    expect(await attemptSubmit(liveWith(submit, {}, { owned: { binding: own } }).live, right, noAnswer)).toMatchObject({ kind: 'review' });
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
   it('audits a driver failure as an error and a guard stop as blocked, and can be tried again', async () => {
     for (const [thrown, expected] of [
       [new Error('The ATS closed the page'), 'error'], ['plain string', 'error'], [new GuardStop('submit', 'Submit authorization required'), 'blocked'],

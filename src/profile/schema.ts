@@ -50,7 +50,10 @@ export const ProfileSchema = z.object({
   experience: z.array(ExperienceSchema).default([]),
   education: z.array(EducationSchema).default([]),
   skills: z.array(z.string()).default([]), answers: z.record(z.string(), AnswerValueSchema).default({}),
-  dummy: z.boolean().optional(), resume: z.string().min(1).optional(),
+  dummy: z.boolean().optional(),
+  /** R33: the candidate's test identity: it acts only on the board bound with `apply owned bind`, in every mode. */
+  testOwned: z.boolean().optional(),
+  resume: z.string().min(1).optional(),
 }).loose();
 
 export type Profile = z.infer<typeof ProfileSchema>;
