@@ -173,6 +173,8 @@ export const BOARD_RULES: Readonly<Record<BoardName, readonly BoardRule[]>> = {
     { id: 'wellfound.applied', class: 'confirmed', in: 'both', pattern: /\b(?:you applied to|application sent to|your application to [\w&.,' -]{1,80} (?:was|has been) sent)\b/ },
     { id: 'wellfound.intro', class: 'interview', in: 'both', pattern: /\b(?:wants to (?:chat|talk|interview|connect) with you|requested an intro(?:duction)?)\b/ },
   ],
+  // R53 boards: assisted mode only; their mail is not read yet, so the generic rules decide.
+  monster: [], careerbuilder: [], simplyhired: [], handshake: [], usajobs: [], adzuna: [], jooble: [], remoteok: [], weworkremotely: [],
 };
 
 /**

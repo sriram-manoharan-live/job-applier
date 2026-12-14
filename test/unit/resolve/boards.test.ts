@@ -414,6 +414,6 @@ describe("[R50] tracking parameters and board registry", () => {
     expect(owner("www.welcometothejungle.com")).toBe("Welcome to the Jungle");
     expect(owner("indeed.com.example.test")).toBeUndefined();
     expect(owner("notdice.com")).toBeUndefined();
-    expect(boards.map((board) => board.name)).toHaveLength(7);
+    expect(boards.map((board) => board.name)).toHaveLength(18);
   });
 });
