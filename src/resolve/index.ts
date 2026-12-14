@@ -1,5 +1,7 @@
 import { defaultHttpClient, isBlockedChallenge, type HttpClient } from "../net/index.ts";
-import type { AtsTarget, BlockedReason } from "../types.ts";
+import type { AtsTarget } from "../types.ts";
+import { needsEmployerLink, resolveBoard, resolveCandidates, type ResolveResult } from "./board.ts";
+import { boardFor } from "./boards.ts";
 import { greenhouseTarget, jobviteTarget, parseAtsUrl, publicUrl } from "./ats-url.ts";
 import {
   greenhouseBoard, isHackajob, isHackajobLogin, isLinkedIn, jobviteCareersite,
@@ -8,19 +10,12 @@ import {
 
 export { parseAtsUrl } from "./ats-url.ts";
 
-export type ResolveResult =
-  | AtsTarget
-  | { kind: "blocked"; reason: BlockedReason; detail: string }
-  | { kind: "unsupported" };
+export type { ResolveResult } from "./board.ts";
 
 const unsupported = { kind: "unsupported" } as const;
-const needsEmployerLink = {
-  kind: "blocked", reason: "needs-employer-link", detail: "Provide the employer's application URL.",
-} as const;
 const loginRequired = {
   kind: "blocked", reason: "login-required", detail: "hackajob requires login. Provide the employer's application URL.",
 } as const;
-const maxApplyCandidates = 5;
 
 function embeddedJob(url: URL): { ats: "greenhouse" | "jobvite"; id: string } | undefined {
   const greenhouseId = url.searchParams.get("gh_jid");
@@ -91,17 +86,12 @@ export async function resolve(input: string | URL, client: HttpClient = defaultH
         credentials: "omit", followRedirect: () => false, retry429: false, publicOnly: true,
       });
       if (!response.ok) return needsEmployerLink;
-      const seen = new Set<string>();
-      for (const external of linkedInApplyLinks(await response.text(), url)) {
-        external.hash = "";
-        if (seen.has(external.href)) continue;
-        seen.add(external.href);
-        const result = await resolveEmployer(external, client, true);
-        if (!("kind" in result) || result.kind !== "unsupported") return result;
-        if (seen.size >= maxApplyCandidates) break;
-      }
+      const { result } = await resolveCandidates(linkedInApplyLinks(await response.text(), url), client, resolveEmployer);
+      if (result) return result;
       return needsEmployerLink;
     }
+    const board = boardFor(url);
+    if (board) return await resolveBoard(url, board, client, resolveEmployer);
     return await resolveEmployer(url, client);
   } catch (error) {
     if (isBlockedChallenge(error)) {
