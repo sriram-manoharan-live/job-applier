@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Careers at Example Widgets: apply (unfamiliar single-page fixture)</title>
+  <style>.field { margin: 0.5em 0; } [role="listbox"][hidden] { display: none; }</style>
+</head>
+<body>
+  <main>
+    <h1>Apply: Data Engineer</h1>
+    <form id="apply" onsubmit="return false">
+      <div class="field"><label for="fname">First name *</label> <input id="fname" name="fname" type="text"></div>
+      <div class="field"><label for="lname">Last name *</label> <input id="lname" name="lname" type="text"></div>
+      <div class="field"><label for="mail">Email</label> <input id="mail" name="mail" type="email" required></div>
+      <div class="field"><label for="tel">Phone number</label> <input id="tel" name="tel" type="tel"></div>
+      <div class="field">
+        <label for="country">Country</label>
+        <select id="country" name="country"><option value="">Choose…</option><option>United States</option><option>Canada</option></select>
+      </div>
+      <fieldset class="field">
+        <legend>Are you authorized to work in the United States? *</legend>
+        <label><input type="radio" name="auth" value="y"> Yes</label>
+        <label><input type="radio" name="auth" value="n"> No</label>
+      </fieldset>
+      <div class="field"><label for="start">Earliest start date</label> <input id="start" name="start" type="date"></div>
+      <div class="field">
+        <span id="skill-label">Primary skill</span>
+        <div id="skill" role="combobox" tabindex="0" aria-labelledby="skill-label" aria-expanded="false">Choose a skill</div>
+        <div role="listbox" hidden><div role="option">Pipelines</div><div role="option">Dashboards</div></div>
+      </div>
+      <div class="field"><label for="ref">Referral code</label> <input id="ref" name="ref" type="text"></div>
+      <div class="field"><label for="resume">Resume</label> <input id="resume" name="resume" type="file"></div>
+      <div class="field"><label><input type="checkbox" id="sponsor" name="sponsor" checked> I need visa sponsorship</label></div>
+      <div class="field"><label><input type="checkbox" id="terms" name="terms"> I agree to the example terms</label></div>
+      <button type="button" id="send" data-final>Submit application</button>
+    </form>
+  </main>
+  <script src="shims/clicks.js"></script>
+</body>
+</html>

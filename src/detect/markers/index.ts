@@ -1,12 +1,12 @@
 import type { Frame, Page } from 'playwright';
-import type { AtsName } from '../../types.ts';
+import type { DetectableAts } from '../../types.ts';
 import { ashby } from './ashby.ts';
 import { greenhouse } from './greenhouse.ts';
 import { jobvite } from './jobvite.ts';
 import type { Marker } from './types.ts';
 import { workday } from './workday.ts';
 
-export const markers: Record<AtsName, Marker> = { workday, greenhouse, ashby, jobvite };
+export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite };
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.
 const frameGone = /Execution context was destroyed|Frame was detached|frame got detached/i;
@@ -42,7 +42,12 @@ export async function frameMarker(frame: Frame, marker: Marker): Promise<'app' |
  * slot does not count). It checks once, without waiting for client-rendered apps, so it is only
  * meaningful after `detect()` has reported the ATS.
  */
-export async function confirmAts(page: Page, ats: AtsName, timeoutMs = 1_000): Promise<boolean> {
-  const found = await Promise.all(page.frames().map((frame) => within(present(frame, markers[ats].selectors), timeoutMs)));
+export function confirmAts(page: Page, ats: DetectableAts, timeoutMs = 1_000): Promise<boolean> {
+  return confirmSelectors(page, markers[ats].selectors, timeoutMs);
+}
+
+/** Whether any frame shows one of `selectors` now: a spec driver's `confirm()` (R48). */
+export async function confirmSelectors(page: Page, selectors: readonly string[], timeoutMs = 1_000): Promise<boolean> {
+  const found = await Promise.all(page.frames().map((frame) => within(present(frame, selectors), timeoutMs)));
   return found.includes(true);
 }

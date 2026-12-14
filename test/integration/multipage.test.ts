@@ -14,7 +14,7 @@ import { run, type EngineDeps } from '../../src/engine/run.ts';
 import { ensureHome } from '../../src/home/layout.ts';
 import { normalizeQuestionKey, parseProfile, ProfileSchema } from '../../src/profile/index.ts';
 import { applicationId, ApplicationStore } from '../../src/state/index.ts';
-import type { AtsDriver, AtsTarget, RunContext, StepResult } from '../../src/types.ts';
+import type { AtsDriver, AtsTarget, DetectableAts, RunContext, StepResult } from '../../src/types.ts';
 import { multipageDriver } from '../fixtures/fake-driver/multipage.ts';
 import { useFixtureBrowser } from '../support/browser.ts';
 import { useFixtureServer } from '../support/use-fixture-server.ts';
@@ -219,9 +219,9 @@ describe('[R47] through the engine', { timeout: 180_000 }, () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  const target = (applyUrl: string, ats: AtsTarget['ats'] = 'greenhouse'): AtsTarget => ({ ats, jobId: 'J1', applyUrl, tenant: 'acme' });
+  const target = (applyUrl: string, ats: DetectableAts = 'greenhouse'): AtsTarget => ({ ats, jobId: 'J1', applyUrl, tenant: 'acme' });
 
-  function deps(applyUrl: string, driver: AtsDriver | undefined, ats: AtsTarget['ats'] = 'greenhouse'): Partial<EngineDeps> {
+  function deps(applyUrl: string, driver: AtsDriver | undefined, ats: DetectableAts = 'greenhouse'): Partial<EngineDeps> {
     return {
       resolve: async () => target(applyUrl, ats),
       getJobHints: async () => ({ open: 'unknown', expectedQuestions: [] }),
@@ -231,13 +231,13 @@ describe('[R47] through the engine', { timeout: 180_000 }, () => {
     };
   }
 
-  const apply = (applyUrl: string, driver: AtsDriver | undefined, data: Record<string, unknown>, resume = false, ats: AtsTarget['ats'] = 'greenhouse') =>
+  const apply = (applyUrl: string, driver: AtsDriver | undefined, data: Record<string, unknown>, resume = false, ats: DetectableAts = 'greenhouse') =>
     run('https://x.example.com/', { until: 'review', mode: 'dry-run', headless: true, profile: parseProfile(data, profilePath()), resume },
       deps(applyUrl, driver, ats));
 
-  const stored = async (ats: AtsTarget['ats'] = 'greenhouse') =>
+  const stored = async (ats: DetectableAts = 'greenhouse') =>
     (await new ApplicationStore(await ensureHome(home)).load(applicationId({ ats, jobId: 'J1' })))!;
-  const shots = async (ats: AtsTarget['ats'] = 'greenhouse') =>
+  const shots = async (ats: DetectableAts = 'greenhouse') =>
     (await readdir(path.join(home, 'applications', applicationId({ ats, jobId: 'J1' }), 'screenshots'))).sort();
 
   it('walks the SPA to review with a screenshot per page and the pages in state', async () => {

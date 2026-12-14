@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { confirmAts, detect } from '../../src/detect/index.ts';
-import type { AtsName } from '../../src/types.ts';
+import type { DetectableAts as AtsName } from '../../src/types.ts';
 import { useFixtureBrowser } from '../support/browser.ts';
 import { useFixtureServer } from '../support/use-fixture-server.ts';
 

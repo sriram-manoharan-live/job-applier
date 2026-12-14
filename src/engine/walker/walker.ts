@@ -23,8 +23,11 @@ export interface PageStep {
 export type PageFill =
   /** `advanced`: the fill left the page with the page's own button (sign-in, guest apply). */
   | { kind: 'filled'; steps: PageStep[]; advanced?: boolean }
-  /** The page cannot be finished by the walker: `steps` were filled before it stopped. */
-  | { kind: 'stop'; steps: PageStep[]; result: Extract<StepResult, { kind: 'needs-input' | 'blocked' }> };
+  /**
+   * The page cannot be finished by the walker: `steps` were filled before it stopped. `review` hands
+   * the page to the candidate as it is (a field only they can settle), with nothing more clicked.
+   */
+  | { kind: 'stop'; steps: PageStep[]; result: Extract<StepResult, { kind: 'needs-input' | 'blocked' | 'review' }> };
 
 export type Advance =
   | { kind: 'advanced' }

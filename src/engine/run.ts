@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import type { BrowserContext, Frame, Page, Response } from 'playwright';
 import { detectChallenge } from '../browser/challenge.ts';
@@ -9,6 +9,7 @@ import { captureScreenshot } from '../browser/screenshots.ts';
 import type { CommandIo, CommandOutcome } from '../cli/commands/types.ts';
 import { redactText } from '../cli/result.ts';
 import { detect } from '../detect/index.ts';
+import { findApplicationFrame } from '../drivers/generic/index.ts';
 import { loadDriver } from '../drivers/registry.ts';
 import { configuredMailProvider, type MailProvider } from '../email/index.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
@@ -18,7 +19,7 @@ import { getJobHints } from '../metadata/index.ts';
 import { applicationProfileFingerprint, isDryRun, normalizeQuestionKey, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
 import { boardOf, canonicalJobUrl } from '../boards/index.ts';
-import { parseAtsUrl } from '../resolve/ats-url.ts';
+import { parseAtsUrl, publicUrl } from '../resolve/ats-url.ts';
 import { appIdSchema } from '../state/schema.ts';
 import {
   acquireApplicationLock, applicationId, ApplicationLockBusy, ApplicationStore, resumePoint,
@@ -163,10 +164,28 @@ export async function resolveUrl(url: string, deps: Pick<EngineDeps, 'resolve'>)
     return board ? { ...result, assist: { board, jobUrl: canonicalJobUrl(url) } } : result;
   }
   const { destination } = resolved;
+  // A public page no resolver knows may still hold an application form: the generic driver decides (R48).
+  // A job board that points to an employer site is not such a page: the board's own message stands.
+  if (!destination && !boardOf(url)) {
+    const target = genericTarget(url);
+    if (target) return target;
+  }
   const where = destination
     ? ` The job board points to ${destination.ats ?? 'an employer site'} (${sanitizeUrl(destination.url)}), which has no driver yet.`
     : '';
   return { kind: 'unsupported', step: 'resolve', message: `This URL is not a supported job application.${where}` };
+}
+
+/**
+ * The target for a portal no driver knows (R48): the page itself, named by a hash of its address so
+ * a rerun finds the same application. Credentials and the fragment are dropped.
+ */
+export function genericTarget(url: string): AtsTarget | undefined {
+  const parsed = publicUrl(url);
+  if (!parsed) return undefined;
+  parsed.hash = '';
+  const applyUrl = parsed.href;
+  return { ats: 'generic', jobId: `g-${createHash('sha256').update(applyUrl).digest('hex').slice(0, 16)}`, applyUrl };
 }
 
 export async function run(input: string, options: RunOptions, overrides: Partial<EngineDeps> = {}): Promise<CommandOutcome> {
@@ -394,8 +413,11 @@ async function visit(current: Run, page: Page): Promise<CommandOutcome> {
   if (challenged) return challenged;
   current.step = 'detect';
   const found = await deps.detect(page, { expected: target });
+  // No known ATS, but maybe an application form: the conservative generic driver (R48). A mismatch is a contradiction, not an unknown portal.
+  if (found.kind === 'unsupported') return generic(current, page, found.detail);
   if (found.kind !== 'detected') return stopUnsupported(current, page, found.detail);
-  if ([page.url(), found.frame.url()].some((url) => isOtherPosting(url, target))) {
+  // A generic target names no posting of its own: whatever ATS its page embeds is the one to fill.
+  if (target.ats !== 'generic' && [page.url(), found.frame.url()].some((url) => isOtherPosting(url, target))) {
     return stopUnsupported(current, page, 'The link led to a different job posting; stopping instead of filling it.');
   }
   const detection: CommandOutcome = { kind: 'review', step: 'detect', message: `Detected ${found.ats}` };
@@ -409,6 +431,20 @@ async function visit(current: Run, page: Page): Promise<CommandOutcome> {
   }
   if (options.until === 'detect') return detection;
   return fill(current, page, driver, found.via === 'frame' ? found.frame : undefined);
+}
+
+/** The generic driver on a page with exactly one application form; otherwise the detector's verdict stands. */
+async function generic(current: Run, page: Page, detail: string): Promise<CommandOutcome> {
+  const driver = await current.deps.loadDriver('generic');
+  const form = driver ? await findApplicationFrame(page) : { kind: 'none' as const };
+  if (form.kind === 'many') {
+    return stopUnsupported(current, page, `${detail} The page holds ${form.count} forms that look like applications; stopping instead of guessing.`);
+  }
+  if (form.kind === 'none') return stopUnsupported(current, page, detail);
+  if (current.options.until === 'detect') {
+    return { kind: 'review', step: 'detect', message: 'No known application system: the generic driver can fill this form.' };
+  }
+  return fill(current, page, driver!, form.frame === page.mainFrame() ? undefined : form.frame);
 }
 
 async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame): Promise<CommandOutcome> {

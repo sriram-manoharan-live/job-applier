@@ -9,6 +9,7 @@ const providers = {
   greenhouse: { endpoint: greenhouseEndpoint, hints: greenhouseHints },
   workday: { endpoint: workdayEndpoint, hints: workdayHints },
   jobvite: undefined,
+  generic: undefined,
 };
 
 export async function getJobHints(target: AtsTarget, client: HttpClient = defaultHttpClient()): Promise<JobHints> {

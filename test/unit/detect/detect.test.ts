@@ -2,7 +2,7 @@ import type { Frame, Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { atsFromUrl, confirmAts, detect, markers, urlMatches } from '../../../src/detect/index.ts';
 import type { Clock } from '../../../src/net/clock.ts';
-import type { AtsName, AtsTarget } from '../../../src/types.ts';
+import type { AtsTarget, DetectableAts as AtsName } from '../../../src/types.ts';
 
 const greenhouseUrl = 'https://job-boards.greenhouse.io/acme/jobs/123';
 const careersUrl = 'https://careers.example.test/apply';

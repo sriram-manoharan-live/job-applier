@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Example Logistics application (unfamiliar fixture with an ambiguous field)</title>
+</head>
+<body>
+  <main>
+    <h1>Brightmoor Logistics</h1>
+    <p class="step-indicator">Step 1 of 3</p>
+    <form onsubmit="return false">
+      <p><label for="first">First name</label> <input id="first" required></p>
+      <p><label for="email">Email</label> <input id="email" type="email" required></p>
+      <!-- Two required fields share one label: which number goes where is the candidate's call. -->
+      <p><label for="home">Phone</label> <input id="home" type="tel" required></p>
+      <p><label for="work">Phone</label> <input id="work" type="tel" required></p>
+      <button type="button" id="next">Next</button>
+    </form>
+  </main>
+  <script src="shims/clicks.js"></script>
+</body>
+</html>

@@ -87,3 +87,22 @@ describe('[R47] choosing the way forward', () => {
     expect(chooseBack(buttons('Next', ['Back', true]))).toBeUndefined();
   });
 });
+
+describe('[R48] a driver spec\'s own button names', () => {
+  const rules = { advance: ['Onward ›'], final: ['Lodge it', 'Next'] };
+
+  it('go before the shared tables, final first', () => {
+    expect(classifyButton('onward', rules)).toBe('advance');
+    expect(classifyButton('Lodge it', rules)).toBe('final');
+    // A driver can say its "Next" sends the application.
+    expect(classifyButton('Next', rules)).toBe('final');
+    expect(classifyButton('Continue', rules)).toBe('advance');
+    expect(classifyButton('Onward', {})).toBe('other');
+  });
+
+  it('choose the way forward', () => {
+    const buttons: Button[] = [{ name: 'Onward ›', index: 0 }, { name: 'Lodge it', index: 1 }];
+    expect(chooseAdvance(buttons, undefined, rules)).toEqual({ kind: 'advance', button: buttons[0] });
+    expect(chooseAdvance(buttons)).toEqual({ kind: 'none' });
+  });
+});

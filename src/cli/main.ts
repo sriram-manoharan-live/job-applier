@@ -13,14 +13,15 @@ import { commandRegistry } from './commands/index.ts';
 import { parseOlderThan } from './commands/prune.ts';
 import { IMPORT_USAGE, isLlmProvider, validImportArgs } from './commands/import.ts';
 import { MAIL_USAGE, validMailArgs } from './commands/mail.ts';
+import { newDriverCommand } from './commands/new-driver.ts';
 import { OWNED_USAGE, validOwnedArgs } from './commands/owned.ts';
 import { profileCheckCommand, profileCommand, validProfileArgs } from './commands/profile.ts';
 import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from './commands/types.ts';
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
-const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions (--draft: AI drafts first, for your approval)\n  draft <appId>          Draft answers to the pending questions with a model, from your own profile, answers, resume and\n                         LinkedIn export; you accept, edit or reject each (--accept all|<keys>, --yes skips the cost prompt)\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only)\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands (applied: you sent it yourself on a job board)\n  show <appId>           One application with its timeline\n  portal [--no-open]     Open the local portal (loopback only) until Ctrl-C\n  import linkedin <export.zip|folder>  Add your applied jobs and propose profile changes from your own LinkedIn data export\n                         (--accept all|<ids> applies changes without asking, --copy keeps a copy in the imports folder, --no-applications skips the jobs)\n  import resume [resume.pdf]  Read your resume (default ~/.job-applier/resume.pdf) with a model and propose profile changes, each with its source quote\n                         (--accept all|<ids> as above, --provider anthropic|claude-code overrides config.json llm.provider)\n  import prune           Delete the proposals and copies kept under ~/.job-applier/imports\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n  mail status            Show which mailbox verification codes are read from\n  mail connect gmail|outlook  Read codes from Gmail (Orca) or Outlook (device-code sign-in, read-only)\n  mail sync | mail watch Update tracked applications from ATS and employer mail (once / every 10 minutes)\n  mail inbox             Messages the monitor could not place; then mail confirm <id>,\n                         mail assign <id> <appId> [status] or mail dismiss <id>\n  profile list|check|create <name>|copy <from> <to>|rename <from> <to>|delete <role>|default <role>\n                         Manage role profiles (a shared base plus one profile per kind of role)\n  setup [--title <t>] [--description <file>]  Claude drafts the role's profile and about 80 common answers from your resume,\n                         LinkedIn export and the role, saved to the role for your review (--yes skips the cost prompt)\n  report <appId>         Statuses, audit outcomes and local screenshot paths of one application, for the QA record (no values)\n  answers review [--accept all]  Accept, edit or reject the AI answers saved to a role\n\nOptions: --role <role> (the role profile to use; default: config defaultRole)\n         --profile <path> (one profile file instead of role profiles) --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --assisted (apply <url> on Indeed, LinkedIn, ZipRecruiter, Glassdoor, Dice or Wellfound: open the posting in your\n         browser to apply there yourself, with the portal's answer panel; asked on a terminal)\n         --draft (apply <url>, resume: draft answers to pending questions) --yes (draft: send without asking)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n         --ai / --no-ai (apply <url>, fill, review, resume: answer unknown questions with Claude and save them to the role;\n         default: config llm.liveAnswers). A real submit waits until every AI answer it uses is reviewed.\n`;
-const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'list', 'mark', 'show', 'mail', 'portal', 'import', 'profile', 'draft', 'setup', 'answers', 'report', 'owned']);
+const USAGE = `Usage: apply [options] <command>\n\nCommands:\n  <url>                 Apply to a job URL\n  resolve|detect|fill|review|submit <url|appId>\n  status [appId]         Show application status\n  resume <appId>         Resume an application, answering pending questions (--draft: AI drafts first, for your approval)\n  draft <appId>          Draft answers to the pending questions with a model, from your own profile, answers, resume and\n                         LinkedIn export; you accept, edit or reject each (--accept all|<keys>, --yes skips the cost prompt)\n  capture <url> [--once] Save sanitized page snapshots (dummy profile only); --report: a summary of an unknown portal's\n                         form, without values, to share so a driver can be added\n  list [--status <s>]    List tracked applications\n  mark <appId> <status> [--note <text>]  Record where an application stands (applied: you sent it yourself on a job board)\n  show <appId>           One application with its timeline\n  portal [--no-open]     Open the local portal (loopback only) until Ctrl-C\n  import linkedin <export.zip|folder>  Add your applied jobs and propose profile changes from your own LinkedIn data export\n                         (--accept all|<ids> applies changes without asking, --copy keeps a copy in the imports folder, --no-applications skips the jobs)\n  import resume [resume.pdf]  Read your resume (default ~/.job-applier/resume.pdf) with a model and propose profile changes, each with its source quote\n                         (--accept all|<ids> as above, --provider anthropic|claude-code overrides config.json llm.provider)\n  import prune           Delete the proposals and copies kept under ~/.job-applier/imports\n  prune --older-than <d> Remove stored progress of finished applications older than <d> days (e.g. 90d)\n  mail status            Show which mailbox verification codes are read from\n  mail connect gmail|outlook  Read codes from Gmail (Orca) or Outlook (device-code sign-in, read-only)\n  mail sync | mail watch Update tracked applications from ATS and employer mail (once / every 10 minutes)\n  mail inbox             Messages the monitor could not place; then mail confirm <id>,\n                         mail assign <id> <appId> [status] or mail dismiss <id>\n  profile list|check|create <name>|copy <from> <to>|rename <from> <to>|delete <role>|default <role>\n                         Manage role profiles (a shared base plus one profile per kind of role)\n  setup [--title <t>] [--description <file>]  Claude drafts the role's profile and about 80 common answers from your resume,\n                         LinkedIn export and the role, saved to the role for your review (--yes skips the cost prompt)\n  report <appId>         Statuses, audit outcomes and local screenshot paths of one application, for the QA record (no values)\n  answers review [--accept all]  Accept, edit or reject the AI answers saved to a role\n  new-driver <name>      Scaffold a driver for a new ATS: spec, driver, fixture, mock-ATS flow stub and tests\n\nOptions: --role <role> (the role profile to use; default: config defaultRole)\n         --profile <path> (one profile file instead of role profiles) --json --live --headless --version --help\n         --answers <file.json> (resume: question keys to answers)\n         --assisted (apply <url> on Indeed, LinkedIn, ZipRecruiter, Glassdoor, Dice or Wellfound: open the posting in your\n         browser to apply there yourself, with the portal's answer panel; asked on a terminal)\n         --draft (apply <url>, resume: draft answers to pending questions) --yes (draft: send without asking)\n         --company <name> --job-id <id> (submit: the confirmation, instead of typing it)\n         --ai / --no-ai (apply <url>, fill, review, resume: answer unknown questions with Claude and save them to the role;\n         default: config llm.liveAnswers). A real submit waits until every AI answer it uses is reviewed.\n`;
+const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'status', 'resume', 'capture', 'prune', 'list', 'mark', 'show', 'mail', 'portal', 'import', 'profile', 'draft', 'setup', 'answers', 'report', 'owned', 'new-driver']);
 
 /** The commands that run with a profile and so can be given a role. */
 const ROLE_COMMANDS = new Set(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture', 'portal', 'import', 'setup', 'answers']);
@@ -41,6 +42,7 @@ export interface MainDependencies {
   /** Where the profile comes from when `--profile` does not say. */
   source?: (request: SourceRequest) => Promise<ProfileSource>;
   profileCommand?: (args: string[]) => Promise<CommandOutcome>;
+  newDriverCommand?: (args: string[]) => Promise<CommandOutcome>;
   /** `profile check`: reads the profile source it is given. */
   profileCheck?: (source: ProfileSource) => Promise<CommandOutcome>;
   registry?: Partial<Record<keyof typeof commandRegistry, CommandHandler>>;
@@ -58,6 +60,7 @@ function parse(argv: string[]) {
       live: { type: 'boolean' },
       headless: { type: 'boolean' },
       once: { type: 'boolean' },
+      report: { type: 'boolean' },
       profile: { type: 'string' },
       role: { type: 'string' },
       'older-than': { type: 'string' },
@@ -84,7 +87,7 @@ function parse(argv: string[]) {
   });
 }
 
-type CommandName = keyof typeof commandRegistry | 'profile';
+type CommandName = keyof typeof commandRegistry | 'profile' | 'new-driver';
 
 const isProfileCheck = (name: CommandName, args: string[]) => name === 'profile' && args[0] === 'check';
 
@@ -103,6 +106,11 @@ function validateCommand(
 ): void {
   const { once, answers, company, 'job-id': jobId, 'older-than': olderThan } = options;
   if (once && name !== 'capture') throw new Error('--once is only valid with capture');
+  if (options.report !== undefined && name !== 'capture') throw new Error('--report is only valid with capture');
+  if (name === 'new-driver') {
+    if (args.length !== 1) throw new Error('new-driver requires exactly one driver name');
+    if (options.profile !== undefined || options.role !== undefined) throw new Error('new-driver does not use a profile');
+  }
   if (answers !== undefined && name !== 'resume') throw new Error('--answers is only valid with resume');
   if ((company !== undefined || jobId !== undefined) && name !== 'submit') {
     throw new Error('--company and --job-id are only valid with submit');
@@ -234,6 +242,8 @@ export async function main(
       outcome = await (deps.profileCheck ?? profileCheckCommand)(source);
     } else if (selected.name === 'profile') {
       outcome = await (deps.profileCommand ?? profileCommand)(selected.args);
+    } else if (selected.name === 'new-driver') {
+      outcome = await (deps.newDriverCommand ?? newDriverCommand)(selected.args);
     } else {
       const source = parsed.values.profile !== undefined
         ? fileSource(parsed.values.profile)

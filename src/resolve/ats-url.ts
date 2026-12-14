@@ -1,7 +1,8 @@
-import type { AtsTarget } from "../types.ts";
+import { greenhouseSpec } from "../drivers/greenhouse/spec.ts";
+import { specTarget } from "../drivers/kit/spec.ts";
+import type { KnownTarget } from "../types.ts";
 
 const segment = /^[\w-]+$/;
-const greenhouseHosts = new Set(["boards.greenhouse.io", "job-boards.greenhouse.io"]);
 
 export function publicUrl(input: string | URL, base?: URL): URL | null {
   const url = URL.parse(String(input), base?.href);
@@ -13,11 +14,11 @@ export function publicUrl(input: string | URL, base?: URL): URL | null {
   return url;
 }
 
-export function greenhouseTarget(host: string, boardToken: string, jobId: string): AtsTarget {
-  return { ats: "greenhouse", boardToken, jobId, applyUrl: `https://${host}/${boardToken}/jobs/${jobId}` };
+export function greenhouseTarget(host: string, boardToken: string, jobId: string): KnownTarget {
+  return greenhouseSpec.urls.target(host, [boardToken, jobId]);
 }
 
-export function jobviteTarget(tenant: string, jobId: string): AtsTarget {
+export function jobviteTarget(tenant: string, jobId: string): KnownTarget {
   return { ats: "jobvite", tenant, jobId, applyUrl: `https://jobs.jobvite.com/${tenant}/job/${jobId}/apply` };
 }
 
@@ -36,15 +37,13 @@ export function parseWorkdayPosting(hostname: string, path: string) {
 }
 
 /** Pure URL matching for the resolver and ATS detector. */
-export function parseAtsUrl(input: string | URL): AtsTarget | undefined {
+export function parseAtsUrl(input: string | URL): KnownTarget | undefined {
   const url = publicUrl(input);
   if (!url) return;
   const { hostname, pathname } = url;
   const path = pathname.replace(/\/$/, "");
-  if (greenhouseHosts.has(hostname)) {
-    const match = /^\/([\w-]+)\/jobs\/(\d+)$/.exec(path);
-    if (match) return greenhouseTarget(hostname, match[1]!, match[2]!);
-  }
+  const greenhouse = specTarget(greenhouseSpec, hostname, path);
+  if (greenhouse) return greenhouse;
   if (hostname === "jobs.jobvite.com") {
     const match = /^\/([\w-]+)\/job\/([\w-]+)\/apply$/.exec(path);
     if (match) return jobviteTarget(match[1]!, match[2]!);

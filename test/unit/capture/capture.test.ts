@@ -48,8 +48,8 @@ function setup(overrides: Partial<CaptureDeps> = {}, answers = [true, false]) {
     report,
     ...overrides,
   } as unknown as CaptureDeps;
-  const run = (options: { once?: boolean; profile?: typeof dummy } = {}) =>
-    capture(applyUrl, { headless: true, once: false, profile: dummy, ...options }, deps);
+  const run = ({ url = applyUrl, ...options }: { once?: boolean; report?: boolean; profile?: typeof dummy; url?: string } = {}) =>
+    capture(url, { headless: true, once: false, profile: dummy, ...options }, deps);
   return { run, deps, page, main, context, close, release, reader, report, frame };
 }
 
@@ -206,9 +206,22 @@ describe('capture', () => {
       [async () => { throw new Error('offline'); }, 'error'],
     ] as const) {
       const t = setup({ resolve: resolve as unknown as CaptureDeps['resolve'] });
-      expect(await t.run()).toMatchObject({ kind, step: 'resolve' });
+      // Only a page that is not public stays unsupported: a public one may be an unknown portal (R48).
+      expect(await t.run({ url: 'http://localhost:8080/apply' })).toMatchObject({ kind, step: 'resolve' });
       expect(t.deps.launch).not.toHaveBeenCalled();
     }
+  });
+
+  it('[R48] saves no report when the window closes while it is read', async () => {
+    // The page loads, then the window closes while detection is still looking.
+    const t = setup({ waitForClose: vi.fn(() => new Promise<void>((done) => setTimeout(done, 50))), detect: vi.fn(() => new Promise(() => undefined)) as unknown as CaptureDeps['detect'] });
+    expect(await t.run({ report: true })).toMatchObject({ kind: 'error', message: expect.stringContaining('closed') });
+  });
+
+  it('[R48] captures a public page no resolver knows, as an unknown portal', async () => {
+    const t = setup({ resolve: (async () => ({ kind: 'unsupported' })) as unknown as CaptureDeps['resolve'] });
+    expect(await t.run({ url: 'https://careers.example.com/apply/42#top', once: true })).toMatchObject({ kind: 'review', step: 'capture' });
+    expect(t.page.goto).toHaveBeenCalledWith('https://careers.example.com/apply/42');
   });
 
   it('reports a busy host and rethrows other lock failures', async () => {

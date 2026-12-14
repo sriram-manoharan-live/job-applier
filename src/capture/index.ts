@@ -12,6 +12,8 @@ import { ensureHome, resolveHomeRoot, type HomePaths } from '../home/layout.ts';
 import { formatHits, profileValues, scanText, type PiiHit } from '../hygiene/pii.ts';
 import { isDryRun, type LoadedProfile } from '../profile/index.ts';
 import { resolve } from '../resolve/index.ts';
+import { detect } from '../detect/index.ts';
+import { buildReport, describeReport, detectionOf, readFrames } from './report.ts';
 import { acquireApplicationLock, ApplicationLockBusy, type ReleaseLock } from '../state/index.ts';
 import type { RunMode } from '../types.ts';
 import { tabVisibility } from './page-scripts/visibility.ts';
@@ -20,6 +22,8 @@ import { sanitizeSnapshot } from './snapshot.ts';
 export interface CaptureOptions {
   headless: boolean;
   once: boolean;
+  /** R48: save a shareable summary of the portal's form instead of snapshots. */
+  report?: boolean;
   profile: LoadedProfile;
 }
 
@@ -31,6 +35,7 @@ export interface EnterReader {
 
 export interface CaptureDeps {
   resolve: typeof resolve;
+  detect: typeof detect;
   acquireLock: (hostname: string, mode: RunMode) => Promise<ReleaseLock>;
   launch: typeof launchBrowser;
   home: () => Promise<HomePaths>;
@@ -59,7 +64,7 @@ export function enterReader(
 }
 
 const defaults: CaptureDeps = {
-  resolve, waitForClose,
+  resolve, detect, waitForClose,
   acquireLock: acquireApplicationLock,
   launch: launchBrowser,
   home: () => ensureHome(resolveHomeRoot()),
@@ -141,6 +146,20 @@ function summary(session: Session): string {
   return lines.join('\n');
 }
 
+/** R48: the unknown-portal report for the page as it loaded. */
+async function saveReport(session: Session, page: Page): Promise<CommandOutcome> {
+  const detection = detectionOf(await session.deps.detect(page, { timeoutMs: 3_000 }));
+  const report = buildReport(session.host, detection, await readFrames(page), session.values);
+  const directory = path.join(session.root, session.host);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const number = String(nextNumber(await readdir(directory))).padStart(2, '0');
+  const file = path.join(directory, `${number}-report.json`);
+  await writeFileAtomic(file, `${JSON.stringify(report, null, 2)}\n`);
+  session.files.push(file);
+  session.deps.report(`Saved ${path.join(session.host, path.basename(file))}`);
+  return { kind: 'review', step: 'capture', message: describeReport(report, file) };
+}
+
 async function capturePage(context: BrowserContext, original: Page): Promise<Page> {
   const pages = context.pages();
   if (pages.length < 2) return pages[0] ?? original;
@@ -162,6 +181,7 @@ async function browse(
   await unlessClosed(page.goto(url));
   // Single-page applications render after `load`; a busy page is captured as it is.
   await unlessClosed(page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined));
+  if (options.report && !over) return await unlessClosed(saveReport(session, page)) || failure(ended);
   const captureCurrent = async () => {
     const current = await unlessClosed(capturePage(context, page));
     if (!current) return;

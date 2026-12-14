@@ -6,7 +6,10 @@ import type { ActionGuard } from './browser/guard.ts';
 import type { EmailCodeResult } from './email/index.ts';
 import type { TenantKeychain } from './secrets/index.ts';
 
-export type AtsName = 'workday' | 'greenhouse' | 'ashby' | 'jobvite';
+/** The ATSes with markers of their own. */
+export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite';
+/** `generic` is the conservative driver for a portal no driver recognises (R48): it is never detected. */
+export type AtsName = DetectableAts | 'generic';
 
 export interface AtsTarget {
   ats: AtsName;
@@ -17,6 +20,9 @@ export interface AtsTarget {
   jobId: string;
   applyUrl: string;
 }
+
+/** A target a URL rule or a marker names: never the generic driver's. */
+export type KnownTarget = AtsTarget & { ats: DetectableAts };
 
 export interface ExpectedQuestion {
   label: string;
