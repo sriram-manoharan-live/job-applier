@@ -22,3 +22,4 @@ export { isRoleIndependent } from './scope.ts';
 export {
   fileSource, loadFromSource, profileStore, roleSource, sourceArgs, sourceRole, type ProfileSource, type ProfileStore,
 } from './source.ts';
+export { isTestOwned, TEST_OWNED_DIR } from './owned.ts';
