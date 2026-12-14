@@ -121,6 +121,43 @@ answers for you to approve:
 - Drafts wait in the application's folder (`applications/<appId>/drafts.json`, 0600). Prompts, quotes and answers are
   never logged; only counts, tokens and timings are shown.
 
+## Setup wizard and live AI answers (R56)
+
+The model can do most of the typing, from your own material only. AI answers are filled at once, but **a real submit
+waits until you have reviewed every AI answer it uses** (R46 is now "review before submitting").
+
+    apply setup --role lead [--title "Engineering Lead"] [--description role.txt]   # draft the role profile and ~80 common answers
+    apply answers review --role lead [--accept all]                              # accept, edit or reject AI answers
+    apply <url> --ai          # answer unknown questions with Claude during the run (or set llm.liveAnswers: true)
+    apply <url> --no-ai       # never, for this run
+
+- **Setup wizard**: from `resume.pdf` (sent to the API as a PDF), the LinkedIn export copy, your profile and the role's
+  title and description, Claude drafts the role's headline, summary and skills (a proposal you accept in the terminal
+  or on the portal's Answers page) and pre-answers a bank of about 80 common questions: years with each listed skill,
+  leadership and team size, notice period, relocation, remote preference, project highlights and more. Answers you
+  already saved are never overwritten.
+- **Live answers**: when a form asks something with no saved answer, the question goes to Claude with the page's text,
+  the role profile and your sources; the answer has the field's own type (one of the options, yes/no, a number, a
+  date or text), is filled, and is saved to the selected role under the question's key, so the next application fills
+  it with no model call. Questions about a specific employer ("Why do you want to work at X?") are saved for that
+  employer only, and only serve as a starting point elsewhere.
+- **Truthfulness**: every answer must quote your sources word for word, and a claim checker refuses skills, employers,
+  degrees, numbers and years the sources do not back. Anything that fails goes back to you as a question. The never-
+  drafted list above applies unchanged; salary is filled only from a figure you saved.
+- **Review**: `apply answers review`, the portal's Answers page (AI answers panel: Accept / Edit / Reject / Accept all
+  shown), or the review window's own prompt, which lists the unreviewed AI answers before asking for the company and job
+  ID. AI answers are outlined in the run's screenshots and marked "AI answer, not reviewed yet" in the run report. An
+  answer edited after the form was filled needs `apply resume <appId>` to refill before submitting.
+- **Claude API**: `claude-opus-5-5`, adaptive thinking with effort `high` for setup and `medium` for live answers
+  (`llm.setupEffort`, `llm.liveEffort`), structured outputs validated with zod, prompt caching on your sources, and the
+  server-side refusal fallback. Credentials: `ant auth login`, `ANTHROPIC_API_KEY`, or an API key saved in the macOS
+  Keychain under the service `job-applier.anthropic-api-key` (account `job-applier`). Budgets: `llm.maxSetupCostUsd`
+  (default 5) per setup and `llm.maxApplicationCostUsd` (default 1) per application. Each call's token counts and cost
+  are appended to `llm-usage.jsonl` (0600) with no application ID, question, answer or name.
+- Provenance (`source: "ai"`, reviewed or not, model, date, verified quotes) is kept in `answer-sources.json`; company
+  answers in `profiles/<role>/company-answers.json`. An opt-in smoke test calls the real API:
+  `JOB_APPLIER_LIVE_LLM=1 npx vitest run test/integration/llm-live.test.ts`.
+
 ## Authoring fixtures
 
 Driver fixtures are built from rendered pages, because Workday and Ashby forms do not exist in the server's HTML.

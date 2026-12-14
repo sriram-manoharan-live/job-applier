@@ -44,6 +44,8 @@ export interface FieldStatus {
   /** The page's own label for the field, for the review summary. Never a value. */
   label?: string;
   status: 'filled' | 'mismatch' | 'skipped';
+  /** Filled with an AI answer the candidate has not reviewed yet (R56): highlighted in the report. */
+  ai?: true;
   /** Why a field was skipped or mismatched. Never contains the field value. */
   reason?: string;
 }

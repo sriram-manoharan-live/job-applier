@@ -17,6 +17,8 @@ interface Session extends Lifecycle {
   csrf: string;
   mode: string;
   dryRun: boolean;
+  /** R56: live AI answers are on in config.json. */
+  liveAnswers?: boolean;
 }
 
 interface Detail {
@@ -379,7 +381,7 @@ async function start(): Promise<void> {
   editor = profileEditor(ui.profile, { onDummy: (dummy: boolean) => { dummyProfile = dummy; showBanner(); }, onSaved: () => void loadApplications() });
   bank = answersBank(ui.answers, { onOpen: (appId: string) => { location.hash = routeHref({ view: 'detail', appId }); } });
   // A run started from the Apply page is followed like any job; the board then shows the new application.
-  applier = applyPage(ui.apply, { dryRun: session.dryRun, onStarted: () => void followJob(ui.jobStatus).then(loadApplications) });
+  applier = applyPage(ui.apply, { dryRun: session.dryRun, liveAnswers: session.liveAnswers === true, onStarted: () => void followJob(ui.jobStatus).then(loadApplications) });
   showBanner();
   void followJob(ui.jobStatus); // a job started before this page was opened
   applications = loaded.applications;

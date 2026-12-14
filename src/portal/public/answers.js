@@ -1,5 +1,6 @@
 // The answers bank: saved answers by normalized question key, with search, edit (and rename), delete, and the
 // applications that asked each question.
+import { aiReviewPanel } from './ai-review.js';
 import { el, request, rolePicker, say, withRole } from './api.js';
 
 const display = (value) => Array.isArray(value) ? value.join(', ') : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value;
@@ -37,7 +38,8 @@ export function answersBank(root, hooks) {
   const newKey = el('input', { id: 'new-answer-key', type: 'text', placeholder: 'Question', 'aria-label': 'New question', autocomplete: 'off' });
   const newValue = el('input', { id: 'new-answer-value', type: 'text', placeholder: 'Answer', 'aria-label': 'New answer', autocomplete: 'off' });
   const add = el('form', { id: 'add-answer', class: 'inline' }, newKey, newValue, el('button', { type: 'submit', text: 'Add answer' }));
-  root.replaceChildren(picker.node, search, add, status, list);
+  const ai = aiReviewPanel({ role: () => picker.value });
+  root.replaceChildren(picker.node, ai.node, search, add, status, list);
   /** The request body with the chosen role, when role profiles are in use. */
   const withPicked = (body) => ({ ...body, ...(picker.value && { role: picker.value }) });
 
@@ -117,6 +119,7 @@ export function answersBank(root, hooks) {
       ({ answers, usedBy, scopes = {} } = bank);
       approved = bank['ai-draft-approved'] ?? [];
       render();
+      await ai.load();
     } catch (error) {
       say(status, error.message, true);
     }

@@ -112,7 +112,9 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
     if (method === 'GET' && pathname === '/api/session') {
       log.route = pathname;
       // The lifecycle too: the page lays out its columns and offers only the moves the tracker allows.
-      sendJson(response, 200, { csrf, mode, dryRun: mode === 'dry-run', statuses: STATUSES, transitions: TRANSITIONS });
+      // R56: whether live AI answers are on in config.json, the Apply page's default; an unreadable config means off.
+      const liveAnswers = await loadConfig(home.root).then((config) => config.llm.liveAnswers, () => false);
+      sendJson(response, 200, { csrf, mode, dryRun: mode === 'dry-run', liveAnswers, statuses: STATUSES, transitions: TRANSITIONS });
       return;
     }
     const asset = method === 'GET' ? await readAsset(pathname) : undefined;

@@ -4,6 +4,7 @@ import type { DraftInput, DraftOutput, LlmProvider } from '../../src/llm/provide
 export const resumeOnly = {
   kind: 'anthropic' as const,
   draftAnswer: async (): Promise<DraftOutput> => { throw new Error('drafting is not used in this test'); },
+  structured: async (): Promise<never> => { throw new Error('structured answers are not used in this test'); },
 };
 
 /** What a fake model answers for one question: by the question's label, or a function of the whole request. */
@@ -24,6 +25,7 @@ export function fakeDrafter(answers: FakeAnswer, options: { kind?: LlmProvider['
     kind: options.kind ?? 'anthropic',
     calls,
     extractResume: async () => { throw new Error('resume import is not used in this test'); },
+    structured: async () => { throw new Error('structured answers are not used in this test'); },
     async draftAnswer(input) {
       calls.push(input);
       const failure = options.fail?.(input);

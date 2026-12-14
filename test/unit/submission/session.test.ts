@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -11,6 +11,9 @@ import { ApplicationStore } from '../../../src/state/index.ts';
 import { attemptSubmit, promptSubmit, type LiveSession } from '../../../src/submission/session.ts';
 import type { AtsDriver, RunContext, SubmitContext, SubmitResult } from '../../../src/types.ts';
 import { appId, target } from './support.ts';
+import { markAiAnswer, markReviewed, valueHash } from '../../../src/draft/provenance.ts';
+import { fileSource } from '../../../src/profile/source.ts';
+import { syntheticProfile } from '../profile/fixture.ts';
 
 const sessionId = '33333333-3333-4333-8333-333333333333';
 const right = { company: 'Acme-Corp', jobId: '4012' };
@@ -339,3 +342,72 @@ describe('promptSubmit', () => {
     expect(await audit()).toEqual([]);
   });
 });
+
+describe('[R56] AI answers in the review window', () => {
+  const LABEL = 'Which languages do you use?';
+  async function withAiAnswer() {
+    const file = path.join(home.root, 'profile.json');
+    await writeFile(file, JSON.stringify(syntheticProfile({ answers: { 'which languages do you use': 'Go' } })), { mode: 0o600 });
+    await markAiAnswer(home, 'profile', 'which languages do you use', {
+      at: '2026-12-09T10:00:00.000Z', model: 'claude-opus-5-5', via: 'live', sources: [{ kind: 'profile', quote: 'skills: Go' }],
+      question: { label: LABEL, type: 'text' }, valueHash: valueHash('Go'),
+    });
+    await store.update(appId, { aiAnswers: [{ key: 'which languages do you use', scope: 'profile', recordKey: 'which languages do you use' }] });
+    return fileSource(file);
+  }
+
+  it('refuses a submit while an AI answer it used is unreviewed, then allows it once accepted', async () => {
+    const source = await withAiAnswer();
+    const { live } = liveWith(async () => ({ kind: 'submitted' }), {}, { source });
+    expect(await attemptSubmit(live, right, noAnswer)).toMatchObject({ kind: 'blocked', message: expect.stringContaining(`not reviewed yet`) });
+    await markReviewed(home, 'profile', 'which languages do you use', new Date('2026-12-09T11:40:00.000Z'));
+    expect(await attemptSubmit(live, right, noAnswer)).toMatchObject({ kind: 'review', step: 'submitted' });
+  });
+
+  it('lists the unreviewed answers first, for accept or edit, then asks for the confirmation', async () => {
+    const source = await withAiAnswer();
+    const input = new PassThrough();
+    const output = { write: vi.fn() };
+    const { live } = liveWith(async () => ({ kind: 'submitted' }), {}, { source });
+    const done = promptSubmit(live, { input, output, isTTY: true }, new Promise(() => undefined));
+    input.write('a\nAcme-Corp\n4012\n');
+    await done;
+    const shown = output.write.mock.calls.map(([text]) => text as string).join('');
+    expect(shown).toContain('1 AI answer(s) you have not reviewed');
+    expect(shown).toContain(LABEL);
+    expect(shown).not.toContain('[r]eject');
+    expect(shown).toContain('Submitted.');
+  });
+
+  it('says to refill after an edit, and the gate then waits for the refill', async () => {
+    const source = await withAiAnswer();
+    const input = new PassThrough();
+    const output = { write: vi.fn() };
+    const { live } = liveWith(async () => ({ kind: 'submitted' }), {}, { source, now: () => new Date('2026-12-09T11:59:00.000Z') });
+    const done = promptSubmit(live, { input, output, isTTY: true }, new Promise(() => undefined));
+    input.write('e\nGo and TypeScript\nAcme-Corp\n4012\n');
+    input.end();
+    await done;
+    const shown = output.write.mock.calls.map(([text]) => text as string).join('');
+    expect(shown).toContain('apply resume <appId>` to refill');
+    expect(shown).toContain('edited after this form was filled');
+  });
+
+  it('asks nothing extra without a source or without AI answers', async () => {
+    await withAiAnswer();
+    const input = new PassThrough();
+    const output = { write: vi.fn() };
+    const { live } = liveWith(async () => ({ kind: 'submitted' }));
+    const done = promptSubmit(live, { input, output, isTTY: true }, new Promise(() => undefined));
+    input.end();
+    await done;
+    expect(output.write.mock.calls.map(([text]) => text as string).join('')).not.toContain('AI answer(s) you have not reviewed');
+    await store.update(appId, { aiAnswers: [] });
+    const { live: plain } = liveWith(async () => ({ kind: 'submitted' }), {}, { source: fileSource(path.join(home.root, 'profile.json')) });
+    const quiet = new PassThrough();
+    const done2 = promptSubmit(plain, { input: quiet, output, isTTY: true }, new Promise(() => undefined));
+    quiet.end();
+    await done2;
+  });
+});
+

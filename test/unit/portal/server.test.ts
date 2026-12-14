@@ -124,7 +124,7 @@ describe('the portal server', () => {
     expect(page.body.toString()).toContain('<script type="module" src="/app.ts">');
     expect((await call(session, 'GET', '/app.ts')).headers['content-type']).toBe('text/javascript; charset=utf-8');
     expect((await call(session, 'GET', '/api/session')).json()).toEqual({
-      csrf: session.csrf, mode: 'dry-run', dryRun: true, statuses: [...STATUSES], transitions: TRANSITIONS,
+      csrf: session.csrf, mode: 'dry-run', dryRun: true, liveAnswers: false, statuses: [...STATUSES], transitions: TRANSITIONS,
     });
   });
 

@@ -42,6 +42,14 @@ const llmSchema = z.object({
   effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('high'),
   /** `apply draft` (R46): the most one batch of drafted answers may cost, in US dollars. */
   maxDraftCostUsd: z.number().min(0).max(100).default(2),
+  /** R56: answer unknown questions with the model during a run, save them to the role and reuse them. */
+  liveAnswers: z.boolean().default(false),
+  /** R56: the most one setup wizard run may cost, and the most live answers may cost per application, in US dollars. */
+  maxSetupCostUsd: z.number().min(0).max(100).default(5),
+  maxApplicationCostUsd: z.number().min(0).max(100).default(1),
+  /** R56: thinking effort for the setup wizard (thorough) and for live answers (quicker). */
+  setupEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('high'),
+  liveEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
   /** US dollars per million tokens, for a model the built-in table does not list or whose price changed. */
   pricing: z.strictObject({
     input: z.number().min(0), output: z.number().min(0), cacheRead: z.number().min(0), cacheWrite: z.number().min(0),
@@ -103,4 +111,9 @@ export async function saveMailProvider(home: string, provider: MailConfig['provi
 /** Set `defaultRole`, keeping every other key. */
 export async function saveDefaultRole(home: string, role: string): Promise<void> {
   await updateConfig(home, (raw) => ({ ...raw, defaultRole: role }));
+}
+
+/** Turn live AI answers (R56) on or off, keeping every other key. */
+export async function saveLiveAnswers(home: string, on: boolean): Promise<void> {
+  await updateConfig(home, (raw) => ({ ...raw, llm: { ...raw['llm'] as Record<string, unknown> | undefined, liveAnswers: on } }));
 }

@@ -49,6 +49,34 @@ export interface DraftOutput {
   usage?: LlmUsage;
 }
 
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** Something that validates the model's output: a zod schema. Its JSON Schema is what the model must answer in. */
+export interface OutputSchema<T> {
+  safeParse(value: unknown): { success: true; data: T } | { success: false };
+}
+
+/**
+ * One structured call (R56): fixed instructions, the candidate's own sources (cached across the calls of a setup or an
+ * application), optionally the resume as a PDF, then the prompt (which holds any untrusted text, delimited).
+ */
+export interface StructuredInput<T> {
+  instructions: string;
+  context: string;
+  /** The resume file, for a provider that can read a PDF; a provider that cannot relies on its text in `context`. */
+  pdf?: Buffer;
+  prompt: string;
+  schema: OutputSchema<T> & object;
+  effort: Effort;
+  maxTokens: number;
+}
+
+export interface StructuredOutput<T> {
+  /** Validated against the schema. */
+  output: T;
+  usage?: LlmUsage;
+}
+
 export interface LlmProvider {
   /** Shown to the candidate before anything is sent. */
   readonly label: string;
@@ -58,4 +86,6 @@ export interface LlmProvider {
   extractResume(input: ExtractInput): Promise<unknown>;
   /** One drafted answer, not yet validated. */
   draftAnswer(input: DraftInput): Promise<DraftOutput>;
+  /** One schema-validated answer (setup wizard, live answers). Throws `LlmError` on refusal, truncation or bad output. */
+  structured<T>(input: StructuredInput<T>): Promise<StructuredOutput<T>>;
 }

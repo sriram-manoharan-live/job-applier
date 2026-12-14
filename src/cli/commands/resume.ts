@@ -1,6 +1,6 @@
 import { readAnswersFile, type Answer } from '../../engine/answers.ts';
 import type { EngineDeps } from '../../engine/run.ts';
-import { ensureHome, resolveHomeRoot, type HomePaths } from '../../home/layout.ts';
+import { ensureHome, homePaths, resolveHomeRoot, type HomePaths } from '../../home/layout.ts';
 import { AnswerError } from '../../engine/answers.ts';
 import {
   applicationProfileFingerprint, loadFromSource, normalizeQuestionKey, saveAnswer,
@@ -8,16 +8,23 @@ import {
 import { ApplicationStore, resumePoint, type ApplicationState } from '../../state/index.ts';
 import { createLineAsker, promptAnswers } from '../prompt.ts';
 import { draftFlow, summarize, type DraftCommandDeps } from './draft.ts';
+import type { LiveAnswerer } from '../../ai/live.ts';
+import { liveAnswererFor, withoutLive, type LiveCommandDeps } from './live.ts';
 import type { CommandContext, CommandHandler, CommandOutcome } from './types.ts';
 
 const unanswered = 'Answer these questions to continue: run `apply resume <appId>` on a terminal, ' +
   'or pass --answers <file.json> mapping each question key to its answer.';
 
-async function resume(context: CommandContext, deps: Partial<EngineDeps>, draftDeps: DraftCommandDeps): Promise<CommandOutcome> {
+async function resume(context: CommandContext, deps: Partial<EngineDeps>, draftDeps: DraftCommandDeps, liveDeps: LiveCommandDeps): Promise<CommandOutcome> {
   const appId = context.args[0]!;
   let answers: Answer[];
+  let live: LiveAnswerer | undefined;
   try {
-    const collected = await collectAnswers(context, deps, draftDeps, appId);
+    // R56: with live answers on (and no answers given), the run asks the model first; the candidate gets the rest.
+    if (context.options['answers'] === undefined && context.options['draft'] !== true) {
+      live = await liveAnswererFor(context, await (deps.home ?? (async () => homePaths(resolveHomeRoot())))(), liveDeps);
+    }
+    const collected = live ? await checkResumable(context, deps, appId) : await collectAnswers(context, deps, draftDeps, appId);
     // An outcome ends the command before the run.
     if (!Array.isArray(collected)) return collected;
     answers = collected;
@@ -33,7 +40,7 @@ async function resume(context: CommandContext, deps: Partial<EngineDeps>, draftD
   const profile = answers.length ? await loadFromSource(context.profileSource) : context.profile;
   // Loaded on demand: the engine brings in Playwright, which no other command should pay for.
   const { run } = await import('../../engine/run.ts');
-  return run(appId, {
+  const outcome = await run(appId, {
     until: 'review',
     resume: true,
     role: context.role,
@@ -41,7 +48,21 @@ async function resume(context: CommandContext, deps: Partial<EngineDeps>, draftD
     headless: context.options['headless'] === true,
     profile,
     io: context.io,
+    source: context.profileSource,
+    ...(live && { live }),
   }, deps);
+  // What the model could not answer is asked on the terminal, then the run goes on.
+  if (live && outcome.kind === 'needs-input' && context.io.isTTY) return resume(withoutLive(context), deps, draftDeps, liveDeps);
+  return outcome;
+}
+
+/** Live answering collects nothing first; it only refuses an application that cannot be resumed. */
+async function checkResumable(context: CommandContext, deps: Partial<EngineDeps>, appId: string): Promise<Answer[] | CommandOutcome> {
+  const home = await (deps.home ?? (() => ensureHome(resolveHomeRoot())))();
+  const state = await new ApplicationStore(home).load(appId);
+  if (!state) return { kind: 'error', step: 'resume', message: 'No stored application has that ID' };
+  resumePoint(state, await (deps.fingerprint ?? applicationProfileFingerprint)(context.profile), context.mode);
+  return [];
 }
 
 /** The answers to save before the run, or the outcome that stops the command short of it. */
@@ -98,8 +119,8 @@ async function withDrafts(
   }
 }
 
-export function createResumeCommand(deps: Partial<EngineDeps> = {}, draftDeps: DraftCommandDeps = {}): CommandHandler {
-  return (context) => resume(context, deps, draftDeps);
+export function createResumeCommand(deps: Partial<EngineDeps> = {}, draftDeps: DraftCommandDeps = {}, liveDeps: LiveCommandDeps = {}): CommandHandler {
+  return (context) => resume(context, deps, draftDeps, liveDeps);
 }
 
 export const resumeCommand = createResumeCommand();

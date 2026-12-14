@@ -1,5 +1,7 @@
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { acceptAll, decideAiAnswer, listAiAnswers, REVIEW_ACTIONS, ReviewError, type ReviewAction } from '../ai/review.ts';
+import { decideProfileDraft, readProfileDraft } from '../ai/setup.ts';
 import { loadConfig } from '../config/config.ts';
 import {
   AI_DRAFT_APPROVED, approvedKeys, clearApproved, currentDrafts, decideDraft, DRAFT_ACTIONS, DraftDecisionError, DraftStoreError,
@@ -461,7 +463,9 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       const url = jobUrl(request['url']);
       const role = layered ? await requestedRole(request['role']) : undefined;
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
-      const args = [url, '--json', ...profileArgs(role), ...context.runArgs];
+      // R56: the Apply page's "Answer unknown questions with AI" box; absent, config.json decides.
+      const ai = request['ai'] === true ? ['--ai'] : request['ai'] === false ? ['--no-ai'] : [];
+      const args = [url, '--json', ...profileArgs(role), ...ai, ...context.runArgs];
       return { status: 202, json: { job: runner.start(null, args, undefined, 'apply') } };
     }],
     ['GET', '/api/profile', async ({ query }) => {
@@ -625,6 +629,57 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       }
       const answers = Object.fromEntries(bank);
       return editAnswers(() => answers, await answersRole(request['role']));
+    }],
+    // R56: the AI answers saved to a role (the setup wizard's and live ones), for the candidate's bulk review.
+    ['GET', '/api/ai-answers', async ({ query }) => {
+      const role = await answersRole(query.get('role'));
+      const chosen = sourceFor(role);
+      // A role whose profile does not validate is the candidate's to fix, as on the answers list itself.
+      const items = await validated(() => listAiAnswers(context.home, chosen));
+      const profileDraft = chosen.kind === 'role' ? await readProfileDraft(chosen) ?? null : null;
+      return { json: { ...(role !== undefined && { role }), items, profileDraft } };
+    }],
+    ['POST', '/api/ai-answers/decide', async ({ body }) => {
+      const request = asObject(await body());
+      const chosen = sourceFor(await answersRole(request['role']));
+      const { scope, key, action } = request;
+      if (typeof scope !== 'string' || typeof key !== 'string' || !REVIEW_ACTIONS.includes(action as ReviewAction)) {
+        throw new HttpError(400, 'Name the answer and accept, edit or reject');
+      }
+      return serial(async () => {
+        try {
+          await validated(() => decideAiAnswer({ home: context.home, source: chosen, scope, key, action: action as ReviewAction, value: request['value'] }));
+        } catch (error) {
+          if (error instanceof ReviewError) throw new HttpError(error.message.startsWith('No AI answer') ? 404 : 400, error.message);
+          throw error;
+        }
+        answered.clear();
+        return { json: { items: await listAiAnswers(context.home, chosen) } };
+      });
+    }],
+    ['POST', '/api/ai-answers/accept-all', async ({ body }) => {
+      const chosen = sourceFor(await answersRole(asObject(await body())['role']));
+      return serial(async () => {
+        const accepted = await acceptAll(context.home, chosen);
+        return { json: { accepted, items: await listAiAnswers(context.home, chosen) } };
+      });
+    }],
+    ['POST', '/api/ai-answers/profile', async ({ body }) => {
+      const request = asObject(await body());
+      const role = await requestedRole(request['role']);
+      const action = request['action'];
+      if (action !== 'accept' && action !== 'reject') throw new HttpError(400, 'Accept or reject the drafted profile');
+      const edits = request['edits'] === undefined ? {} : asObject(request['edits']);
+      const chosen = { kind: 'role' as const, home: home!, role };
+      const given: Parameters<typeof decideProfileDraft>[2] = {};
+      if (typeof edits['headline'] === 'string') given.headline = edits['headline'].slice(0, 200);
+      if (typeof edits['summary'] === 'string') given.summary = edits['summary'].slice(0, 2000);
+      if (Array.isArray(edits['skills']) && edits['skills'].every((skill) => typeof skill === 'string')) given.skills = (edits['skills'] as string[]).slice(0, 100);
+      return serial(async () => {
+        if (!await readProfileDraft(chosen)) throw new HttpError(404, 'No drafted role profile is waiting');
+        await validated(() => decideProfileDraft(chosen, action, given));
+        return { json: { profileDraft: null } };
+      });
     }],
   ];
   return routes.map(([method, pattern, handler]) => ({ method, pattern, handler }));

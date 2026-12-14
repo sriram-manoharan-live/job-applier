@@ -1,6 +1,10 @@
 import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { LlmError, type DraftInput, type DraftOutput, type ExtractInput, type LlmProvider } from './provider.ts';
+import { z } from 'zod';
+import {
+  LlmError, type DraftInput, type DraftOutput, type ExtractInput, type LlmProvider, type LlmUsage, type StructuredInput,
+  type StructuredOutput,
+} from './provider.ts';
 
 export interface RunResult { stdout: string; code: number | null; missing?: boolean; timedOut?: boolean }
 
@@ -55,25 +59,31 @@ export function createClaudeCodeProvider({ model, run = spawnClaude('claude') }:
     return reply;
   }
 
+  const usageOf = (usage: Reply['usage']): { usage?: LlmUsage } => usage ? {
+    usage: {
+      input: usage.input_tokens ?? 0, output: usage.output_tokens ?? 0,
+      cacheRead: usage.cache_read_input_tokens ?? 0, cacheWrite: usage.cache_creation_input_tokens ?? 0,
+    },
+  } : {};
+
   return {
     label: `Claude Code (${model})`,
     kind: 'claude-code',
+    async structured<T>({ instructions, context, prompt, schema }: StructuredInput<T>): Promise<StructuredOutput<T>> {
+      // It cannot read the PDF: the resume's text is already among the sources in `context`.
+      const jsonSchema = z.toJSONSchema(schema as unknown as z.ZodType, { target: 'draft-7' }) as Record<string, unknown>;
+      const reply = await call(['--system-prompt', instructions], `${context}\n\n${prompt}\n`, jsonSchema);
+      const parsed = schema.safeParse(reply.structured_output);
+      if (!parsed.success) throw new LlmError('bad-output');
+      return { output: parsed.data, ...usageOf(reply.usage) };
+    },
     async extractResume({ text, jsonSchema, instructions }: ExtractInput): Promise<unknown> {
       return (await call([], `${instructions}\n\n<resume>\n${text}\n</resume>\n`, jsonSchema)).structured_output;
     },
     async draftAnswer({ instructions, context, question, jsonSchema }: DraftInput): Promise<DraftOutput> {
       // The fixed instructions replace Claude Code's own system prompt; the candidate's sources and the question go on stdin.
       const reply = await call(['--system-prompt', instructions], `${context}\n\n${question}\n`, jsonSchema);
-      const usage = reply.usage;
-      return {
-        output: reply.structured_output,
-        ...(usage && {
-          usage: {
-            input: usage.input_tokens ?? 0, output: usage.output_tokens ?? 0,
-            cacheRead: usage.cache_read_input_tokens ?? 0, cacheWrite: usage.cache_creation_input_tokens ?? 0,
-          },
-        }),
-      };
+      return { output: reply.structured_output, ...usageOf(reply.usage) };
     },
   };
 }
