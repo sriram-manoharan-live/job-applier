@@ -121,6 +121,28 @@ describe('[R47] waiting for the page to answer Next', () => {
     expect(await waitForChange(broken.read, snapshot(), broken.options)).toEqual({ kind: 'same' });
   });
 
+  it('gives a change of address alone the grace window for the content to follow', async () => {
+    const moved = snapshot({ url: 'https://jobs.example/apply#/2' });
+    const after = snapshot({ url: 'https://jobs.example/apply#/2', heading: 'Experience' });
+    const lagging = page(moved, moved, after);
+    expect(await waitForChange(lagging.read, snapshot(), { ...lagging.options, addressOnlyGraceMs: 500 })).toEqual({ kind: 'changed', after });
+    expect(lagging.reads()).toBe(3);
+  });
+
+  it('takes an address change that the content never follows as a change once the grace is over', async () => {
+    const moved = snapshot({ url: 'https://jobs.example/apply#/2' });
+    const still = page(moved);
+    expect(await waitForChange(still.read, snapshot(), { ...still.options, addressOnlyGraceMs: 300 })).toEqual({ kind: 'changed', after: moved });
+    const short = page(moved);
+    expect(await waitForChange(short.read, snapshot(), { ...short.options, timeoutMs: 200, addressOnlyGraceMs: 5_000 })).toEqual({ kind: 'changed', after: moved });
+  });
+
+  it('restarts the grace when the address change is undone', async () => {
+    const moved = snapshot({ url: 'https://jobs.example/apply#/2' });
+    const fake = page(moved, snapshot(), moved);
+    expect(await waitForChange(fake.read, snapshot(), { ...fake.options, addressOnlyGraceMs: 150 })).toEqual({ kind: 'changed', after: moved });
+  });
+
   it('waits in real time by default', async () => {
     const after = snapshot({ heading: 'Next page' });
     let reads = 0;

@@ -67,7 +67,9 @@
     }
     document.getElementById('next').addEventListener('click', () => { location.hash = `#/${current() + 1}`; });
     document.getElementById('back').addEventListener('click', () => { location.hash = `#/${current() - 1}`; });
-    window.addEventListener('hashchange', render);
+    // `?lag=<ms>` redraws that long after the address changed, as a slow single-page app does.
+    const lag = Number(query.get('lag')) || 0;
+    window.addEventListener('hashchange', () => (lag ? setTimeout(render, lag) : render()));
     window.__fixture.model = model;
     render();
   </script>

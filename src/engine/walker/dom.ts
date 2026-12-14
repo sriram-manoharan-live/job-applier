@@ -45,6 +45,8 @@ export interface DomAdapterOptions {
   timeoutMs?: number;
   /** How long to wait for the network to go quiet after a page changed (best effort). */
   idleMs?: number;
+  /** How long a change of address alone waits for the page's content to follow (a hash route redraws a task later). */
+  addressOnlyGraceMs?: number;
   /** A driver's own button names (R48). */
   buttons?: ButtonRules;
   /** Selectors that show the review page, beside the walker's own markers (R48). */
@@ -56,7 +58,7 @@ export interface DomAdapterOptions {
  * errors) in one script, classifies its buttons, and clicks only through the guard (R15).
  */
 export function domAdapter({
-  root, guard, fill, timeoutMs = 15_000, idleMs = 2_000, buttons: rules, review = [],
+  root, guard, fill, timeoutMs = 15_000, idleMs = 2_000, addressOnlyGraceMs = 1_500, buttons: rules, review = [],
 }: DomAdapterOptions): PageAdapter<DomPage> {
   const pollMs = 100;
   const read = (markStale = false) => readPage(root, markStale);
@@ -88,7 +90,7 @@ export function domAdapter({
       }
       throw error;
     }
-    const answer = await waitForChange(() => read(), before, { timeoutMs });
+    const answer = await waitForChange(() => read(), before, { timeoutMs, addressOnlyGraceMs });
     if (answer.kind === 'changed') await Promise.allSettled([root.waitForLoadState('networkidle', { timeout: idleMs })]);
     return answer;
   }

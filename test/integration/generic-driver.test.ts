@@ -232,6 +232,15 @@ describe('[R48] through the engine', { timeout: 180_000 }, () => {
     expect(posts()).toEqual([]);
   });
 
+  it('waits for the content of a hash-routed page that redraws after its address changed', async () => {
+    // The address moves at once and the page redraws 600 ms later: the walk must not read the old page as the new one.
+    const outcome = await apply('/unfamiliar/multi.html?lag=600');
+    expect(outcome).toMatchObject({ kind: 'review', step: 'review' });
+    expect(await shots()).toEqual([
+      '01-1-quillfeather-robotics-about-you.png', '02-2-quillfeather-robotics-eligibility.png', '03-3-quillfeather-robotics-motivation.png', '04-review.png',
+    ]);
+  });
+
   it('stops at an account wall, before the driver types anything', async () => {
     // The engine's own sign-in check sees this wall first; the driver's is the mid-flow one.
     expect(await apply('/unfamiliar/wall.html')).toMatchObject({ kind: 'blocked', step: 'open', blocked: { reason: 'login-required' } });
