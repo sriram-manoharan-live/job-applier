@@ -10,6 +10,8 @@ export type QuestionMatch =
   | { kind: 'ambiguous'; candidates: string[] };
 
 export function getProfileValue(profile: Profile, path: string): unknown {
+  // A single "Full name" box (Lever): the one derived value, so a spec can map it.
+  if (path === 'person.fullName') return `${profile.person.firstName} ${profile.person.lastName}`.trim();
   let value: unknown = profile;
   for (const part of path.split('.')) {
     if (typeof value !== 'object' || value === null || !Object.hasOwn(value, part)) return undefined;

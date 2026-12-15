@@ -10,6 +10,7 @@
     ashby: '.ashby-application-form-submit-button',
     jobvite: '#jv-application button[type=submit]',
     workday: '[data-automation-id="bottom-navigation-next-button"]',
+    lever: 'form#application-form #btn-submit',
   };
 
   const post = async (path, body) => {

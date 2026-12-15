@@ -1,4 +1,5 @@
 import { greenhouseSpec } from "../drivers/greenhouse/spec.ts";
+import { leverSpec } from "../drivers/lever/spec.ts";
 import { specTarget } from "../drivers/kit/spec.ts";
 import type { KnownTarget } from "../types.ts";
 
@@ -44,6 +45,8 @@ export function parseAtsUrl(input: string | URL): KnownTarget | undefined {
   const path = pathname.replace(/\/$/, "");
   const greenhouse = specTarget(greenhouseSpec, hostname, path);
   if (greenhouse) return greenhouse;
+  const lever = specTarget(leverSpec, hostname, path);
+  if (lever) return lever;
   if (hostname === "jobs.jobvite.com") {
     const match = /^\/([\w-]+)\/job\/([\w-]+)\/apply$/.exec(path);
     if (match) return jobviteTarget(match[1]!, match[2]!);

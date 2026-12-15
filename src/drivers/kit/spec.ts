@@ -30,6 +30,8 @@ export interface AtsSpec {
     readonly labels?: Readonly<Record<string, string>>;
     readonly automationIds?: Readonly<Record<string, string>>;
   };
+  /** Where a question's text is when its control has no label of its own: `label` inside the nearest `container`. */
+  readonly questions?: { readonly container: string; readonly label: string };
   /** Page markers: selectors that show the review page (nothing more to fill, nothing to click). */
   readonly pages?: { readonly review?: readonly string[] };
   /**
@@ -74,6 +76,7 @@ const specSchema = z.object({
     labels: z.record(nonEmpty, profilePath).optional(),
     automationIds: z.record(nonEmpty, profilePath).optional(),
   }).optional(),
+  questions: z.object({ container: selector, label: selector }).optional(),
   pages: z.object({ review: z.array(selector).optional() }).optional(),
   buttons: z.object({
     advance: z.array(nonEmpty).optional(),

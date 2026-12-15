@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Quillfeather Labs - Support Engineer (Lever multi-page fixture)</title>
+  <!-- Lever's own form is one page; this variant splits it across hash-routed pages for the multi-page walker (R47, R49). -->
+  <style>.field { margin: .5em 0; } .error { color: #b00; }</style>
+</head>
+<body>
+<div class="application-page">
+  <p class="step-indicator" id="indicator"></p>
+  <form id="application-form" onsubmit="return false" novalidate>
+    <section id="page"></section>
+    <nav>
+      <button type="button" id="back">Back</button>
+      <button type="button" id="next">Next</button>
+      <button type="button" id="btn-submit" hidden>Submit application</button>
+    </nav>
+  </form>
+</div>
+<script>
+  // Pages: 1 contact, 2 links and questions, 3 review. `?validate=1`: the first Next on page 2 shows a
+  // validation error (the field is not marked required), as a server-side check would.
+  window.__fixture = { clicks: [] };
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    window.__fixture.clicks.push(button.id);
+    if (button.id === 'btn-submit') fetch('/lever/submitted', { method: 'POST', body: button.id });
+  }, true);
+  const query = new URLSearchParams(location.search);
+  const model = {};
+  let rejected = false;
+  const q = (label, name, input = `<input name="${name}" type="text">`) =>
+    `<div class="application-question field"><label><div class="application-label">${label}</div>${input}</label></div>`;
+  const pages = [
+    ['Your details', [
+      q('Full name <span class="required">✱</span>', 'name'),
+      q('Email <span class="required">✱</span>', 'email', '<input name="email" type="email">'),
+      q('Phone <span class="required">✱</span>', 'phone'),
+      q('Current company <span class="required">✱</span>', 'org'),
+    ].join('')],
+    ['Links and questions', [
+      q('LinkedIn URL', 'urls[LinkedIn]'),
+      q('Are you eligible to work in the United States? <span class="required">✱</span>', 'elig',
+        '<select name="elig"><option value="">Choose one</option><option>Yes</option><option>No</option></select>'),
+      q('Referral email', 'refer', '<input name="refer" type="email">'),
+      '<div id="page-error"></div>',
+    ].join('')],
+    ['Review', '<div data-review-summary>Please check your answers, then submit.</div>'],
+  ];
+  const current = () => Math.min(Math.max(Number(location.hash.replace('#/', '')) || 1, 1), pages.length);
+  function render() {
+    const n = current();
+    document.getElementById('indicator').textContent = `Step ${n} of ${pages.length}`;
+    const page = document.getElementById('page');
+    page.innerHTML = `<h2>${pages[n - 1][0]}</h2>${pages[n - 1][1]}`;
+    for (const input of page.querySelectorAll('input, select')) {
+      input.value = model[input.name] ?? '';
+      input.addEventListener('input', () => { model[input.name] = input.value; });
+      input.addEventListener('change', () => { model[input.name] = input.value; });
+    }
+    document.getElementById('next').hidden = n === pages.length;
+    document.getElementById('btn-submit').hidden = n !== pages.length;
+    document.getElementById('back').hidden = n === 1;
+  }
+  document.getElementById('next').addEventListener('click', () => {
+    const n = current();
+    if (n === 2 && query.get('validate') === '1' && !rejected && !model.refer) {
+      rejected = true;
+      document.getElementById('page-error').innerHTML = '<p role="alert" class="error">Referral email is required before you can continue.</p>';
+      return;
+    }
+    location.hash = `#/${n + 1}`;
+  });
+  document.getElementById('back').addEventListener('click', () => { location.hash = `#/${current() - 1}`; });
+  window.addEventListener('hashchange', render);
+  window.__fixture.model = model;
+  render();
+</script>
+</body>
+</html>

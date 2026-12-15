@@ -16,7 +16,7 @@ import { normalizeQuestionKey } from '../../profile/normalize.ts';
 import type { Profile } from '../../profile/schema.ts';
 import type { PageFill } from '../../engine/walker/walker.ts';
 import type { FieldStatus, PendingQuestion } from '../../types.ts';
-import { fieldAttribute, readFields, wallSignals, type FieldInfo } from './page-scripts/fields.ts';
+import { fieldAttribute, readFields, wallSignals, type FieldInfo, type LabelFrom } from './page-scripts/fields.ts';
 import { specField, type AtsSpec } from './spec.ts';
 
 /** A driver's code for one custom widget: the controls inside `selector` are filled by `fill`. */
@@ -27,6 +27,7 @@ export interface WidgetHook {
 
 export interface KitFillOptions {
   fields?: AtsSpec['fields'];
+  labelFrom?: LabelFrom;
   accountWall?: readonly string[];
   widgets?: readonly WidgetHook[];
   timeoutMs?: number;
@@ -54,7 +55,11 @@ function usable(value: unknown): Found {
 /** What the profile says for a field: the spec's mapping, the answer saved for this label, or one exact match. */
 function valueOf(field: FieldInfo, profile: Profile, fields: AtsSpec['fields'], tables?: MatchTables): Found {
   const mapped = specField({ fields }, field);
-  if (mapped) return usable(getProfileValue(profile, mapped));
+  if (mapped) {
+    // A mapped path the profile leaves empty (no employer yet) is no answer, except the one the candidate saved for this label.
+    const found = usable(getProfileValue(profile, mapped));
+    return found.kind === 'value' ? found : usable(profile.answers[normalizeQuestionKey(field.label)]);
+  }
   const key = normalizeQuestionKey(field.label);
   if (field.kind === 'file') {
     const file = (profile as Profile & { resumePath?: string }).resumePath ?? (profile.resume && path.resolve(profile.resume));
@@ -134,7 +139,7 @@ export async function conservativeFill(
     return { kind: 'stop', steps: [], result: { kind: 'blocked', reason: 'account-required', detail: accountWallDetail } };
   }
   const ctx: FillContext = { guard, step, ...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }) };
-  const fields = await readFields(root);
+  const fields = await readFields(root, options.labelFrom);
   const uses = new Map<string, number>();
   for (const { label } of fields) if (label) uses.set(normalizeQuestionKey(label), (uses.get(normalizeQuestionKey(label)) ?? 0) + 1);
   const statuses: FieldStatus[] = [];

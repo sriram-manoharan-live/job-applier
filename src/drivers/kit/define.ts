@@ -46,7 +46,7 @@ export function specMatches(spec: AtsSpec, url: URL | string): boolean {
 export function kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<DriverHooks, 'widgets' | 'walk'> = {}): AsyncIterable<StepResult> {
   const { fillTimeoutMs, ...timing } = hooks.walk ?? {};
   const options = {
-    fields: spec.fields, accountWall: spec.accountWall, widgets: hooks.widgets,
+    fields: spec.fields, labelFrom: spec.questions, accountWall: spec.accountWall, widgets: hooks.widgets,
     ...(fillTimeoutMs !== undefined && { timeoutMs: fillTimeoutMs }),
   };
   return walkApplication(ctx, (page) => conservativeFill(ctx.frame ?? ctx.page, ctx.guard, ctx.profile as Profile, page.key, options), {

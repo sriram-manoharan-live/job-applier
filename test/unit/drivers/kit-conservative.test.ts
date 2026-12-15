@@ -24,6 +24,16 @@ describe('[R48] planField', () => {
       .toMatchObject({ kind: 'ask' });
   });
 
+  it('[R49] uses the answer saved for a label whose mapped profile value is empty', () => {
+    const fields = { labels: { 'Current company': 'experience.0.company' } };
+    const asked = field({ label: 'Current company', required: true });
+    expect(planField(asked, profile(), { fields })).toMatchObject({ kind: 'ask' });
+    expect(planField(asked, profile({ answers: { 'current company': 'Initech Example' } }), { fields }))
+      .toEqual({ kind: 'fill', value: 'Initech Example' });
+    expect(planField(asked, profile({ experience: [{ title: 'Dev', company: 'Hooli Example', start: '2020-01' }] }), { fields }))
+      .toEqual({ kind: 'fill', value: 'Hooli Example' });
+  });
+
   it('reads yes/no, and leaves values it cannot type blank', () => {
     expect(planField(field({ label: 'Are you authorized to work in the United States?', kind: 'radio' }), profile()))
       .toEqual({ kind: 'fill', value: true });
