@@ -2,7 +2,7 @@ import path from 'node:path';
 import { loadProfile, type LoadedProfile } from './load.ts';
 import { readFile, realpath } from 'node:fs/promises';
 import { writeProfile } from './save.ts';
-import { deepMerge, loadRole, readRoleFiles, splitForRole, writeRoleFiles } from './roles.ts';
+import { deepMerge, inspectRole, loadRole, readRoleFiles, splitForRole, writeRoleFiles, type RoleState } from './roles.ts';
 
 /**
  * Where a run's profile comes from: one file (`--profile <file>`, the layout before roles), or a role profile layered
@@ -17,6 +17,14 @@ export const roleSource = (home: string, role: string): ProfileSource => ({ kind
 
 export function loadFromSource(source: ProfileSource): Promise<LoadedProfile> {
   return source.kind === 'file' ? loadProfile(source.path) : loadRole(source.home, source.role);
+}
+
+/**
+ * The profile as stored, complete or not (first-run onboarding). A role profile may be unfinished; one profile file
+ * (`--profile`, the layout before roles) is loaded as always.
+ */
+export async function inspectSource(source: ProfileSource): Promise<RoleState> {
+  return source.kind === 'file' ? { complete: true, profile: await loadProfile(source.path) } : inspectRole(source.home, source.role);
 }
 
 /** The options a child `apply` needs to use the same profile. */

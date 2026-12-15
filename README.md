@@ -50,6 +50,13 @@ person. If either layer has `"dummy": true`, the whole run is dry-run.
 - `apply portal [--role <role>]`: the **Apply** page takes a job URL and a role (pre-selected to the default) and starts a
   run that stops at review; the board shows and filters applications by role; the profile and answers editors work
   per role and can copy answers between roles.
+- **First run**: `apply portal` starts even with no profile. With no role yet, the Profile page offers "Create your
+  first role" (it becomes the default); with an unfinished profile it lists the missing sections. `apply import resume`,
+  `apply import linkedin` and `apply setup` work on an empty or unfinished profile and propose what your sources say
+  (name, contact, links, education, experience, skills). Work authorization, sponsorship and voluntary (EEO) answers
+  are never imported or guessed: you give them on the Profile page. Until the profile is complete, `apply <url>` and the
+  Apply page refuse, naming the missing paths (never a value). A role without its own `resume.pdf` (nor the base's)
+  uses `~/.job-applier/resume.pdf`, the file `apply import resume` reads.
 - A single `~/.job-applier/profile.json` from before roles is migrated on first use into `base` + the role `default`
   (validated first; the old file is kept as `profile.json.migrated`). `--profile <file>` still runs with one file.
 

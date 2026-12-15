@@ -420,6 +420,18 @@ async function start(): Promise<void> {
   ui.board.addEventListener('keydown', onBoardKey);
   ui.viewerClose.addEventListener('click', () => ui.viewer.close());
   window.addEventListener('hashchange', render);
+  // First run (R55 onboarding): with no role yet, or a profile still missing sections, the Profile page comes first.
+  // A failure here leaves the page as it is: the Profile page reports its own errors.
+  let onboarding: { needsRole: boolean; complete: boolean } | undefined;
+  try {
+    onboarding = await api<{ needsRole: boolean; complete: boolean }>('/api/onboarding');
+  } catch {
+    onboarding = undefined;
+  }
+  if (onboarding && (onboarding.needsRole || !onboarding.complete) && (location.hash === '' || location.hash === '#/')) {
+    location.hash = '#profile';
+    return;
+  }
   render();
 }
 

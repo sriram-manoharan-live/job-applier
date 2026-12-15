@@ -1,10 +1,12 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { decideProfileDraft, planSetup, readProfileDraft, runSetup, type RoleBrief } from '../../ai/setup.ts';
 import { loadConfig, saveLiveAnswers, type LlmSettings } from '../../config/config.ts';
 import { formatUsd } from '../../draft/cost.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../../home/layout.ts';
 import { createProvider, LlmError, type LlmProvider } from '../../llm/index.ts';
+import { missingSections, profileStore } from '../../profile/index.ts';
 import { readRoleFiles } from '../../profile/roles.ts';
+import { defaultResumePath, importResume } from '../../resume/index.ts';
 import { createLineAsker, plain } from '../prompt.ts';
 import type { CommandHandler, CommandOutcome } from './types.ts';
 
@@ -26,6 +28,7 @@ export function createSetupCommand(deps: SetupCommandDeps = {}): CommandHandler 
   return async (context): Promise<CommandOutcome> => {
     const { io, options, profileSource: source } = context;
     if (source.kind !== 'role') return { kind: 'error', step: 'setup', message: 'Setup works on role profiles: drop --profile and pick a role with --role.' };
+    if (context.profileState?.kind === 'no-role') return { kind: 'error', step: 'setup', message: noRoleMessage(source.role) };
     const home = await (deps.home ?? (() => ensureHome(resolveHomeRoot())))();
     const { role } = await readRoleFiles(source.home, source.role);
     const title = typeof options['title'] === 'string' ? options['title'] : String(role['title']);
@@ -41,15 +44,23 @@ export function createSetupCommand(deps: SetupCommandDeps = {}): CommandHandler 
     const config = (await loadConfig(home.root)).llm;
     const settings = { ...config, ...(typeof options['provider'] === 'string' && { provider: options['provider'] as LlmSettings['provider'] }) };
     const provider = (deps.provider ?? ((chosen) => createProvider(chosen)))(settings);
+    // First run (onboarding): the profile is not finished, so the resume also proposes its missing sections.
+    const missing = context.profileState?.kind === 'incomplete' ? missingSections(context.profileState.missing) : [];
+    const resume = defaultResumePath(home);
+    const fromResume = missing.length > 0 && await lstat(resume).then((info) => info.isFile(), () => false);
     const plan = await planSetup({ home, profile: context.profile, brief, provider, model: settings.model, pricing: settings.pricing });
     const billed = provider.kind === 'anthropic';
     io.output.write(`Setting up "${plain(title)}" with ${provider.label} from ${['your profile', plan.sources.resume && 'resume', plan.sources.linkedin && 'LinkedIn export'].filter(Boolean).join(', ')}: `
       + `a role profile and ${plan.questions.length} common answers (${plan.skipped.neverDraft} are yours to answer, ${plan.skipped.answered} already saved). `
       + `About ${plan.estimate.inputTokens.toLocaleString('en-US')} input and ${plan.estimate.outputTokens.toLocaleString('en-US')} output tokens, `
-      + `${billed ? `≈ ${formatUsd(plan.estimate.usd)} (cap ${formatUsd(settings.maxSetupCostUsd)})` : 'billed to your Claude plan'}.\n`);
+      + `${billed ? `≈ ${formatUsd(plan.estimate.usd)} (cap ${formatUsd(settings.maxSetupCostUsd)})` : 'billed to your Claude plan'}.\n`
+      + (missing.length ? `Your profile is not finished (missing: ${missing.join(', ')}). ${fromResume
+        ? 'Your resume is also read once more to propose the missing details; work authorization and voluntary answers stay yours to give.'
+        : 'Import your resume or LinkedIn export to propose the missing details.'}\n` : ''));
     if (billed && plan.estimate.usd > settings.maxSetupCostUsd) {
       return { kind: 'blocked', step: 'setup', message: 'The estimate is over the cap: raise llm.maxSetupCostUsd in config.json to run setup.' };
     }
+    const clock = deps.now && { now: deps.now };
     const asker = io.isTTY ? createLineAsker(io) : undefined;
     /** A yes on the terminal; no terminal, or input that ended, is a no. */
     const yes = async (question: string) => (await asker?.ask(question))?.trim().toLowerCase() === 'y';
@@ -57,11 +68,18 @@ export function createSetupCommand(deps: SetupCommandDeps = {}): CommandHandler 
       if (options['yes'] !== true && !await yes('Send your sources to the model? [y/N]: ')) {
         return { kind: 'blocked', step: 'setup', message: io.isTTY ? 'Nothing was sent.' : 'Nothing was sent: pass --yes to run setup without a terminal.' };
       }
-      const stats = await runSetup({ home, source, profile: context.profile, brief, provider, settings, plan, ...(deps.now && { now: deps.now }) });
+      const proposed = fromResume
+        ? (await importResume({ home, profile: profileStore(source), path: resume, provider, ...clock })).proposal.changes.length
+        : undefined;
+      const stats = await runSetup({ home, source, profile: context.profile, brief, provider, settings, plan, ...clock });
       const lines = [
         `Saved ${stats.answered} AI answer(s) to this role, marked for your review; ${stats.asked} left for you${stats.capReached ? ' (the cost cap stopped setup early)' : ''}.`
         + `${billed ? ` Cost ${formatUsd(stats.usd)}.` : ''}`,
       ];
+      if (proposed !== undefined) {
+        lines.push(`${proposed} profile change(s) proposed from your resume: review them on the Profile page of \`apply portal\` (or \`apply import resume --accept\`).`);
+      }
+      if (missing.length) lines.push(`Still to fill in before you can apply: ${missing.join(', ')} (the Profile page of \`apply portal\`).`);
       const draft = stats.profileDrafted ? await readProfileDraft(source) : undefined;
       if (draft && asker) {
         const shown = [['Headline', draft.headline], ['Summary', draft.summary], ['Skills', draft.skills.join(', ')]].filter(([, text]) => text);
@@ -85,5 +103,10 @@ export function createSetupCommand(deps: SetupCommandDeps = {}): CommandHandler 
     }
   };
 }
+
+/** What setup and import say when the role they would fill does not exist yet: the exact commands. */
+export const noRoleMessage = (role: string): string =>
+  `No role profile "${role}" yet. Create it with \`apply profile create ${role}\` (and make it the default with \`apply profile default ${role}\`), `
+  + 'or open `apply portal` and create your first role there.';
 
 export const setupCommand = createSetupCommand();
