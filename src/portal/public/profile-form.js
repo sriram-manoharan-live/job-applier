@@ -1,7 +1,7 @@
 // The profile editor's form, as data, and the mapping between the form's flat entries and the profile (schema v1).
 // No DOM here: the page renders these sections, and unit tests run the mapping in Node.
 
-/** @typedef {{ name: string, label: string, type?: 'text' | 'email' | 'textarea' | 'checkbox', required?: boolean }} Field */
+/** @typedef {{ name: string, label: string, type?: 'text' | 'email' | 'textarea' | 'checkbox' | 'yesno', required?: boolean }} Field */
 /** @typedef {{ id: string, title: string, fields: Field[], repeat?: 'experience' | 'education', lines?: string }} Section */
 
 /** @type {Section[]} */
@@ -42,8 +42,9 @@ export const SECTIONS = [
   },
   {
     id: 'work-authorization', title: 'Work authorization', fields: [
-      { name: 'workAuthorization.authorizedUS', label: 'Authorized to work in the US', type: 'checkbox' },
-      { name: 'workAuthorization.requiresSponsorship', label: 'Requires visa sponsorship', type: 'checkbox' },
+      // Yes or No, chosen by the candidate: never a default, so an unanswered question stays missing (onboarding).
+      { name: 'workAuthorization.authorizedUS', label: 'Authorized to work in the US', type: 'yesno', required: true },
+      { name: 'workAuthorization.requiresSponsorship', label: 'Requires visa sponsorship', type: 'yesno', required: true },
     ],
   },
   {
@@ -110,6 +111,10 @@ function write(object, dotted, value) {
 }
 
 const asText = (value) => typeof value === 'string' ? value : '';
+/** A yes/no answer as the form's choice: `yes`, `no`, or `` when there is none yet. */
+const asChoice = (value) => value === true ? 'yes' : value === false ? 'no' : '';
+/** The form's entry for a field, by its type. */
+const entryOf = (field, value) => field.type === 'checkbox' ? value === true : field.type === 'yesno' ? asChoice(value) : asText(value);
 const text = (entries, name) => typeof entries[name] === 'string' ? entries[name].trim() : '';
 
 /**
@@ -118,16 +123,12 @@ const text = (entries, name) => typeof entries[name] === 'string' ? entries[name
  */
 export function fromProfile(profile) {
   const entries = {};
-  for (const field of flatFields) {
-    const value = read(profile, field.name);
-    entries[field.name] = field.type === 'checkbox' ? value === true : asText(value);
-  }
+  for (const field of flatFields) entries[field.name] = entryOf(field, read(profile, field.name));
   for (const { repeat, fields } of repeaters) {
     const rows = Array.isArray(profile[repeat]) ? profile[repeat] : [];
     rows.forEach((row, index) => {
       for (const field of fields) {
-        const value = isObject(row) ? row[field.name] : undefined;
-        entries[`${repeat}.${index}.${field.name}`] = field.type === 'checkbox' ? value === true : asText(value);
+        entries[`${repeat}.${index}.${field.name}`] = entryOf(field, isObject(row) ? row[field.name] : undefined);
       }
     });
   }
@@ -172,13 +173,16 @@ export function toProfile(entries, base = {}) {
   // Extra work-authorization answers (other countries, …) are kept; the form owns the two booleans.
   profile.workAuthorization = isObject(profile.workAuthorization) ? profile.workAuthorization : {};
   for (const field of flatFields) {
-    if (field.type === 'checkbox') {
-      write(profile, field.name, entries[field.name] === true);
+    // (The only checkboxes are in repeated rows: `current` of an experience.)
+    if (field.type === 'yesno') {
+      // An unanswered yes/no is left out, so the schema reports it as missing rather than saving a guess.
+      if (entries[field.name] === 'yes' || entries[field.name] === 'no') write(profile, field.name, entries[field.name] === 'yes');
     } else {
       const value = text(entries, field.name);
       if (value) write(profile, field.name, value);
     }
   }
+  if (Object.keys(profile.workAuthorization).length === 0) delete profile.workAuthorization;
   for (const { repeat, fields } of repeaters) profile[repeat] = keptRows(entries, repeat, fields).map(({ row }) => row);
   profile.skills = text(entries, 'skills').split('\n').map((skill) => skill.trim()).filter(Boolean);
   return profile;
@@ -204,4 +208,39 @@ export function issueField(path, entries) {
   if (exact) return name;
   const inside = flatFields.find((field) => field.name.startsWith(`${name}.`));
   return inside ? inside.name : undefined;
+}
+
+/** The required sections as the Profile page names them (first-run onboarding). */
+export const SECTION_TITLES = {
+  person: 'Person (first and last name)',
+  contact: 'Contact (email and phone)',
+  workAuthorization: 'Work authorization',
+  voluntary: 'Voluntary self-identification',
+};
+
+const titles = (sections) => sections.map((section) => SECTION_TITLES[section] ?? section).join(', ');
+
+/**
+ * What the Profile page says about where the profile stands (GET /api/onboarding or /api/profile), or null when there
+ * is nothing to say. Section names only, never a value.
+ * @param {{ needsRole?: boolean, complete: boolean, sections?: string[], issues?: unknown[] }} state
+ */
+export function onboardingNotice(state) {
+  if (state.needsRole) return 'Welcome. Create your first role to start your profile: a role is the kind of job you apply for (you can add more later).';
+  if (state.complete) return null;
+  if (state.issues?.length) return 'Some profile fields are not valid: fix them below and save.';
+  return `Your profile is not finished. Still missing: ${titles(state.sections ?? [])}. `
+    + 'Import your resume or LinkedIn export to fill in what they know, then answer the rest below and save. '
+    + 'Work authorization and voluntary self-identification are yours to answer: they are never imported or guessed.';
+}
+
+/**
+ * Why the Apply page cannot start yet, or null when it can.
+ * @param {{ needsRole?: boolean, complete: boolean, sections?: string[], issues?: unknown[] }} state
+ */
+export function applyBlockReason(state) {
+  if (state.needsRole) return 'Create your first role on the Profile page before applying.';
+  if (state.complete) return null;
+  if (state.issues?.length) return 'Your profile has fields that are not valid: fix them on the Profile page before applying.';
+  return `Finish your profile before applying. Still missing: ${titles(state.sections ?? [])}. Fill them in on the Profile page.`;
 }

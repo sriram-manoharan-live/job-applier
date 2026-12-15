@@ -180,6 +180,18 @@ describe('applyChanges', () => {
     expect(lost.stale).toHaveLength(1);
   });
 
+  it('fills a first-run profile with no person or contact yet, and never work authorization or voluntary answers', () => {
+    const facts: ProfileFacts = { firstName: { value: 'Avery' }, lastName: { value: 'Example' }, email: { value: 'avery@example.test' }, phone: { value: '212-555-0188' }, links: {}, positions: [], education: [], skills: [] };
+    const changes = proposeFromFacts({ title: 'Lead' }, facts);
+    const result = applyChanges({ title: 'Lead' }, changes, all(changes));
+    expect(result.stale).toEqual([]);
+    expect(result.profile).toEqual({
+      title: 'Lead', person: { firstName: 'Avery', lastName: 'Example' }, contact: { email: 'avery@example.test', phone: '212-555-0188' },
+    });
+    expect(changes.map(({ path: at }) => at.split('.')[0])).not.toEqual(expect.arrayContaining(['workAuthorization']));
+    expect(changes.map(({ path: at }) => at.split('.')[0])).not.toEqual(expect.arrayContaining(['voluntary']));
+  });
+
   it('adds to a list a profile lacks, and recognizes an experience already added by hand', () => {
     const changes = proposeProfileDiff({}, empty({ skills: ['Go'], positions: [{ title: 'Dev', company: 'Acme', start: '2020-01' }] }));
     const result = applyChanges({}, changes, all(changes));

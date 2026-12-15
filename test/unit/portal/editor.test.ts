@@ -257,6 +257,17 @@ describe('profile changed since fill', () => {
     expect(((await call(session, 'GET', `/api/applications/${seeded.appId}`)).json() as any).profileChanged).toBe(true);
   });
 
+  it('reads the current profile once for a list of several open applications filled from it', async () => {
+    const { session } = await open();
+    const other = await seeded.store.create({
+      target: { ats: 'greenhouse', jobId: '43', boardToken: 'acme', applyUrl: 'https://boards.jobhost.test/acme/jobs/43' },
+      mode: 'dry-run', profileFingerprint: `p2:${'1'.repeat(64)}`, currentStep: 'start',
+    });
+    await new Tracker(seeded.home).upsert((await seeded.store.load(other.appId))!);
+    const listed = ((await call(session, 'GET', '/api/applications')).json() as any).applications;
+    expect(listed.map(({ profileChanged }: { profileChanged: boolean }) => profileChanged)).toEqual([true, true]);
+  });
+
   it('never flags a submitted application, nor any when the résumé cannot be read', async () => {
     const { session } = await open();
     await new Tracker(seeded.home).mark(seeded.appId, 'submitted', { source: 'cli' });
