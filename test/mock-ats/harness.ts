@@ -29,7 +29,11 @@ import { syntheticProfile } from '../unit/profile/fixture.ts';
 import type { MockAts, MockAtsServer } from './server.ts';
 
 /** Where each flow starts on the mock, and the posting it stands for. */
-export const flows: Record<MockAts, { path: string; target: Omit<AtsTarget, 'applyUrl'>; profile?: Record<string, unknown> }> = {
+export const flows: Record<MockAts, {
+  path: string; target: Omit<AtsTarget, 'applyUrl'>; profile?: Record<string, unknown>;
+  /** The candidate's own steps in the review window before `apply submit` (an e-signature). */
+  candidate?: (page: Page) => Promise<void>;
+}> = {
   greenhouse: { path: '/job/1001/greenhouse/hosted.html', target: { ats: 'greenhouse', boardToken: 'mockco', jobId: '1001' } },
   ashby: { path: '/job/a1b2c3/ashby/application.html', target: { ats: 'ashby', boardToken: 'mockco', jobId: 'a1b2c3' } },
   jobvite: {
@@ -42,7 +46,20 @@ export const flows: Record<MockAts, { path: string; target: Omit<AtsTarget, 'app
     path: '/job/R1001/workday/apply.html?step=account&verify=1',
     target: { ats: 'workday', tenant: 'mockco', jobId: 'R1001' },
   },
+  icims: {
+    // A new candidate: the first run creates the account (code by mail); the resumed run signs in with it.
+    path: '/job/I1001/icims/apply.html?new=1',
+    target: { ats: 'icims', tenant: 'mockco', jobId: 'I1001' },
+    // R49: the e-signature is the candidate's, typed by them in the window.
+    async candidate(page) {
+      await page.locator('#esignature').fill('Mockingbird Quillfeather');
+      await page.locator('#esign_agree').check();
+    },
+  },
 };
+
+/** The flows that meet an account wall first: the candidate says yes to creating the account. */
+const accountFlows: readonly MockAts[] = ['workday', 'icims'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {
@@ -145,8 +162,8 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
   }
 
   try {
-    // 1. The first run stops for the questions the dummy profile cannot answer (Workday makes its account first).
-    const first = await cli([target.applyUrl], ats === 'workday' ? 'yes\n' : undefined);
+    // 1. The first run stops for the questions the dummy profile cannot answer (Workday and iCIMS make their account first).
+    const first = await cli([target.applyUrl], accountFlows.includes(ats) ? 'yes\n' : undefined);
     if (first.code !== 10) throw new Error(`${ats}: the first run ended ${first.result['status']}: ${first.stderr} ${JSON.stringify(first.result)}`);
     await first.held;
     const answers = path.join(home, 'answers.json');
@@ -171,6 +188,8 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
     if (!options.expectRefusal) {
       await vi.waitFor(() => access(socketPath(home, appId)), { timeout: 30_000, interval: 50 });
     }
+
+    await flow.candidate?.(page!);
 
     // 3. R17: the company name and job ID, retyped; the code comes from the mailbox.
     const company = flow.target.boardToken ?? flow.target.tenant!;

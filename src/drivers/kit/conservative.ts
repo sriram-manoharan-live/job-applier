@@ -29,6 +29,7 @@ export interface KitFillOptions {
   fields?: AtsSpec['fields'];
   accountWall?: readonly string[];
   widgets?: readonly WidgetHook[];
+  candidateOnly?: AtsSpec['candidateOnly'];
   timeoutMs?: number;
 }
 
@@ -107,6 +108,17 @@ async function widgetFor(root: Page | Frame, field: FieldInfo, widgets: readonly
   return undefined;
 }
 
+/** Whether only the candidate may fill this field: its control sits in a candidate-only region, or its label says so. */
+async function candidateOnly(root: Page | Frame, field: FieldInfo, rule: KitFillOptions['candidateOnly']): Promise<boolean> {
+  if (!rule) return false;
+  if (rule.labels?.test(field.label)) return true;
+  const own = `[${fieldAttribute}="${field.index}"]`;
+  for (const selector of rule.selectors ?? []) {
+    if (await root.locator(`:is(${selector}, ${selector} *)${own}`).count() > 0) return true;
+  }
+  return false;
+}
+
 async function fillField(ctx: FillContext, control: Locator, field: FieldInfo, value: string | boolean, widget?: WidgetHook): Promise<FieldStatus> {
   const key = normalizeQuestionKey(field.label);
   if (widget) return await widget.fill(ctx, control, value, field);
@@ -146,6 +158,12 @@ export async function conservativeFill(
     const widget = field.kind === 'custom' || field.kind === 'checkboxes' ? await widgetFor(root, field, options.widgets ?? []) : undefined;
     const plan = planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget });
     const label = field.label ? { label: field.label } : {};
+    if (await candidateOnly(root, field, options.candidateOnly)) {
+      // Signed or agreed to by the candidate in the window, never by the run (R49).
+      stopped ||= field.required;
+      statuses.push({ key, step, status: field.required ? 'mismatch' : 'skipped', reason: 'only you can sign or agree to this: do it yourself', ...label });
+      continue;
+    }
     if (plan.kind === 'fill') statuses.push({ ...await fillField(ctx, control, field, plan.value, widget), ...label });
     else if (plan.kind === 'ask') questions.push(plan.question);
     else {

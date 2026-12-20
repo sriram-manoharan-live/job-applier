@@ -453,6 +453,7 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
   const { logger } = current.app!;
   const guard = createActionGuard({
     mode: options.mode, logger, dangerousActions: driver.dangerousActions, consumeAuthorization: current.authority.consume,
+    ...(driver.formNavigation && { formNavigation: driver.formNavigation }),
     ...(current.mock && { mockAts: current.mock }),
   });
   const { mock } = current;
