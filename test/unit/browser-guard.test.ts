@@ -11,6 +11,8 @@ function fixture(options: {
   form?: boolean;
   attached?: boolean;
   decorated?: boolean;
+  /** The one selector the control matches, beside `:focus`. */
+  matches?: string;
 } = {}) {
   const submit = vi.fn();
   const requestSubmit = vi.fn();
@@ -23,7 +25,7 @@ function fixture(options: {
     textContent: options.decorated ? null : 'Next',
     getAttribute: (name: string) => options.decorated && name === 'aria-labelledby' ? 'label blank missing' : null,
     closest: (selector: string) => selector === 'form' ? form : null,
-    matches: (selector: string) => selector === ':focus',
+    matches: (selector: string) => selector === ':focus' || selector === options.matches,
     querySelector: () => null,
     ownerDocument: {
       getElementById: (id: string) => id === 'missing' ? null : { textContent: id === 'label' ? ' Finish ' : null },
@@ -111,4 +113,16 @@ it('dispatches the authorized form method and binds press authorization to its k
     async () => { throw new Error('Target document was replaced'); },
   );
   await expect(guard(form.locator, { kind: 'submit' }, unavailable)).rejects.toThrow('Submit authorization required');
+});
+
+it('[R49] lets a listed page-step control post its form, and stops any other', async () => {
+  const guard = createActionGuard({ mode: 'dry-run', logger: { warn: vi.fn() }, formNavigation: ['.step'] });
+  const step = fixture({ tagName: 'INPUT', type: 'submit', form: true, matches: '.step' });
+  await guard(step.locator, { kind: 'click' });
+  // Clicked without the listener that cancels a native submit.
+  expect(step.handle.click).toHaveBeenLastCalledWith({ timeout: 5_000, trial: false });
+  expect(step.handle.evaluateHandle).not.toHaveBeenCalled();
+  const other = fixture({ tagName: 'INPUT', type: 'submit', form: true, matches: '.other' });
+  await expect(guard(other.locator, { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
+  await expect(guard(step.locator, { kind: 'press', key: 'Enter' })).rejects.toMatchObject({ actionClass: 'submit' });
 });

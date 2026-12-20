@@ -18,7 +18,10 @@ export interface AtsSpec {
   readonly name: string;
   /** URL rules: a host the ATS serves postings on, and a path naming the posting. None: never chosen by URL. */
   readonly urls?: {
-    readonly hosts: readonly string[];
+    /** Exact hosts. */
+    readonly hosts?: readonly string[];
+    /** Or a host rule, for an ATS with a host per employer; anchor it (`^…$`). */
+    readonly hostPattern?: RegExp;
     /** Tested against the path without a trailing slash; its groups go to `target`. */
     readonly path: RegExp;
     readonly target: (host: string, groups: readonly string[]) => KnownTarget;
@@ -45,6 +48,11 @@ export interface AtsSpec {
   readonly verificationSenders: readonly string[];
   /** Selectors that show an account wall (sign in or create an account first): the run stops there. */
   readonly accountWall?: readonly string[];
+  /**
+   * Fields only the candidate fills (an e-signature, a consent): never filled, whatever the profile
+   * holds. A required one stops the walk at review for the candidate to settle in the window.
+   */
+  readonly candidateOnly?: { readonly selectors?: readonly string[]; readonly labels?: RegExp };
 }
 
 const nonEmpty = z.string().trim().min(1);
@@ -65,10 +73,11 @@ const specSchema = z.object({
   ats: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/, 'lower-case letters, digits and dashes'),
   name: nonEmpty,
   urls: z.object({
-    hosts: z.array(host).min(1),
+    hosts: z.array(host).min(1).optional(),
+    hostPattern: regex.refine((pattern) => pattern.source.startsWith('^') && pattern.source.endsWith('$'), 'anchored with ^ and $').optional(),
     path: regex,
     target: z.custom<NonNullable<AtsSpec['urls']>['target']>((value) => typeof value === 'function', 'a function'),
-  }).optional(),
+  }).refine((urls) => urls.hosts !== undefined || urls.hostPattern !== undefined, 'hosts or a hostPattern').optional(),
   markers: z.object({ selectors: z.array(selector).min(1), embed: z.array(selector).optional() }),
   fields: z.object({
     labels: z.record(nonEmpty, profilePath).optional(),
@@ -84,6 +93,7 @@ const specSchema = z.object({
   }),
   verificationSenders: z.array(z.email()),
   accountWall: z.array(selector).optional(),
+  candidateOnly: z.object({ selectors: z.array(selector).optional(), labels: regex.optional() }).optional(),
 }).superRefine((spec, ctx) => {
   const both = (spec.buttons.advance ?? []).filter((name) =>
     (spec.buttons.final ?? []).some((other) => other.toLowerCase() === name.toLowerCase()));
@@ -112,9 +122,10 @@ export const specMarker = ({ name, markers }: AtsSpec): Marker =>
 
 /** The posting a URL names under a spec's rules; `path` is the URL path without a trailing slash. */
 export function specTarget(spec: AtsSpec, hostname: string, path: string): KnownTarget | undefined {
-  if (!spec.urls?.hosts.includes(hostname)) return undefined;
-  const match = spec.urls.path.exec(path);
-  return match ? spec.urls.target(hostname, match.slice(1)) : undefined;
+  const urls = spec.urls;
+  if (!urls || !(urls.hosts?.includes(hostname) || urls.hostPattern?.test(hostname))) return undefined;
+  const match = urls.path.exec(path);
+  return match ? urls.target(hostname, match.slice(1)) : undefined;
 }
 
 /** Lower case, single spaces, no punctuation: how a field map's labels are compared. */

@@ -11,6 +11,7 @@ const providers = {
   workday: { endpoint: workdayEndpoint, hints: workdayHints },
   jobvite: undefined,
   smartrecruiters: { endpoint: smartrecruitersEndpoint, hints: smartrecruitersHints },
+  icims: undefined,
   generic: undefined,
 };
 

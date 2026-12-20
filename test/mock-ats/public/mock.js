@@ -1,5 +1,5 @@
 // The mock ATS overlay (R32), added to every fixture page the mock serves. It turns each fixture's
-// Submit (and Workday's Create Account and Sign In) into real requests to the mock server, then asks
+// Submit (and Workday's and iCIMS's Create Account and Sign In) into real requests to the mock server, then asks
 // for the verification code that was mailed, as an ATS would. Field values never leave the page:
 // only the names of the fields are sent.
 (() => {
@@ -11,6 +11,7 @@
     jobvite: '#jv-application button[type=submit]',
     smartrecruiters: '[data-test="oneclick-submit"]',
     workday: '[data-automation-id="bottom-navigation-next-button"]',
+    icims: '#iCIMS_SubmitApplication',
   };
 
   const post = async (path, body) => {
@@ -69,6 +70,39 @@
     event.stopImmediatePropagation();
     void submitFlow();
   }, true);
+
+  if (ats === 'icims') {
+    // iCIMS's login: Log In is recorded and goes on; Create Account mails a code, and Verify checks it here
+    // instead of in the fixture (which would take any code).
+    let flow;
+    document.addEventListener('click', async (event) => {
+      const control = event.target instanceof Element && event.target.closest('input[type=submit], button');
+      if (control?.id === 'loginSubmitButton') {
+        await post('/__mock/sign-in', { ats });
+        return;
+      }
+      if (control?.id !== 'createAccountSubmitButton' && control?.id !== 'verifyCodeButton') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const box = document.getElementById('iCIMS_ErrorMessage_login');
+      const fail = (text) => {
+        box.textContent = text;
+        box.classList.remove('NoDisplay');
+      };
+      if (control.id === 'createAccountSubmitButton') {
+        const started = await post('/__mock/flow', { ats, kind: 'create-account', jobId, fields: ['email', 'password'] });
+        if (!started.ok) return fail('The account could not be created.');
+        flow = started.body.flow;
+        document.getElementById('codeStep').hidden = false;
+        return;
+      }
+      const code = document.getElementById('verificationCode').value.trim();
+      const verified = await post('/__mock/verify', { flow, code });
+      if (!verified.ok) return fail('That code is not right.');
+      window.location.assign(`/job/${encodeURIComponent(jobId)}/icims/apply.html?page=profile`);
+    }, true);
+    return;
+  }
 
   // SmartRecruiters' SmartProfile wall: Create account mails a code and asks for it, as an account-based
   // portal would. The driver never gets here (a dry run stops at the wall); the mock exercises the flow itself.

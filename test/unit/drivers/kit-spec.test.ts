@@ -49,6 +49,11 @@ describe('[R48] spec validation', () => {
     ['empty matcher', { buttons: { dangerous: [{ class: 'submit' }] } }, 'a dangerous action needs a selector, a role or a name'],
     ['both ways', { buttons: { advance: ['Go'], final: ['go'], dangerous: [{ class: 'submit', name: /x/ }] } }, '"Go" is both advance and final'],
     ['sender', { verificationSenders: ['not an address'] }, 'verificationSenders.0:'],
+    // [R49] a host per employer: a rule instead of a list, anchored; one of the two is needed.
+    ['host rule', { urls: { hostPattern: /acme\.example/, path: /x/, target: nothing } }, 'urls.hostPattern: anchored with ^ and $'],
+    ['host rule half-anchored', { urls: { hostPattern: /^acme\.example/, path: /x/, target: nothing } }, 'urls.hostPattern: anchored'],
+    ['hosts or rule', { urls: { path: /x/, target: nothing } }, 'urls: hosts or a hostPattern'],
+    ['candidate-only', { candidateOnly: { selectors: [''], labels: 'sign' } }, 'candidateOnly.selectors.0:'],
   ])('names a bad %s', (_what, overrides, message) => {
     const check = validateSpec(spec(overrides));
     expect(check.ok).toBe(false);
@@ -77,6 +82,11 @@ describe('[R48] spec matching', () => {
     expect(specTarget(spec(), 'jobs.acme.example', '/widgets')).toBeUndefined();
     expect(specTarget(spec(), 'other.example', '/widgets/jobs/42')).toBeUndefined();
     expect(specTarget(spec({ urls: undefined }), 'jobs.acme.example', '/widgets/jobs/42')).toBeUndefined();
+    // [R49] a host rule names every employer's own host.
+    const ruled = spec({ urls: { hostPattern: /^careers-[a-z]+\.acme\.example$/, path: /^\/([\w-]+)\/jobs\/(\d+)$/, target: spec().urls!.target } });
+    expect(validateSpec(ruled).ok).toBe(true);
+    expect(specTarget(ruled, 'careers-widgets.acme.example', '/widgets/jobs/42')).toMatchObject({ jobId: '42' });
+    expect(specTarget(ruled, 'jobs.acme.example', '/widgets/jobs/42')).toBeUndefined();
   });
 
   it('matches only public URLs of its postings, with or without a trailing slash', () => {
