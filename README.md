@@ -12,6 +12,11 @@ Applicant tracking systems to support (one driver each, behind a common interfac
   self-identification and an electronic signature. The signature and the portal's consents are never filled by the tool:
   the run stops at review on the signature page and you sign in the window.
 - SmartRecruiters (jobs.smartrecruiters.com postings and oneclick apply; the privacy consent is asked once per company, the profile import is never used).
+- Payroll suites (R49), on the driver kit: UKG Pro Recruiting (recruiting[2].ultipro.com, `OpportunityDetail?opportunityId=`;
+  candidates sign in on UKG's own sign-in host first), ADP Workforce Now (workforcenow.adp.com `recruitment.html?cid=…&jobId=…`;
+  Apply asks for a name and email that ADP mails a code to), Paylocity (recruiting.paylocity.com `/Recruiting/Jobs/Details/<id>`,
+  no account) and Dayforce (jobs.dayforcehcm.com `…/jobs/<id>`; "Apply without an Account" is taken first). Signatures and
+  consents (SMS, attestations) are always left to you.
 - Others (e.g. hackajob, LinkedIn wrapper links): resolve to the underlying ATS link; if it needs a login the tool cannot do, stop and ask.
 
 Test links provided by the author:
@@ -221,6 +226,8 @@ your explicit confirmation (R17). Nothing here prints a profile value, so an age
    as `declined`; nothing is sent.
 5. **Workday and iCIMS**: a tenant account is created only after you answer `yes` to the prompt. The generated password goes into the
    macOS Keychain (`job-applier:<tenant-host>`), and the verification code is read from your Gmail through Orca.
+   UKG, ADP and Dayforce follow the same rule (a dry run fills the account form and stops at `blocked: account-required`).
+   Their hosts serve every employer, so the Keychain item is `job-applier:<host>/<tenant>`.
 6. **Record the outcome:** `apply report <appId>` prints the ATS, statuses, audit outcomes (`submitted` by `tool` or
    `candidate`, `blocked`, `declined`) and the absolute paths of the screenshots on this machine, with no profile value,
    company name, job title or URL. That is all a QA report should carry.
@@ -284,11 +291,11 @@ node bin/apply.ts --version
 
 ### Local mock ATS (R32)
 
-`test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite-, Workday-, SmartRecruiters- and iCIMS-style
-flows built from the sanitized fixtures, with working Submit, Create Account, Sign In and verification-code
-endpoints. `npm run e2e:mock` drives each flow through the CLI with the dummy profile: `apply <url>` stops for
-questions, `apply resume --answers` answers them with dummy values, Workday and iCIMS create an account and enter the
-mailed code (iCIMS's e-signature is typed by the harness as the candidate), the run holds at review, and `apply submit --company … --job-id …` submits and enters the code. The
+`test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite-, Workday-, SmartRecruiters-, iCIMS-, UKG-, ADP-,
+Paylocity- and Dayforce-style flows built from the sanitized fixtures, with working Submit, Create Account, Sign In and
+verification-code endpoints. `npm run e2e:mock` drives each flow through the CLI with the dummy profile: `apply <url>`
+stops for questions, `apply resume --answers` answers them with dummy values, Workday, iCIMS, UKG, ADP and Dayforce create an
+account and enter the mailed code (iCIMS's e-signature is typed by the harness as the candidate), the run holds at review, and `apply submit --company … --job-id …` submits and enters the code. The
 server records each submission (field names only). Screenshots and a report (statuses and paths, no codes and no
 mail bodies) go to `test-results/e2e-mock/`.
 

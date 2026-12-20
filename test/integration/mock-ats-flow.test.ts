@@ -40,6 +40,19 @@ it('greenhouse: questions, dummy answers, review, R17 confirmation, mailed code,
   expect(mock.leaks(JSON.stringify(report))).toBe(false);
 }, 240_000);
 
+// [R49] An account-based payroll suite end to end: UKG's sign-up, the mailed account code, then the application,
+// R17's confirmation and the submission code. Its sign-in screen goes to the driver, not the engine's login check.
+it('[R49] ukg: account created with a mailed code, then questions, review, confirmation and one recorded submission', async () => {
+  const report = await runFlow(mock, 'ukg', { emailClient: fakeMail(FAKE_ORCA), reportDir });
+  expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);
+  expect(report.steps.at(-1)?.step).toBe('submitted');
+  expect(report.submissions).toBe(1);
+  expect(mock.accounts.filter(({ ats }) => ats === 'ukg').map(({ kind }) => kind)).toEqual(['created']);
+  expect(report.audit).toEqual(['submitted']);
+  expect(report.leaked).toBe(false);
+  expect(mock.leaks(JSON.stringify(report))).toBe(false);
+}, 240_000);
+
 it('[R49] lever: question, dummy answers, review, R17 confirmation, mailed code, one recorded submission', async () => {
   const report = await runFlow(mock, 'lever', { emailClient: fakeMail(FAKE_ORCA), reportDir });
   expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);
@@ -48,7 +61,7 @@ it('[R49] lever: question, dummy answers, review, R17 confirmation, mailed code,
   expect(report.audit).toEqual(['submitted']);
   expect(mock.codesSent).toBeGreaterThanOrEqual(1);
   // Lever has no candidate accounts: no account was created or signed into, only the submission's code.
-  expect(mock.accounts).toEqual([]);
+  expect(mock.accounts.filter(({ ats }) => ats === 'lever')).toEqual([]);
   expect(report.leaked).toBe(false);
   expect(mock.leaks(JSON.stringify(report))).toBe(false);
 }, 240_000);

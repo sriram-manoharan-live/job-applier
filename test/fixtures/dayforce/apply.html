@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Dayforce candidate portal (…/jobs/<id>/apply). The flow selection and the guest application's Candidate
+       Info step are from a sanitized capture of a live posting (December 2026): test-ids, labels and the step
+       bar as captured; the tenant's education and employment history sections are left out. The Questionnaire
+       and Submit steps and the sign-in and create-account forms are synthetic, in the same conventions. Values
+       cleared; scripts replaced by ../generic/shims/pack.js. The employer is a placeholder. -->
+  <title>Apply - Quillfeather Builders (Dayforce fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; } .ant-select-dropdown-hidden { display: none; }</style>
+</head>
+<body data-ats="dayforce">
+  <div test-id="cookie-preferences-banner" role="region" aria-label="Cookie Preferences">
+    <h2 test-id="cookie-preferences-banner-title">Cookie Preferences</h2>
+    <button type="button" test-id="cookie-preferences-banner-accept-button" onclick="this.parentElement.hidden = true">Accept</button>
+    <button type="button" test-id="cookie-preferences-banner-reject-button" onclick="this.parentElement.hidden = true">Reject</button>
+  </div>
+  <header test-id="job-details-header"><h1 test-id="job-detail-title">Material Handler</h1></header>
+
+  <section data-screen="flow" test-id="flow-selection-page">
+    <button type="button" test-id="apply-without-account" data-guest>Apply without an Account</button>
+    <p test-id="or-label">or</p>
+    <h2 test-id="logged-out-content-title">Already Have an Account?</h2>
+    <button type="button" test-id="logged-out-content-signin-button" data-show="sign-in">Sign In</button>
+    <button type="button" test-id="logged-out-content-create-account" data-show="create">Create Account</button>
+  </section>
+
+  <section data-screen="sign-in" test-id="candidate-sign-in-form" hidden>
+    <h2>Sign In</h2>
+    <label for="signin-email">Email</label><input id="signin-email" type="email">
+    <label for="signin-password">Password</label><input id="signin-password" type="password">
+    <button type="button" test-id="candidate-sign-in-submit">Sign In</button>
+  </section>
+
+  <section data-screen="create" test-id="candidate-create-account-form" hidden>
+    <h2>Create Account</h2>
+    <label for="create-first">First Name</label><input id="create-first" name="firstName">
+    <label for="create-last">Last Name</label><input id="create-last" name="lastName">
+    <label for="create-email">Email</label><input id="create-email" type="email" name="email">
+    <label for="create-password">Password</label><input id="create-password" type="password" name="password">
+    <label for="create-confirm">Confirm Password</label><input id="create-confirm" type="password" name="confirmPassword">
+    <button type="button" test-id="candidate-create-account-submit">Create Account</button>
+  </section>
+
+  <div test-id="application-steps">
+    <ol>
+      <li test-id="application-progress-step-Candidate-Info">Candidate Info</li>
+      <li test-id="application-progress-step-Questionnaire">Questionnaire</li>
+      <li test-id="application-progress-step-Submit">Submit</li>
+    </ol>
+    <p data-indicator="Current step {n} of {total}"></p>
+
+    <section data-screen="candidate-info" data-step test-id="application-step-candidateinfo" hidden>
+      <h1 test-id="application-step-title">Candidate Info</h1>
+      <h2 test-id="personal-info-title">Personal Information</h2>
+      <label for="email">Email Address *</label><input id="email" type="email" required>
+      <label for="confirmEmail">Confirm Email Address *</label><input id="confirmEmail" type="email" required>
+      <label for="firstName">First Name *</label><input id="firstName" required>
+      <label for="middleName">Middle Name</label><input id="middleName">
+      <label for="lastName">Last Name *</label><input id="lastName" required>
+      <label for="mobilePhone">Mobile Phone Number *</label><input id="mobilePhone" type="tel" required data-reject="Enter a valid phone number">
+      <label for="country" id="country-label">Country *</label>
+      <div class="ant-select" test-id="country-selector" data-options="Canada,Mexico,United States">
+        <span class="ant-select-selection-search"><input id="country" role="combobox" aria-labelledby="country-label" aria-required="true" aria-controls="country_list" aria-autocomplete="list" class="ant-select-selection-search-input"></span>
+        <span class="ant-select-selection-item"></span>
+      </div>
+      <label for="state" id="state-label">State/Province *</label>
+      <div class="ant-select" data-options="New York,Ohio,Oklahoma,Oregon,Texas">
+        <span class="ant-select-selection-search"><input id="state" role="combobox" aria-labelledby="state-label" aria-required="true" aria-controls="state_list" aria-autocomplete="list" class="ant-select-selection-search-input"></span>
+        <span class="ant-select-selection-item"></span>
+      </div>
+      <label for="address1">Address Line 1 *</label><input id="address1" required>
+      <label for="city">City *</label><input id="city" required>
+      <label for="postalCode">Zip / Postal Code *</label><input id="postalCode" required>
+      <h2 test-id="resume-upload-title">Resume Upload</h2>
+      <label for="resume">Resume</label><input id="resume" type="file">
+    </section>
+
+    <section data-screen="questionnaire" data-step test-id="application-step-questionnaire" hidden>
+      <h1 test-id="application-step-title">Questionnaire</h1>
+      <fieldset role="radiogroup">
+        <legend>Are you legally authorized to work in the United States? *</legend>
+        <label><input type="radio" name="authorized" value="yes"> Yes</label>
+        <label><input type="radio" name="authorized" value="no"> No</label>
+      </fieldset>
+      <label for="forklift">Do you hold a current forklift certification? *</label>
+      <select id="forklift" required><option value="">Select</option><option>Yes</option><option>No</option></select>
+    </section>
+
+    <section data-screen="submit" data-step test-id="application-step-submit" hidden>
+      <h1 test-id="application-step-title">Submit</h1>
+      <p>Review your application, then submit it.</p>
+    </section>
+
+    <footer>
+      <button type="button" test-id="application-cancel">Cancel</button>
+      <button type="button" test-id="application-next-step" data-next data-next-name="Next" data-final-name="Submit Application" hidden>Next</button>
+    </footer>
+  </div>
+  <script>
+    const flow = document.querySelector('[test-id="application-steps"]');
+    const sync = () => { const hide = !document.querySelector('[data-step]:not([hidden])'); if (flow.hidden !== hide) flow.hidden = hide; };
+    new MutationObserver(sync).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    addEventListener('DOMContentLoaded', sync);
+    // Signed in (the mock ATS checks the account for real), the application starts.
+    document.querySelector('[test-id="candidate-sign-in-submit"]').addEventListener('click', () => location.assign(`${location.pathname}?screen=candidate-info`));
+  </script>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>
