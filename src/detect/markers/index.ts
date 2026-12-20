@@ -4,10 +4,11 @@ import { ashby } from './ashby.ts';
 import { greenhouse } from './greenhouse.ts';
 import { jobvite } from './jobvite.ts';
 import { lever } from './lever.ts';
+import { smartrecruiters } from './smartrecruiters.ts';
 import type { Marker } from './types.ts';
 import { workday } from './workday.ts';
 
-export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite, lever };
+export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite, lever, smartrecruiters };
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.
 const frameGone = /Execution context was destroyed|Frame was detached|frame got detached/i;

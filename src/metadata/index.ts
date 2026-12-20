@@ -3,6 +3,7 @@ import type { AtsTarget, JobHints } from '../types.ts';
 import { ashbyEndpoint, ashbyHints } from './ashby.ts';
 import { leverEndpoint, leverHints } from './lever.ts';
 import { greenhouseEndpoint, greenhouseHints } from './greenhouse.ts';
+import { smartrecruitersEndpoint, smartrecruitersHints } from './smartrecruiters.ts';
 import { workdayEndpoint, workdayHints } from './workday.ts';
 
 const providers = {
@@ -11,6 +12,7 @@ const providers = {
   workday: { endpoint: workdayEndpoint, hints: workdayHints },
   jobvite: undefined,
   lever: { endpoint: leverEndpoint, hints: leverHints },
+  smartrecruiters: { endpoint: smartrecruitersEndpoint, hints: smartrecruitersHints },
   generic: undefined,
 };
 

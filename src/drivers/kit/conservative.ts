@@ -31,6 +31,8 @@ export interface KitFillOptions {
   accountWall?: readonly string[];
   widgets?: readonly WidgetHook[];
   timeoutMs?: number;
+  /** A driver's own plan for a field the kit would otherwise guess at (a consent box); undefined leaves it to the kit. */
+  override?: (field: FieldInfo) => FieldPlan | undefined;
 }
 
 export type FieldPlan =
@@ -149,7 +151,8 @@ export async function conservativeFill(
     const key = field.label ? normalizeQuestionKey(field.label) : `field-${field.index + 1}`;
     const control = root.locator(`[${fieldAttribute}="${field.index}"]`);
     const widget = field.kind === 'custom' || field.kind === 'checkboxes' ? await widgetFor(root, field, options.widgets ?? []) : undefined;
-    const plan = planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget });
+    const plan = options.override?.(field) ??
+      planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget });
     const label = field.label ? { label: field.label } : {};
     if (plan.kind === 'fill') statuses.push({ ...await fillField(ctx, control, field, plan.value, widget), ...label });
     else if (plan.kind === 'ask') questions.push(plan.question);

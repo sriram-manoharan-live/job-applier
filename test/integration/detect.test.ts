@@ -12,6 +12,7 @@ const urls: Record<AtsName, string> = {
   ashby: 'https://jobs.ashbyhq.com/acme/11111111-2222-3333-4444-555555555555/application',
   jobvite: 'https://jobs.jobvite.com/acme/job/oAbc1/apply',
   lever: 'https://jobs.lever.co/acme/58db3f8e-b108-47d1-9e6e-87a1712497cd/apply',
+  smartrecruiters: 'https://jobs.smartrecruiters.com/Acme/743999912345678-platform-engineer',
 };
 const allAts = Object.keys(urls) as AtsName[];
 

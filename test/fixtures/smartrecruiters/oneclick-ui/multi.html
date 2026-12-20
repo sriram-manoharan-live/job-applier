@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Apply: Platform Engineer (SmartRecruiters oneclick, multi-step, synthetic fixture)</title>
+  <style>oc-oneclick-form { display: block; } .field { margin: 0.5em 0; } .error { color: #b00; } [hidden] { display: none; }</style>
+</head>
+<body>
+  <main>
+    <h1>Platform Engineer</h1>
+    <p class="step-indicator" id="indicator"></p>
+    <oc-oneclick-form>
+      <form data-test="oneclick-form" onsubmit="return false">
+        <div id="page"></div>
+        <nav>
+          <button type="button" id="back" data-test="back">Back</button>
+          <button type="button" id="next" data-test="next">Next</button>
+          <button type="button" data-test="oneclick-submit" id="submit" data-final hidden>Submit application</button>
+        </nav>
+      </form>
+    </oc-oneclick-form>
+  </main>
+  <script src="../shims/clicks.js"></script>
+  <script src="../shims/oneclick.js"></script>
+</body>
+</html>

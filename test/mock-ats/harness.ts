@@ -43,6 +43,11 @@ export const flows: Record<MockAts, { path: string; target: Omit<AtsTarget, 'app
     path: '/job/11111111-2222-4333-8444-555555555555/lever/apply.html?ask=1',
     target: { ats: 'lever', boardToken: 'mockco', jobId: '11111111-2222-4333-8444-555555555555' },
   },
+  // The consent box is the candidate's call, so the first run stops to ask it (R49).
+  smartrecruiters: {
+    path: '/job/743999900001/smartrecruiters/oneclick-ui/multi.html',
+    target: { ats: 'smartrecruiters', boardToken: 'mockco', jobId: '743999900001' },
+  },
   workday: {
     // The stored application drops the query, so only the first run meets the account wall.
     path: '/job/R1001/workday/apply.html?step=account&verify=1',
