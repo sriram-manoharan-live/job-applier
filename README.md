@@ -138,10 +138,17 @@ answers for you to approve:
 The model can do most of the typing, from your own material only. AI answers are filled at once, but **a real submit
 waits until you have reviewed every AI answer it uses** (R46 is now "review before submitting").
 
+    apply setup --roles "Software Engineer Lead,Engineering Director" [--resume resume.pdf]
     apply setup --role lead [--title "Engineering Lead"] [--description role.txt]   # draft the role profile and ~80 common answers
     apply answers review --role lead [--accept all]                              # accept, edit or reject AI answers
     apply <url> --ai          # answer unknown questions with Claude during the run (or set llm.liveAnswers: true)
     apply <url> --no-ai       # never, for this run
+
+On Profile, choose **Create role profiles from my resume** to draft several roles from the same PDF.
+The portal uses `~/.job-applier/resume.pdf`. The CLI also accepts a different PDF for this import.
+Review the shared changes and choose which roles to save. Shared changes affect existing roles too.
+Use **Manage roles** on Profile, Answers or Apply to create, rename, copy, delete or set the default.
+Choose another default before deleting the current one.
 
 - **Setup wizard**: from `resume.pdf` (sent to the API as a PDF), the LinkedIn export copy, your profile and the role's
   title and description, Claude drafts the role's headline, summary and skills (a proposal you accept in the terminal

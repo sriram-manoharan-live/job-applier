@@ -1,12 +1,13 @@
+import { prepareBatch } from '../../ai/batch.ts';
 import { lstat, readFile } from 'node:fs/promises';
 import { decideProfileDraft, planSetup, readProfileDraft, runSetup, type RoleBrief } from '../../ai/setup.ts';
 import { loadConfig, saveLiveAnswers, type LlmSettings } from '../../config/config.ts';
 import { formatUsd } from '../../draft/cost.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../../home/layout.ts';
 import { createProvider, LlmError, type LlmProvider } from '../../llm/index.ts';
-import { missingSections, profileStore } from '../../profile/index.ts';
+import { missingSections, profileStore, RoleError } from '../../profile/index.ts';
 import { readRoleFiles } from '../../profile/roles.ts';
-import { defaultResumePath, importResume } from '../../resume/index.ts';
+import { defaultResumePath, importResume, ResumeError } from '../../resume/index.ts';
 import { createLineAsker, plain } from '../prompt.ts';
 import type { CommandHandler, CommandOutcome } from './types.ts';
 
@@ -28,8 +29,37 @@ export function createSetupCommand(deps: SetupCommandDeps = {}): CommandHandler 
   return async (context): Promise<CommandOutcome> => {
     const { io, options, profileSource: source } = context;
     if (source.kind !== 'role') return { kind: 'error', step: 'setup', message: 'Setup works on role profiles: drop --profile and pick a role with --role.' };
-    if (context.profileState?.kind === 'no-role') return { kind: 'error', step: 'setup', message: noRoleMessage(source.role) };
+    const titles = options['roles'];
+    const multiple = typeof titles === 'string';
+    if (!multiple && context.profileState?.kind === 'no-role') return { kind: 'error', step: 'setup', message: noRoleMessage(source.role) };
     const home = await (deps.home ?? (() => ensureHome(resolveHomeRoot())))();
+    const config = (await loadConfig(home.root)).llm;
+    const settings = { ...config, ...(typeof options['provider'] === 'string' && { provider: options['provider'] as LlmSettings['provider'] }) };
+    const provider = (deps.provider ?? ((chosen) => createProvider(chosen)))(settings);
+    if (multiple) {
+      if (!io.isTTY) return { kind: 'blocked', step: 'setup', message: 'Review new roles in a terminal or the portal.' };
+      const asker = createLineAsker(io);
+      const yes = async (question: string) => (await asker.ask(question))?.trim().toLowerCase() === 'y';
+      try {
+        const batch = await prepareBatch(home, titles, provider, settings, options['resume'] as string | undefined);
+        io.output.write(batch.cost + '\n');
+        if (!options['yes'] && !await yes('Send sources to the model? [y/N] ')) return { kind: 'blocked', step: 'setup', message: 'Nothing was sent.' };
+        const review = await batch.draft();
+        io.output.write('Shared changes\n' + review.changes.map((change) => plain(change.label)).join('\n') + '\n');
+        const selected = [];
+        for (const { title, slug, draft, answers } of review.proposals) {
+          io.output.write(JSON.stringify({ title, draft, answers }, null, 2).split('\n').map(plain).join('\n') + '\n');
+          if (await yes('Save this role with the shared changes? [y/N] ')) selected.push(slug);
+        }
+        if (selected.length) await review.save(selected);
+        return { kind: 'review', step: 'setup', message: 'Roles saved: ' + selected.length + '. Review AI answers before submitting.' };
+      } catch (error) {
+        if (error instanceof RoleError || error instanceof ResumeError || error instanceof LlmError) return { kind: 'error', step: 'setup', message: error.message };
+        throw error;
+      } finally {
+        asker.close();
+      }
+    }
     const { role } = await readRoleFiles(source.home, source.role);
     const title = typeof options['title'] === 'string' ? options['title'] : String(role['title']);
     let description: string | undefined;
@@ -41,9 +71,6 @@ export function createSetupCommand(deps: SetupCommandDeps = {}): CommandHandler 
       description = role['description'];
     }
     const brief: RoleBrief = { title, ...(description && { description }) };
-    const config = (await loadConfig(home.root)).llm;
-    const settings = { ...config, ...(typeof options['provider'] === 'string' && { provider: options['provider'] as LlmSettings['provider'] }) };
-    const provider = (deps.provider ?? ((chosen) => createProvider(chosen)))(settings);
     // First run (onboarding): the profile is not finished, so the resume also proposes its missing sections.
     const missing = context.profileState?.kind === 'incomplete' ? missingSections(context.profileState.missing) : [];
     const resume = defaultResumePath(home);

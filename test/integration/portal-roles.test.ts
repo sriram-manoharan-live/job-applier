@@ -3,6 +3,10 @@
  * default), the profile editor per role and copying answers between roles. Runs go to a fake job runner: nothing
  * reaches an ATS, and every value is synthetic.
  */
+import { fakeExtraction } from '../unit/resume/extraction.ts';
+import { fakeModel } from '../unit/ai/fixture.ts';
+import { syntheticResume } from '../support/pdf.ts';
+import type { StructuredInput } from '../../src/llm/provider.ts';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from 'playwright';
@@ -30,7 +34,7 @@ const layer = (name: string, file = 'profile.json') => path.join(profilesRoot(se
 const json = async (file: string) => JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
 
 /** A base, the roles `lead` (the default) and `ic`, a portal over them with faked runs, and a signed-in page. */
-async function openPortal(): Promise<{ page: Page; spawner: ReturnType<typeof vi.fn<Spawner>>; children: ReturnType<typeof fakeChild>[]; errors: string[] }> {
+async function openPortal(batch = false): Promise<{ page: Page; spawner: ReturnType<typeof vi.fn<Spawner>>; children: ReturnType<typeof fakeChild>[]; errors: string[] }> {
   seeded = await seedHome();
   const root = seeded.home.root;
   await writeNewLayer(path.join(profilesRoot(root), 'base'), splitProfile(syntheticProfile()).base, { 'veteran status': 'No' });
@@ -43,7 +47,18 @@ async function openPortal(): Promise<{ page: Page; spawner: ReturnType<typeof vi
     children.push(child);
     return child.child;
   });
+  const model = fakeModel((input: StructuredInput<unknown>) => ({
+    headline: input.prompt.includes('Director') ? 'Director' : 'Staff',
+    summary: 'I use TypeScript.', skills: ['TypeScript'], confidence: 'high',
+    sources: [{ kind: 'resume', quote: 'Staff Engineer, Initech Example' }],
+  }));
+  model.extractResume = async () => fakeExtraction();
+  if (batch) {
+    await writeFile(path.join(root, 'resume.pdf'), syntheticResume());
+    await writeNewLayer(path.join(profilesRoot(root), 'base'), { dummy: true }, {});
+  }
   portal = await startPortal({
+    llm: () => model,
     home: seeded.home, profileSource: roleSource(root, 'lead'), mode: 'dry-run', headless: true,
     runner: new JobRunner({ spawn: spawner }), logger: createLogger({ sink: memorySink() }),
   });
@@ -52,7 +67,8 @@ async function openPortal(): Promise<{ page: Page; spawner: ReturnType<typeof vi
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   await page.goto(portal.url);
-  await page.getByText(/tracked application/).waitFor();
+  if (batch) await page.locator('#onboarding').waitFor();
+  else await page.getByText(/tracked application/).waitFor();
   return { page, spawner, children, errors };
 }
 
@@ -148,4 +164,45 @@ describe('the profile editor and answers per role [R55]', () => {
     await expect.poll(() => page.locator('#answers-status').textContent()).toBe('Invalid profile');
     expect(errors.filter((error) => !error.includes('400'))).toEqual([]);
   });
+});
+
+it('reviews two roles from one resume and keeps shared details after a save', async () => {
+  const { page } = await openPortal(true);
+  page.on('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('link', { name: 'Profile' }).click();
+  await page.getByText('Create role profiles from my resume').click();
+  await page.getByLabel('Role titles').fill('Director,Staff');
+  await page.getByText('Prepare drafts').click();
+  for (const title of ['Director', 'Staff']) await page.getByLabel('Save ' + title, { exact: true }).check();
+  await page.getByText('Save selected roles and shared changes').click();
+  await page.getByText('Roles saved.').waitFor();
+  for (const slug of ['director', 'staff']) {
+    await page.locator('#profile-role').selectOption(slug);
+    await expect.poll(() => page.locator('#field-headline').inputValue()).toBe(slug === 'director' ? 'Director' : 'Staff');
+    expect(await page.locator('#field-person-firstName').inputValue()).toBe('Avery');
+    expect(await page.locator('#field-summary').inputValue()).toContain('TypeScript');
+    await page.locator('#save-profile').click();
+    await expect.poll(() => page.locator('#profile-status').textContent()).toContain('Saved.');
+  }
+  expect((await json(layer('base')))['experience']).toHaveLength(1);
+  expect((await json(layer('base')))['dummy']).toBe(true);
+});
+
+it('manages roles from all three pages', async () => {
+  const { page } = await openPortal();
+  page.on('dialog', (dialog) => void dialog.accept());
+  for (const name of ['Profile', 'Answers', 'Apply']) {
+    await page.getByRole('link', { name }).click();
+    const picker = page.locator('#' + name.toLowerCase() + '-role');
+    const controls = picker.locator('..');
+    await controls.locator('summary').click();
+    for (const [action, title] of [['Create role', 'New'], ['Rename', 'Manager'], ['Copy role', 'Copy'], ['Set as default', 'Copy'], ['Delete role', 'Copy']] as const) {
+      if (action === 'Delete role') await picker.selectOption('manager' + name.toLowerCase());
+      await controls.getByLabel('New role name').fill(title + name);
+      await controls.getByRole('button', { name: action, exact: true }).click();
+      await expect.poll(() => picker.inputValue()).toBe((title + name).toLowerCase());
+    }
+    await expect.poll(() => controls.locator('summary').textContent()).toContain('default: copy' + name.toLowerCase());
+
+  }
 });
