@@ -65,6 +65,8 @@ export const flows: Record<MockAts, {
   },
   adp: { path: '/job/9201150089656_1/adp/apply.html?login=1', target: { ats: 'adp', tenant: 'mockadp', jobId: '9201150089656_1' } },
   paylocity: { path: '/job/4732101/paylocity/apply.html', target: { ats: 'paylocity', tenant: 'mockco', jobId: '4732101' } },
+  taleo: { path: '/job/123/taleo/apply.html?screen=posting', target: { ats: 'taleo', tenant: 'mock', jobId: '123' } },
+  fusion: { path: '/job/456/fusion/apply.html?screen=login', target: { ats: 'fusion', tenant: 'mock', jobId: '456' } },
   dayforce: {
     path: '/job/239470/dayforce/apply.html?guest=0', target: { ats: 'dayforce', tenant: 'mockdayforce', boardToken: 'CANDIDATEPORTAL', jobId: '239470' },
   },
@@ -81,7 +83,7 @@ export const flows: Record<MockAts, {
 };
 
 /** The flows that meet an account wall first: the candidate says yes to creating the account. */
-export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce'];
+export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce', 'taleo', 'fusion'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {

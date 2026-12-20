@@ -1,4 +1,5 @@
 import { adpSpec } from "../drivers/adp/spec.ts";
+import { taleoSpec, fusionSpec } from "../drivers/oracle/spec.ts";
 import { dayforceSpec } from "../drivers/dayforce/spec.ts";
 import { greenhouseSpec } from "../drivers/greenhouse/spec.ts";
 import { leverSpec } from "../drivers/lever/spec.ts";
@@ -44,7 +45,7 @@ export function parseWorkdayPosting(hostname: string, path: string) {
 }
 
 /** The ATSes whose URL rules are their driver specs (R48, R49). */
-export const urlSpecs: readonly (AtsSpec & { urls: NonNullable<AtsSpec['urls']> })[] = [greenhouseSpec, leverSpec, smartrecruitersSpec, icimsSpec, ukgSpec, adpSpec, paylocitySpec, dayforceSpec];
+export const urlSpecs: readonly (AtsSpec & { urls: NonNullable<AtsSpec['urls']> })[] = [greenhouseSpec, leverSpec, smartrecruitersSpec, icimsSpec, ukgSpec, adpSpec, paylocitySpec, dayforceSpec, taleoSpec, fusionSpec];
 
 /** Pure URL matching for the resolver and ATS detector. */
 export function parseAtsUrl(input: string | URL): KnownTarget | undefined {

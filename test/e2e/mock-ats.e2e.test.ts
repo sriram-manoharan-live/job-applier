@@ -62,7 +62,7 @@ describe.skipIf(gmail)('the mock ATS, offline (fake orca mail)', () => {
     await writeReport('offline', reports);
   });
 
-  it.each(MOCK_ATSES)('%s: needs-input → resume → review → submit → code → recorded submission', async (ats) => {
+  it.each(MOCK_ATSES)('[R49] %s: needs-input → resume → review → submit → code → recorded submission', async (ats) => {
     const report = await runFlow(mock, ats, { emailClient: fakeMail(FAKE_ORCA), reportDir: REPORT_DIR });
     reports.push(report);
     expectSubmitted(mock, report);

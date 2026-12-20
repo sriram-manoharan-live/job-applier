@@ -1,5 +1,6 @@
 import { createLineAsker, plain } from '../cli/prompt.ts';
 import type { CommandIo } from '../cli/commands/types.ts';
+import { loadVerificationEmailPolicies } from '../email/policy.ts';
 import { readVerificationCode, type MailProvider } from '../email/index.ts';
 import type { Logger } from '../log/index.ts';
 import { verificationPolicy, type MockAtsGrant } from '../browser/mock-ats.ts';
@@ -8,6 +9,7 @@ import type { AccountServices, AtsDriver } from '../types.ts';
 
 export interface AccountOptions {
   driver: AtsDriver;
+  postingHost?: string;
   logger: Pick<Logger, 'addSecret'>;
   /** Resolved when a verification code is needed; a mail setup that fails means the candidate is asked. */
   emailClient: () => Promise<MailProvider>;
@@ -29,9 +31,12 @@ const mockStore = (grant: MockAtsGrant) => {
  * The account tools of a live run with the real profile (R20). The Keychain is only opened when a
  * driver asks, so a machine without one fails only at an account wall.
  */
-export function createAccountServices({ driver, logger, emailClient, io, mock }: AccountOptions): AccountServices {
+export function createAccountServices({ driver, logger, emailClient, io, mock, postingHost }: AccountOptions): AccountServices {
   let keychain: ReturnType<typeof createTenantKeychain> | undefined;
-  const policy = verificationPolicy(driver, mock);
+  // Oracle mail is tenant-specific. Never trust another employer's sender or code format.
+  const policy = !mock && postingHost && (driver.ats === 'taleo' || driver.ats === 'fusion')
+    ? loadVerificationEmailPolicies()[driver.ats + ':' + postingHost]
+    : verificationPolicy(driver, mock);
   return {
     keychain: () => (keychain ??= mock ? createMemoryKeychain((secret) => logger.addSecret(secret), mockStore(mock)) : createTenantKeychain({ logger })),
     async confirmCreate(tenantHost) {
@@ -39,7 +44,9 @@ export function createAccountServices({ driver, logger, emailClient, io, mock }:
       const asker = createLineAsker(io);
       try {
         const answer = await asker.ask(
-          `No saved ${plain(driver.ats)} account for ${plain(tenantHost)}. Create one for the email address in your profile with a ` +
+          driver.ats === 'fusion'
+            ? `Request a one-time PIN from ${plain(tenantHost)} using the email address in your profile? [yes/no]: `
+            : `No saved ${plain(driver.ats)} account for ${plain(tenantHost)}. Create one for the email address in your profile with a ` +
           'generated password stored only in your Keychain, accepting the site\'s account terms and privacy notice? [yes/no]: ',
         );
         return /^\s*y(?:es)?\s*$/i.test(answer ?? '');

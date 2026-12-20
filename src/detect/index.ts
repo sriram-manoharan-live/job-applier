@@ -2,7 +2,7 @@ import type { Frame, Page } from 'playwright';
 import { systemClock, type Clock } from '../net/clock.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
 import type { AtsTarget, DetectableAts as AtsName, KnownTarget } from '../types.ts';
-import { frameMarker, markers, within } from './markers/index.ts';
+import { frameMarkers, markers, within } from './markers/index.ts';
 
 export { confirmAts, markers } from './markers/index.ts';
 export { atsFromUrl, urlMatches } from './url.ts';
@@ -44,8 +44,11 @@ const otherJob = (own: AtsTarget, rule: AtsTarget | undefined) => rule?.ats === 
 
 async function scan(page: Page, rule: AtsTarget | undefined, budgetMs: number): Promise<Scan> {
   const main = page.mainFrame();
-  const found = await Promise.all(page.frames().flatMap((frame) =>
-    atsNames.map(async (ats) => ({ frame, ats, strength: await within(frameMarker(frame, markers[ats]), budgetMs) }))));
+  const snapshots = await Promise.all(page.frames().map(async frame => {
+    const hits = await within(frameMarkers(frame), budgetMs);
+    return atsNames.map((ats, index) => ({ frame, ats, strength: hits?.[index] }));
+  }));
+  const found = snapshots.flat();
   const apps = new Map<AtsName, Frame[]>();
   let conflict: Scan['conflict'];
   for (const { frame, ats, strength } of found) {

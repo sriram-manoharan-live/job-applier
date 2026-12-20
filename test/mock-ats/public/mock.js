@@ -16,11 +16,13 @@
     adp: '[data-next]',
     paylocity: '[data-automation-id="btnNext"]',
     dayforce: '[data-next]',
+    taleo: '[data-next]',
+    fusion: '[data-next]',
     lever: 'form#application-form #btn-submit',
     icims: '#iCIMS_SubmitApplication',
   };
   /** Footer buttons that only send on the last step, by their words. */
-  const sendsByName = ['workday', 'ukg', 'adp', 'paylocity', 'dayforce'];
+  const sendsByName = ['workday', 'ukg', 'adp', 'paylocity', 'dayforce', 'taleo', 'fusion'];
 
   const post = async (path, body) => {
     const response = await fetch(path, {
@@ -81,7 +83,14 @@
 
   // The payroll suites' account steps (R49): Create Account (or ADP's Continue) mails a code, asked for in the
   // account form itself; Verify makes the account and the application starts. Sign In is recorded.
+  const oracle = {
+    create: '#oracle-create',
+    code: '<label>Verification code<input autocomplete="one-time-code"></label><button id="oracle-verify">Verify</button>',
+    verify: '#oracle-verify', after: '?screen=personal',
+  };
   const accounts = {
+    taleo: oracle,
+    fusion: oracle,
     ukg: {
       create: '#sign-up', signIn: '#sign-in',
       code: '<form data-form-primary="true" onsubmit="return false"><label for="code">Verification code</label>' +
