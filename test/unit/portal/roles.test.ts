@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are asserted on loosely */
 import { readFile, rm, writeFile } from 'node:fs/promises';
+import { fakeModel } from '../ai/fixture.ts';
+import { aiRecords, markAiAnswer, valueHash } from '../../../src/draft/provenance.ts';
 import { resumeOnly } from '../../support/llm.ts';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,6 +83,7 @@ describe('GET /api/roles [R55]', () => {
     portal = await startPortal({ home: seeded.home, profileSource: fileSource(seeded.profilePath), mode: 'dry-run', logger: { info: () => undefined } as never });
     const session = await signIn(portal.url);
     expect((await call(session, 'GET', '/api/roles')).json()).toEqual({ layered: false, roles: [], defaultRole: null });
+    expect((await call(session, 'POST', '/api/roles/setup', { titles: 'Dev' })).status).toBe(409);
     const profile = await call(session, 'GET', '/api/profile?role=lead');
     expect(profile.status).toBe(200); // the role is ignored: there is one profile
     const copy = await call(session, 'POST', '/api/answers/copy', { key: 'x', from: 'a', to: 'b' });
@@ -396,4 +399,48 @@ describe('POST /api/apply mode [SRI-127]', () => {
     await makeDummy('lead');
     expect((await call(session, 'GET', '/api/session')).json()['dummy']).toBe(true);
   });
+});
+
+describe('portal role management', () => {
+  it('copies and renames with review history, changes default and confirms deletion', async () => {
+    const { session } = await open();
+    const manage = (action: string, role: string, extra = {}) => call(session, 'POST', '/api/roles/manage', { action, role, ...extra });
+    await markAiAnswer(seeded.home, 'role:lead', 'why this role', {
+      at: new Date().toISOString(), model: 'test', via: 'setup', sources: [], question: { label: 'Why this role?', type: 'text' }, valueHash: valueHash(SECRET),
+    });
+    expect((await manage('copy', 'lead', { name: 'Director' })).json()).toEqual({ selected: 'director' });
+    expect((await manage('rename', 'lead', { name: 'Staff' })).json()).toEqual({ selected: 'staff' });
+    for (const slug of ['director', 'staff']) expect((await aiRecords(seeded.home, 'role:' + slug))['why this role']?.reviewed).toBe(false);
+    expect((await manage('rename', 'ic', { name: 'Dev' })).status).toBe(200);
+    expect((await manage('delete', 'staff', { confirmed: true })).status).toBe(400);
+    expect((await manage('default', 'director')).json()).toEqual({ selected: 'director' });
+    expect((await manage('delete', 'staff')).status).toBe(400);
+    expect((await manage('delete', 'staff', { confirmed: true })).status).toBe(200);
+    expect((await manage('default', 'staff')).status).toBe(400);
+    await call(session, 'POST', '/api/apply', { url: 'https://example.test/jobs/1' });
+    expect((await manage('default', 'dev')).status).toBe(409);
+  });
+  it('checks consent, collisions, stale proposals and one-use reviews', async () => {
+    const model = fakeModel({}, { kind: 'claude-code' });
+    model.extractResume = vi.fn(async () => fakeExtraction());
+    const { session } = await open({ llm: () => model });
+    await writeFile(defaultResumePath(seeded.home), syntheticResume());
+    const setup = (body: unknown) => call(session, 'POST', '/api/roles/setup', body);
+    for (const titles of ['Lead', 'base', 'A,a', 'A,'.padEnd(105, 'b')]) expect((await setup({ titles })).status).toBe(400);
+    const { id } = (await setup({ titles: 'Test,Test Lead' })).json();
+    expect((await setup({ id: 'wrong' })).status).toBe(409);
+    expect((await setup({ id })).status).toBe(400);
+    expect((await setup({ id, selected: ['test'] })).status).toBe(400);
+    expect(model.extractResume).not.toHaveBeenCalled();
+    expect((await setup({ id, consent: true })).status).toBe(200);
+    expect((await setup({ id, selected: [] })).status).toBe(400);
+    expect((await setup({ id, selected: ['test'] })).json()).toEqual({ role: 'test' });
+    expect((await setup({ id, selected: ['test'] })).status).toBe(409);
+  });
+});
+
+it('refuses role mutations when the underlying role is unreadable', async () => {
+  const { session } = await open();
+  await writeFile(layer('lead'), '{');
+  expect((await call(session, 'POST', '/api/roles/manage', { action: 'copy', role: 'lead', name: 'Bad' })).status).toBe(500);
 });

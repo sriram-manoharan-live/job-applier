@@ -80,6 +80,14 @@ it('[R49] lever: question, dummy answers, review, R17 confirmation, mailed code,
   expect(mock.leaks(JSON.stringify(report))).toBe(false);
 }, 240_000);
 
+it.each(['bamboohr', 'teamtailor', 'recruitee', 'rippling'] as const)('[R49] %s guest submission verifies by email locally', async (ats) => {
+  const report = await runFlow(mock, ats, { emailClient: fakeMail(FAKE_ORCA), reportDir });
+  expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);
+  expect(report.submissions).toBe(1);
+  expect(report.audit).toEqual(['submitted']);
+  expect(report.leaked).toBe(false);
+}, 240_000);
+
 it('stays a dry run when the target is not the mock, even with the grant: review is reached, nothing is submitted', async () => {
   const other = await startMockAts({ orca: FAKE_ORCA, mailbox: 'candidate@mock-mail.example' });
   try {

@@ -2,7 +2,7 @@ import type { Frame, Page } from 'playwright';
 import { systemClock, type Clock } from '../net/clock.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
 import type { AtsTarget, DetectableAts as AtsName, KnownTarget } from '../types.ts';
-import { frameMarker, markers, within } from './markers/index.ts';
+import { frameMarkers, markers, within } from './markers/index.ts';
 
 export { confirmAts, markers } from './markers/index.ts';
 export { atsFromUrl, urlMatches } from './url.ts';
@@ -44,8 +44,10 @@ const otherJob = (own: AtsTarget, rule: AtsTarget | undefined) => rule?.ats === 
 
 async function scan(page: Page, rule: AtsTarget | undefined, budgetMs: number): Promise<Scan> {
   const main = page.mainFrame();
-  const found = await Promise.all(page.frames().flatMap((frame) =>
-    atsNames.map(async (ats) => ({ frame, ats, strength: await within(frameMarker(frame, markers[ats]), budgetMs) }))));
+  const found = (await Promise.all(page.frames().map(async frame => {
+    const hits = await within(frameMarkers(frame, atsNames), budgetMs);
+    return (hits ?? []).map(hit => ({ frame, ...hit }));
+  }))).flat();
   const apps = new Map<AtsName, Frame[]>();
   let conflict: Scan['conflict'];
   for (const { frame, ats, strength } of found) {
@@ -148,6 +150,9 @@ export async function detect(page: Page, options: DetectOptions = {}): Promise<D
   const expected = options.expected?.ats === 'generic' ? undefined : options.expected as KnownTarget | undefined;
   const end = clock.now() + timeoutMs;
   await loaded(page, timeoutMs);
+  // An embed slot is diagnostic only. A slow final scan can lose it, but a
+  // previously seen form must never authorize filling a later document.
+  let lastSlot: { url: string; slots: AtsName[] } | undefined;
   for (;;) {
     const url = page.url();
     // The URL rule: the page's own URL, else the resolver's target.
@@ -168,6 +173,8 @@ export async function detect(page: Page, options: DetectOptions = {}): Promise<D
     const used = [page.mainFrame(), ...[...found.apps.values()].flat()];
     const stale = page.url() !== url || used.some((frame) => navigated.has(frame) || frame.isDetached());
     if (!stale) {
+      if (found.slots.length) lastSlot = { url, slots: found.slots };
+      else if (lastSlot?.url === url) found.slots = lastSlot.slots;
       const result = judge(page, url, expected, found, deadline);
       if (result) return result;
     } else if (deadline) {

@@ -20,6 +20,10 @@
     icims: '#iCIMS_SubmitApplication',
     // SuccessFactors (R49): the application's footer button reads Apply on the last step.
     successfactors: '[data-next]',
+    bamboohr: 'button[form="job-application-form"][type=submit]',
+    teamtailor: '#job-application-form input[name=commit]',
+    recruitee: '#offer-application-form button[type=submit]',
+    rippling: 'form:has(input[type=file]) button[type=submit]',
   };
   /** Footer buttons that only send on the last step, by their words. */
   const sendsByName = ['workday', 'ukg', 'adp', 'paylocity', 'dayforce', 'successfactors'];
