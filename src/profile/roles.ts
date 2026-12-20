@@ -81,6 +81,13 @@ export async function roleExists(home: string, role: string): Promise<boolean> {
   return isRoleSlug(role) && await access(path.join(layerDir(home, role), PROFILE_FILE)).then(() => true, () => false);
 }
 
+export async function readBase(home: string) {
+  return {
+    base: await readJson(path.join(layerDir(home, BASE_LAYER), PROFILE_FILE), shown(BASE_LAYER, PROFILE_FILE)) ?? {},
+    baseAnswers: await readJson(path.join(layerDir(home, BASE_LAYER), ANSWERS_FILE), shown(BASE_LAYER, ANSWERS_FILE)) ?? {},
+  };
+}
+
 /** The stored layers of a role. The role must exist; the base may not yet. */
 export async function readRoleFiles(home: string, role: string): Promise<RoleFiles> {
   assertRole(role);
@@ -89,9 +96,8 @@ export async function readRoleFiles(home: string, role: string): Promise<RoleFil
     throw new ProfileError(`No role profile "${role}": list them with \`apply profile list\`, create one with \`apply profile create <name>\`, or open \`apply portal\` to create your first role`);
   }
   return {
-    base: await readJson(path.join(layerDir(home, BASE_LAYER), PROFILE_FILE), shown(BASE_LAYER, PROFILE_FILE)) ?? {},
+    ...await readBase(home),
     role: roleProfile,
-    baseAnswers: await readJson(path.join(layerDir(home, BASE_LAYER), ANSWERS_FILE), shown(BASE_LAYER, ANSWERS_FILE)) ?? {},
     roleAnswers: await readJson(path.join(layerDir(home, role), ANSWERS_FILE), shown(role, ANSWERS_FILE)) ?? {},
   };
 }
@@ -233,7 +239,14 @@ export function splitProfile(profile: Layer, roleKeys: ReadonlySet<string> = new
  */
 export function splitForRole(stored: Pick<RoleFiles, 'base' | 'role'>, given: Layer): { base: Layer; role: Layer } {
   const { base, role } = splitProfile(given, new Set(Object.keys(stored.role)));
-  for (const key of Object.keys(stored.role)) if (Object.hasOwn(stored.base, key)) base[key] = stored.base[key];
+  for (const key of Object.keys(stored.base)) {
+    if (Object.hasOwn(stored.role, key)) base[key] = stored.base[key];
+    else if (Object.hasOwn(role, key)) {
+      // Batch resume imports can also share experience, location and skills.
+      base[key] = role[key];
+      delete role[key];
+    }
+  }
   return { base, role };
 }
 

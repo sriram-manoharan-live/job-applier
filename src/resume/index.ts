@@ -40,6 +40,19 @@ async function readResume(file: string): Promise<Buffer> {
   return readFile(file);
 }
 
+export async function prepareResume(file: string) {
+  const bytes = await readResume(file);
+  const { text } = await extractPdfText(bytes);
+  return { text, bytes };
+}
+
+export async function extractFacts({ text, bytes }: Awaited<ReturnType<typeof prepareResume>>, provider: LlmProvider) {
+  const answer = await provider.extractResume({ pdf: bytes, text, jsonSchema: extractionJsonSchema(), instructions: EXTRACTION_INSTRUCTIONS });
+  const parsed = extractionSchema.safeParse(answer);
+  if (!parsed.success) throw new LlmError('bad-output');
+  return { text, ...verifyExtraction(parsed.data, text) };
+}
+
 /**
  * Reads the candidate's resume (R45): the text is extracted locally, a model reads it into structured values each with a
  * source quote, and only values whose quote is in the resume are kept. The result is a proposal of profile changes that
@@ -47,12 +60,7 @@ async function readResume(file: string): Promise<Buffer> {
  */
 export async function importResume(options: ResumeImportOptions): Promise<ResumeImportResult> {
   const { home, profile, provider, now = () => new Date() } = options;
-  const bytes = await readResume(options.path);
-  const { text } = await extractPdfText(bytes);
-  const answer = await provider.extractResume({ pdf: bytes, text, jsonSchema: extractionJsonSchema(), instructions: EXTRACTION_INSTRUCTIONS });
-  const parsed = extractionSchema.safeParse(answer);
-  if (!parsed.success) throw new LlmError('bad-output');
-  const { facts, dropped } = verifyExtraction(parsed.data, text);
+  const { facts, dropped } = await extractFacts(await prepareResume(options.path), provider);
   const proposal: Proposal = {
     source: 'resume',
     createdAt: now().toISOString(),

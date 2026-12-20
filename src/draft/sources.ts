@@ -93,13 +93,13 @@ async function linkedinText(home: HomePaths): Promise<string | undefined> {
 }
 
 /** Everything the model may ground an answer in: the run's profile (role merged), its answers, the resume and LinkedIn. */
-export async function collectSources(home: HomePaths, profile: LoadedProfile): Promise<Sources> {
+export async function collectSources(home: HomePaths, profile: LoadedProfile, extracted?: string): Promise<Sources> {
   const sources: Sources = {};
   // A valid profile always has a name, so this source is never empty.
   sources.profile = cap(profileText(profile));
   const answerLines = answersText(profile.answers);
   if (answerLines) sources.answers = cap(answerLines);
-  const resume = await resumeText(home);
+  const resume = extracted ?? await resumeText(home);
   if (resume?.trim()) sources.resume = cap(resume.trim());
   const linkedin = await linkedinText(home);
   if (linkedin) sources.linkedin = cap(linkedin);
