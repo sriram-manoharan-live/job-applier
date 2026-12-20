@@ -212,6 +212,51 @@ export function issueField(path, entries) {
   return inside ? inside.name : undefined;
 }
 
+/** The form field an entry belongs to: `contact.email`, `experience.0.title`, `skills`. */
+function fieldOf(name) {
+  const flat = SECTIONS.flatMap((section) => section.repeat ? [] : section.fields).find((field) => field.name === name);
+  if (flat) return { label: flat.label, type: flat.type };
+  const [repeat, index, rest] = name.split('.');
+  const section = repeaters.find((candidate) => candidate.repeat === repeat);
+  const field = section?.fields.find((candidate) => candidate.name === rest);
+  return field ? { label: `${section.title} ${Number(index) + 1}: ${field.label}`, type: field.type } : { label: name };
+}
+
+/** An entry as saved: text trimmed (the save trims it), a checkbox as a boolean. */
+const comparable = (value, type) => type === 'checkbox' ? value === true : typeof value === 'string' ? value.trim() : '';
+
+/** How long a value may be before only its ends are shown in the confirmation. */
+export const MASK_AFTER = 40;
+
+/**
+ * A value as the save confirmation shows it (SRI-124): booleans as yes/no, nothing as (empty), and a long value
+ * by its ends and length only, so the list stays readable and a long answer is not spelled out on screen.
+ */
+export function maskValue(value) {
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+  if (!text) return '(empty)';
+  if (text.length <= MASK_AFTER) return text;
+  return `${text.slice(0, 16)}…${text.slice(-8)} (${text.length} characters)`;
+}
+
+/**
+ * Every field the save would change (SRI-124), so a value the browser autofilled cannot slip in unnoticed:
+ * `[{ path, label, from, to }]` with masked values, in form order. `before` and `after` are form entries
+ * (`fromProfile(stored)` and what the form holds now).
+ */
+export function changedFields(before, after) {
+  const names = [...new Set([...Object.keys(after), ...Object.keys(before)])];
+  const changes = [];
+  for (const name of names) {
+    const { label, type } = fieldOf(name);
+    const from = comparable(before[name], type);
+    const to = comparable(after[name], type);
+    if (from !== to) changes.push({ path: name, label, from: maskValue(from), to: maskValue(to) });
+  }
+  return changes;
+}
+
 /** The required sections as the Profile page names them (first-run onboarding). */
 export const SECTION_TITLES = {
   person: 'Person (first and last name)',

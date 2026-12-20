@@ -304,6 +304,15 @@ td {
   max-height: 80vh;
 }
 
+/* SRI-124: the profile save lists every change before writing it. */
+#profile-confirm {
+  max-width: min(40rem, 90vw);
+}
+
+#profile-changes li {
+  overflow-wrap: anywhere;
+}
+
 .timeline {
   padding-left: 1.25rem;
 }

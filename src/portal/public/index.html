@@ -25,12 +25,12 @@
     <p id="action-status" role="status" aria-live="polite"></p>
     <p id="job-status" role="status"></p>
     <div id="controls" class="controls">
-      <form id="filters" role="search" aria-label="Filter applications">
+      <form id="filters" role="search" aria-label="Filter applications" autocomplete="off">
         <fieldset id="status-filters"><legend>Status</legend></fieldset>
         <label for="ats-filter">ATS</label>
-        <select id="ats-filter"><option value="">All</option></select>
+        <select id="ats-filter" autocomplete="off"><option value="">All</option></select>
         <label for="role-filter">Role</label>
-        <select id="role-filter"><option value="">All</option></select>
+        <select id="role-filter" autocomplete="off"><option value="">All</option></select>
         <label for="text-filter">Search</label>
         <input id="text-filter" type="search" placeholder="Company, title or ATS" autocomplete="off">
         <button id="clear-filters" type="button">Clear filters</button>

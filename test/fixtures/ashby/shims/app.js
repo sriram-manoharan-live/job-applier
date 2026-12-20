@@ -7,6 +7,7 @@
 //                  (default) Ashby's invisible reCAPTCHA: a badge, and an idle challenge frame off-screen
 //  ?parse=late  one more overwrite lands once the LinkedIn field is edited
 //                  ?parse=hang  the resume parse never finishes
+//  window.__fixture.sweep()  a late parse result writes name, email and phone again, after the driver is done (SRI-124)
 (() => {
   const params = new window.URLSearchParams(window.location.search);
   const data = window.__appData;
@@ -21,6 +22,9 @@
     return node;
   };
   const set = (path, value) => { model[path] = value; };
+  fixture.sweep = () => {
+    for (const key of ['_systemfield_name', '_systemfield_email', 'phone']) overwrite(key, parsed[key]);
+  };
 
   // What the resume parser writes: values that differ from the candidate's profile.
   const parsed = {

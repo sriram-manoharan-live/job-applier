@@ -33,6 +33,7 @@ const field = z.object({
   required: z.boolean().optional(),
   unanswered: z.literal(true).optional(),
   ai: z.literal(true).optional(),
+  corrected: z.literal(true).optional(),
 }) satisfies z.ZodType<FieldStatus>;
 const question = z.object({
   key: text,
@@ -99,6 +100,11 @@ export const stateSchema = z.object({
    * whether the candidate has reviewed it. A real submit waits until every one is reviewed.
    */
   aiAnswers: z.array(z.object({ key: text, scope: z.string().min(1).max(300), recordKey: text })).max(500).optional(),
+  /**
+   * SRI-124: labels (never values) of fields the site prefilled at the review stop that the profile did not fill:
+   * the candidate checks them.
+   */
+  prefilled: z.array(text).max(500).optional(),
   /**
    * The run that last drove the application; the submission gate (R17) checks it is still current:
    * not ended, and its pid is the running process.
