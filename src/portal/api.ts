@@ -1,3 +1,8 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { prepareBatch } from '../ai/batch.ts';
+import { copyReviewRecords } from '../draft/provenance.ts';
+import { copyRole, deleteRole, renameRole } from '../profile/index.ts';
 import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { acceptAll, decideAiAnswer, listAiAnswers, REVIEW_ACTIONS, ReviewError, type ReviewAction } from '../ai/review.ts';
@@ -181,6 +186,8 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
 
   /** One resume import at a time: each is a model call that takes a while and costs money. */
   let reading = false;
+  type Batch = Awaited<ReturnType<typeof prepareBatch>>;
+  let pending: { id: string; batch: Batch; review?: Awaited<ReturnType<Batch['draft']>> } | undefined;
   /** One drafting batch at a time (R46), for the same reason. */
   let drafting = false;
   /** The provenance scope of the bank an answers request edits. */
@@ -496,6 +503,66 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       });
     }],
     ['GET', '/api/jobs/current', async () => ({ json: { job: runner.current ?? null } })],
+    ['POST', '/api/roles/manage', async ({ body }) => {
+      const parsed = z.discriminatedUnion('action', [
+        z.object({ action: z.enum(['copy', 'rename']), name: z.string().trim().min(1).max(100), role: z.string().min(1) }),
+        z.object({ action: z.literal('default'), role: z.string().min(1) }),
+        z.object({ action: z.literal('delete'), role: z.string().min(1), confirmed: z.literal(true) }),
+      ]).safeParse(await body());
+      if (!parsed.success) throw new HttpError(400, 'Check the action, role and confirmation');
+      const action = parsed.data;
+      return serial(async () => {
+        const role = await requestedRole(action.role);
+        if (runner.busy) throw new HttpError(409, 'Wait for the application to finish');
+        try {
+          if (action.action === 'default') {
+            await setDefaultRole(home!, role);
+            started = role;
+          } else if (action.action === 'delete') {
+            await deleteRole(home!, role);
+          } else {
+            const rename = action.action === 'rename';
+            const created = await (rename ? renameRole : copyRole)(home!, role, action.name);
+            await copyReviewRecords(context.home, role, created.slug);
+            if (rename && started === role) started = created.slug;
+            return { json: { selected: created.slug } };
+          }
+          return { json: { selected: await portalRole() } };
+        } catch (error) {
+          if (error instanceof RoleError) throw new HttpError(400, 'Use a unique valid name and keep the default and last role.');
+          throw error;
+        }
+      });
+    }],
+    ['POST', '/api/roles/setup', async ({ body }) => {
+      if (!layered || reading) throw new HttpError(409, 'Setup needs role profiles and an idle resume reader');
+      const request = asObject(await body());
+      reading = true;
+      try {
+        if (typeof request['titles'] === 'string') {
+          const batch = await prepareBatch(context.home, request['titles'], await context.provider(), (await loadConfig(context.home.root)).llm);
+          pending = { batch, id: randomUUID() };
+          return { json: { id: pending.id, cost: batch.cost } };
+        }
+        if (!pending || pending.id !== request['id']) throw new HttpError(409, 'Restart setup to review the current proposal');
+        if (request['consent'] === true && !pending.review) {
+          pending.review = await pending.batch.draft();
+          const { changes, proposals } = pending.review;
+          return { json: { changes, proposals } };
+        }
+        const selected = z.array(z.string()).safeParse(request['selected']);
+        if (!selected.success || !pending.review) throw new HttpError(400, 'Review the proposals before saving');
+        const review = pending.review;
+        const role = await serial(() => review.save(selected.data));
+        pending = undefined;
+        return { json: { role } };
+      } catch (error) {
+        if (error instanceof RoleError || error instanceof ResumeError || error instanceof LlmError) throw new HttpError(400, error.message);
+        throw error;
+      } finally {
+        reading = false;
+      }
+    }],
     ['GET', '/api/roles', async () => {
       if (source.kind === 'file') return { json: { layered: false, roles: [], defaultRole: null } };
       // The page pre-selects the role the portal was started with: `--role`, else the default role.

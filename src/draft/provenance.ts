@@ -118,3 +118,10 @@ export async function markReviewed(home: HomePaths, scope: string, key: string, 
   };
   await write(home, file);
 }
+
+/** Keep review requirements when a role's directory is copied or moved. */
+export async function copyReviewRecords(home: HomePaths, from: string, to: string): Promise<void> {
+  const file = await read(home);
+  file.scopes[`role:${to}`] = file.scopes[`role:${from}`] ?? {};
+  await write(home, file);
+}

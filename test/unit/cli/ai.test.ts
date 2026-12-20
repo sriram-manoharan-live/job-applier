@@ -1,4 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- parsed CLI JSON is asserted on loosely */
+import { prepareBatch } from '../../../src/ai/batch.ts';
+import { SETTINGS } from '../ai/fixture.ts';
+import { fakeExtraction } from '../resume/extraction.ts';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -266,4 +269,74 @@ describe('[R56] flag rules', () => {
     expect(await main(argv, { write: vi.fn() }, err, { start: async () => undefined, source: async () => seed.source })).toBe(1);
     expect(err.write.mock.calls[0]![0]).toContain(message);
   });
+});
+
+describe('setup --roles', () => {
+  it('extracts once, reuses sources, and saves only reviewed roles', async () => {
+    const model = fakeModel(setupReply);
+    model.extractResume = vi.fn(async () => fakeExtraction());
+    const result = await apply(['setup', '--roles', 'Director,Staff Engineer,QA', '--resume', path.join(seed.home.root, 'resume.pdf')], { model, typed: 'y\ny\ny\nn\n' });
+    expect(result.stderr).toContain('Roles saved: 2');
+    expect(model.extractResume).toHaveBeenCalledTimes(1);
+    expect(new Set(model.calls.map(({ context }) => context)).size).toBe(1);
+    expect(model.calls.every(({ pdf }) => !pdf)).toBe(true);
+    expect(model.calls.filter(({ prompt }) => prompt.startsWith(PROFILE_INSTRUCTIONS))).toHaveLength(3);
+    expect((await readRoleFiles(seed.home.root, 'director')).base).toMatchObject({ person: { firstName: 'Avery' }, skills: ['TypeScript', 'Kubernetes'] });
+    await expect(readRoleFiles(seed.home.root, 'qa')).rejects.toThrow();
+  });
+  it('requires review, consent, a valid file and valid arguments', async () => {
+    const args = ['setup', '--roles', 'Staff,VP'];
+    expect((await apply(args)).stderr).toContain('terminal');
+    expect((await apply(args, { typed: 'n\n' })).stderr).toContain('Nothing was sent');
+    expect((await apply([...args, '--resume', 'missing.pdf'], { typed: '' })).stderr).toContain('not found');
+    expect((await apply(['setup', '--resume', 'a'])).code).not.toBe(0);
+    expect((await apply([...args, '--title', 'a'])).code).not.toBe(0);
+    expect((await apply(['list', '--roles', 'a'])).code).not.toBe(0);
+  });
+});
+
+it('keeps batch drafts private until review and binds AI history to each new role', async () => {
+  const model = fakeModel((input: StructuredInput<unknown>) => {
+    if (input.prompt.startsWith(PROFILE_INSTRUCTIONS)) {
+      return { headline: input.prompt.includes('Director') ? 'Director' : 'Staff', summary: 'I use TypeScript.', skills: ['TypeScript'],
+        sources: [{ kind: 'resume', quote: 'Staff Engineer, Initech Example' }], confidence: 'high' };
+    }
+    const reply = setupReply(input) as Record<string, unknown>;
+    for (const id of Object.keys(reply)) {
+      if (input.prompt.split(id + ':\n')[1]?.split('\n\n')[0]?.includes('Who is your current employer')) {
+        reply[id] = typed('Initech Example', 'resume', 'Staff Engineer, Initech Example');
+      }
+    }
+    return reply;
+  });
+  model.extractResume = async () => fakeExtraction();
+  await rm(path.join(seed.home.root, 'profiles'), { recursive: true });
+  const batch = await prepareBatch(seed.home, 'Staff,Director', model, SETTINGS);
+  const review = await batch.draft();
+  await expect(readRoleFiles(seed.home.root, 'staff')).rejects.toThrow();
+  expect(await review.save(['staff', 'director'])).toBe('staff');
+  for (const slug of ['staff', 'director']) {
+    const files = await readRoleFiles(seed.home.root, slug);
+    expect(files.role['headline']).toBe(files.role['title']);
+    expect(files.role['skills']).toEqual(['TypeScript']);
+    expect(files.roleAnswers['who is your current employer']).toBe('Initech Example');
+    expect((await aiRecords(seed.home, 'role:' + slug))['who is your current employer']?.reviewed).toBe(false);
+    expect(files.base).not.toHaveProperty('voluntary');
+    expect(files.base).not.toHaveProperty('workAuthorization');
+  }
+  await expect(review.save(['staff'])).rejects.toThrow(/retry/);
+});
+
+it('handles cap limits, declined proposals and failures without creating roles', async () => {
+  const args = ['setup', '--roles', 'Dev', '--yes', '--provider', 'anthropic'];
+  const model = fakeModel(setupReply);
+  model.extractResume = async () => fakeExtraction();
+  expect((await apply(args, { model, typed: 'n\n' })).stderr).toContain('Roles saved: 0');
+  expect((await apply(args, { model, typed: '', config: { llm: { maxSetupCostUsd: 0 } } })).stderr).toContain('exceeds');
+  expect((await apply(args, { typed: '', config: {} })).code).toBe(1);
+  const expensive = fakeModel(setupReply, { usage: { input: 0, output: 10000000, cacheRead: 0, cacheWrite: 0 } });
+  expensive.extractResume = async () => fakeExtraction();
+  const batch = await prepareBatch(seed.home, 'Dev', expensive, SETTINGS);
+  await expect(batch.draft()).rejects.toThrow(/cap/);
+  await expect(readRoleFiles(seed.home.root, 'dev')).rejects.toThrow();
 });
