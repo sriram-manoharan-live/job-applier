@@ -1,8 +1,9 @@
 import { parseArgs } from 'node:util';
 import {
-  defaultRole, fileSource, isDryRun, isRoleSlug, loadFromSource, migrateLegacyProfile, roleSource, sourceRole,
+  defaultRole, fileSource, finishProfileHint, inspectSource, isDryRun, isRoleSlug, loadFromSource, migrateLegacyProfile, onlyMissing,
+  ProfileError, roleExists, roleSource, sourceRole,
 } from '../profile/index.ts';
-import type { LoadedProfile, ProfileSource } from '../profile/index.ts';
+import type { LoadedProfile, ProfileSource, RoleState } from '../profile/index.ts';
 import { homePaths, resolveHomeRoot } from '../home/layout.ts';
 import { ApplicationStore } from '../state/index.ts';
 import { stringLeaves } from '../log/index.ts';
@@ -16,7 +17,7 @@ import { MAIL_USAGE, validMailArgs } from './commands/mail.ts';
 import { newDriverCommand } from './commands/new-driver.ts';
 import { OWNED_USAGE, validOwnedArgs } from './commands/owned.ts';
 import { profileCheckCommand, profileCommand, validProfileArgs } from './commands/profile.ts';
-import type { CommandContext, CommandHandler, CommandIo, CommandOutcome } from './commands/types.ts';
+import type { CommandContext, CommandHandler, CommandIo, CommandOutcome, ProfileState } from './commands/types.ts';
 import { OUTCOME_EXIT_CODE, redactResult, redactText } from './result.ts';
 import type { CliResult } from './result.ts';
 
@@ -27,6 +28,11 @@ const COMMANDS = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'stat
 const ROLE_COMMANDS = new Set(['apply', 'resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture', 'portal', 'import', 'setup', 'answers']);
 /** The commands that can answer unknown questions with the model (R56). */
 const LIVE_COMMANDS = new Set(['apply', 'fill', 'review', 'resume']);
+/**
+ * The commands a new candidate fills their profile with (first-run onboarding): they run on a role profile that is not
+ * finished yet, and `portal` also with no role at all. Every other command needs a complete profile.
+ */
+const ONBOARDING_COMMANDS = new Set(['portal', 'import', 'setup']);
 const REQUIRED_ONE = new Set(['resolve', 'detect', 'fill', 'review', 'submit', 'resume', 'capture', 'show', 'draft', 'report']);
 
 export interface SourceRequest {
@@ -39,6 +45,8 @@ export interface SourceRequest {
 export interface MainDependencies {
   start?: () => Promise<unknown>;
   load?: (source: ProfileSource) => Promise<LoadedProfile>;
+  /** For the onboarding commands: the profile as stored, complete or not. */
+  inspect?: (source: ProfileSource) => Promise<RoleState>;
   /** Where the profile comes from when `--profile` does not say. */
   source?: (request: SourceRequest) => Promise<ProfileSource>;
   profileCommand?: (args: string[]) => Promise<CommandOutcome>;
@@ -184,6 +192,32 @@ export async function selectSource(request: SourceRequest, home: string = resolv
   return roleSource(home, stored?.role ?? await defaultRole(home));
 }
 
+/** What an onboarding command runs with when its role does not exist yet: nothing at all. */
+const NO_PROFILE = Object.freeze({ schemaVersion: 1, experience: [], education: [], skills: [], answers: {}, resumePath: '' }) as unknown as LoadedProfile;
+
+/** The profile an onboarding command runs with, and how far along it is. */
+async function onboardingProfile(
+  source: ProfileSource, inspect: (source: ProfileSource) => Promise<RoleState>,
+): Promise<{ profile: LoadedProfile; state: ProfileState }> {
+  if (source.kind === 'role' && !await roleExists(source.home, source.role)) return { profile: NO_PROFILE, state: { kind: 'no-role' } };
+  const found = await inspect(source);
+  return found.complete
+    ? { profile: found.profile, state: { kind: 'complete' } }
+    : { profile: found.partial, state: { kind: 'incomplete', missing: found.missing } };
+}
+
+/** The profile every other command runs with: complete, or an error that says what is missing and where to fill it. */
+async function completeProfile(source: ProfileSource, load: (source: ProfileSource) => Promise<LoadedProfile>): Promise<LoadedProfile> {
+  try {
+    return await load(source);
+  } catch (error) {
+    if (error instanceof ProfileError && onlyMissing(error.issues)) {
+      throw new ProfileError(`${error.message}\n${finishProfileHint(error.issues)}`, error.issues);
+    }
+    throw error;
+  }
+}
+
 function resultFor(outcome: CommandOutcome, mode: CommandContext['mode']): CliResult {
   const result: CliResult = {
     appId: outcome.appId ?? null,
@@ -254,11 +288,14 @@ export async function main(
         ...(source.kind === 'file' ? [source.path] : []), ...[parsed.values.profile, parsed.values.answers].filter((value) => value !== undefined),
       ];
       redactor = createRedactor(sensitiveValues);
-      const profile = await (deps.load ?? loadFromSource)(source);
+      const { profile, state } = ONBOARDING_COMMANDS.has(selected.name)
+        ? await onboardingProfile(source, deps.inspect ?? inspectSource)
+        : { profile: await completeProfile(source, deps.load ?? loadFromSource), state: { kind: 'complete' } as const };
       sensitiveValues.push(...stringLeaves(profile));
       redactor = createRedactor(sensitiveValues);
-      // A dummy profile (any dummy part of a role profile) is unconditionally dry-run, including when --live is supplied.
-      mode = isDryRun(profile) ? 'dry-run' : parsed.values.live ? 'live' : 'dry-run';
+      // A dummy profile (any dummy part of a role profile) is unconditionally dry-run, including when --live is supplied;
+      // so is a profile that is not complete yet.
+      mode = isDryRun(profile) || state.kind !== 'complete' ? 'dry-run' : parsed.values.live ? 'live' : 'dry-run';
       const handler = deps.registry?.[selected.name as keyof typeof commandRegistry] ?? commandRegistry[selected.name as keyof typeof commandRegistry];
       const context: CommandContext = {
         command: selected.name,
@@ -268,6 +305,7 @@ export async function main(
         profileSource: source,
         role: sourceRole(source),
         profile,
+        ...(state.kind !== 'complete' && { profileState: state }),
         io: {
           ...(deps.io ?? { input: process.stdin, isTTY: process.stdin.isTTY === true }),
           output: err,
@@ -295,7 +333,8 @@ export async function main(
       const result: CliResult = { appId: null, status: 'error', mode, step: 'cli', exitCode: 1, screenshotDir: null };
       out.write(`${JSON.stringify(result)}\n`);
     }
-    err.write(`${safeMessage}\n${json ? '' : USAGE}`);
+    // The usage text helps with a mistyped command, not with a profile that needs work.
+    err.write(`${safeMessage}\n${json || error instanceof ProfileError ? '' : USAGE}`);
     return 1;
   }
 }

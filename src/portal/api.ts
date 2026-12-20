@@ -14,11 +14,12 @@ import { acceptChanges, readProposal, settleChanges, type ImportSource } from '.
 import { LlmError, type LlmProvider } from '../llm/index.ts';
 import { defaultResumePath, importResume, ResumeError } from '../resume/index.ts';
 import {
-  answerLayer, AnswerValueSchema, answersQuestion, deepMerge, DUMMY_PROFILE, isRoleSlug, listRoles, normalizeQuestionKey,
-  loadFromSource, ProfileError, profileStore, readRoleFiles, roleExists, roleSource, splitForRole, writeProfile, writeRoleFiles, type AnswerBank,
-  type ProfileSource,
+  answerLayer, AnswerValueSchema, answersQuestion, createRole, deepMerge, defaultRole, DUMMY_PROFILE, finishProfileHint, inspectSource, isDryRun, isRoleSlug,
+  listRoles, loadFromSource, missingSections, normalizeQuestionKey, ProfileError, profileStore, readRoleFiles, roleExists, RoleError,
+  roleSource, setDefaultRole, splitForRole, writeProfile, writeRoleFiles, type AnswerBank, type ProfileSource, type RoleState,
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
+import type { RunMode } from '../types.ts';
 import { InvalidTransition, isStatus, type Tracker, type TrackerEntry } from '../tracker/index.ts';
 import { assistRoutes } from './assist.ts';
 import { currentFingerprint, isOpen, profileChanged } from './freshness.ts';
@@ -35,7 +36,7 @@ export interface ApiContext {
   /** The portal's profile: one file, or role profiles with the role the portal was started with (R55). */
   source: ProfileSource;
   runner: JobRunner;
-  /** Options every run the portal starts gets: `--live` only when the portal is live, `--headless` when asked. */
+  /** Options every run the portal starts gets (`--headless` when asked). The run's mode is chosen per run, never here. */
   runArgs: string[];
   /** The private (0700) directory a resume's answers file is written under, in a new 0700 directory each time. */
   tempRoot: string;
@@ -69,8 +70,8 @@ async function tracked<T>(operation: () => Promise<T>): Promise<T> {
 
 interface Usage { appId: string; company: string; title?: string | null | undefined; status: string }
 
-const summary = ({ appId, ats, company, title, jobUrl, status, role, createdAt, updatedAt }: TrackerEntry) =>
-  ({ appId, ats, company, title, jobUrl, status, role: role ?? null, createdAt, updatedAt });
+const summary = ({ appId, ats, company, title, jobUrl, status, role, mode, createdAt, updatedAt }: TrackerEntry) =>
+  ({ appId, ats, company, title, jobUrl, status, role: role ?? null, mode: mode ?? null, createdAt, updatedAt });
 
 /** A job URL the portal may start a run for: http(s) only, at most 2000 characters. */
 function jobUrl(value: unknown): string {
@@ -97,18 +98,61 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
   const { tracker, store, source, runner } = context;
   const layered = source.kind === 'role';
   const home = source.kind === 'role' ? source.home : undefined;
+  /**
+   * The portal's own role: the one it was started with, while it exists. On a first run it may not exist yet (R55
+   * onboarding): then the default role, else the first one there is, else none until the candidate creates one.
+   */
+  let started = source.kind === 'role' ? source.role : undefined;
+  const portalRole = async (): Promise<string | undefined> => {
+    const { home: root } = source as { home: string };
+    if (started !== undefined && await roleExists(root, started)) return started;
+    const fallback = await defaultRole(root);
+    if (await roleExists(root, fallback)) return fallback;
+    return (await listRoles(root))[0]?.slug;
+  };
   /** The role a request names (`?role=`), else the portal's; refused when it does not exist. */
   const requestedRole = async (value: unknown): Promise<string> => {
     if (source.kind !== 'role') throw new HttpError(409, 'Role profiles are not in use: the portal runs with one profile file');
-    const role = value === undefined || value === null || value === '' ? source.role : value;
+    const given = value === undefined || value === null || value === '';
+    const role = given ? await portalRole() : value;
+    if (role === undefined) throw new HttpError(409, 'No role profile yet: create your first role on the Profile page');
     if (typeof role !== 'string' || !isRoleSlug(role) || !await roleExists(source.home, role)) {
       throw new HttpError(400, 'No such role');
     }
     return role;
   };
+  /** Where a profile stands, for the onboarding view: the missing paths and sections only, never a value. */
+  const completeness = (state: RoleState) => state.complete
+    ? { complete: true, missing: [], sections: [] }
+    : { complete: false, missing: state.missing, sections: missingSections(state.missing) };
+  /** Where a stored profile stands; one with wrong values (to fix in the editor) is not complete, with its issues. */
+  const standing = async (chosen: ProfileSource) => {
+    try {
+      return completeness(await inspectSource(chosen));
+    } catch (error) {
+      if (error instanceof ProfileError && error.issues.length) return { complete: false, missing: [], sections: [], issues: error.issues };
+      throw error;
+    }
+  };
+  /** An application runs only with a complete profile; the Apply page says so too, but the server decides. */
+  const requireComplete = async (chosen: ProfileSource): Promise<void> => {
+    const state = await validated(() => inspectSource(chosen));
+    if (!state.complete) {
+      throw new HttpError(409, finishProfileHint(state.missing), { missing: state.missing, sections: missingSections(state.missing) });
+    }
+  };
   /** The profile an application is filled with: its own role when it has one, else the portal's. */
   const sourceFor = (role: string | undefined): ProfileSource =>
     source.kind === 'role' && role ? roleSource(source.home, role) : source;
+  /** `--live` for a run the candidate chose to make real; a dry run needs no flag. */
+  const modeArgs = (mode: RunMode): string[] => mode === 'live' ? ['--live'] : [];
+  /** Whether a real application is possible with this role's profile: a dummy one (any dummy layer) is never real. */
+  const realAllowance = async (role: string | undefined): Promise<{ realAllowed: boolean; reason: string | null }> => {
+    const loaded = await loadFromSource(sourceFor(role)).catch(() => undefined);
+    if (!loaded) return { realAllowed: false, reason: 'The profile could not be read, so only a dry run is possible.' };
+    if (isDryRun(loaded)) return { realAllowed: false, reason: 'The dummy profile is loaded: only a dry run is possible.' };
+    return { realAllowed: true, reason: null };
+  };
   /** The options that give a child the same profile. */
   const profileArgs = (role: string | undefined): string[] => {
     const chosen = sourceFor(role);
@@ -346,8 +390,8 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['POST', '/api/applications/:id/resume', async ({ params }) => {
       const state = await openState(params['id']!);
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
-      const args = ['resume', state.appId, '--json', ...profileArgs(state.role), ...context.runArgs];
-      if (!state.pendingQuestions.length) return { status: 202, json: { job: runner.start(state.appId, args) } };
+      const args = ['resume', state.appId, '--json', ...modeArgs(state.mode), ...profileArgs(state.role), ...context.runArgs];
+      if (!state.pendingQuestions.length) return { status: 202, json: { job: runner.start(state.appId, args, undefined, 'resume', state.mode) } };
       // With nothing answered yet, questions that are all optional need no answers; a required one does.
       const stored = answered.get(state.appId) ?? [];
       // The questions may have changed since (a resume from the terminal): stale answers are asked for again.
@@ -365,7 +409,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         const file = path.join(directory, 'answers.json');
         await writeFileAtomic(file, JSON.stringify(Object.fromEntries(answers.map(({ key, value }) => [key, value]))));
         // Another resume may have started while the file was written: then this one is refused here.
-        const job = runner.start(state.appId, [...args, '--answers', file], cleanup);
+        const job = runner.start(state.appId, [...args, '--answers', file], cleanup, 'resume', state.mode);
         answered.delete(state.appId);
         return { status: 202, json: { job } };
       } catch (error) {
@@ -382,8 +426,8 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
       // `apply <stored URL>` resolves to the same appId and restarts it from the current profile; it stops at review
       // and never submits. The CLI takes only a URL there, not an appId.
-      const args = [state!.target.applyUrl, '--json', ...profileArgs(state!.role), ...context.runArgs];
-      return { status: 202, json: { job: runner.start(application.appId, args, undefined, 'refill') } };
+      const args = [state!.target.applyUrl, '--json', ...modeArgs(state!.mode), ...profileArgs(state!.role), ...context.runArgs];
+      return { status: 202, json: { job: runner.start(application.appId, args, undefined, 'refill', state!.mode) } };
     }],
     // AI-drafted answers to an application's pending questions (R46): drafts with their sources, the cost before a
     // batch, and the candidate's decision on each. Only an accepted or edited answer reaches the answers bank.
@@ -455,27 +499,73 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['GET', '/api/roles', async () => {
       if (source.kind === 'file') return { json: { layered: false, roles: [], defaultRole: null } };
       // The page pre-selects the role the portal was started with: `--role`, else the default role.
-      return { json: { layered: true, roles: await listRoles(source.home), defaultRole: source.role } };
+      return { json: { layered: true, roles: await listRoles(source.home), defaultRole: await portalRole() ?? null } };
+    }],
+    // First run (R55 onboarding): the candidate's first role, or another one, made from the portal. The first role
+    // becomes the default (and the portal's), as does any role created with `makeDefault`.
+    ['POST', '/api/roles', async ({ body }) => {
+      if (source.kind !== 'role') throw new HttpError(409, 'Role profiles are not in use: the portal runs with one profile file');
+      const request = asObject(await body());
+      const name = request['name'];
+      if (typeof name !== 'string' || !name.trim() || name.length > 100) throw new HttpError(400, 'Give the role a name (up to 100 characters)');
+      return serial(async () => {
+        const first = await portalRole() === undefined;
+        let created;
+        try {
+          created = await createRole(source.home, name);
+        } catch (error) {
+          // The store's messages quote the name; the portal never echoes what it was sent.
+          if (error instanceof RoleError) {
+            throw new HttpError(400, /already exists/.test(error.message) ? 'A role with that name already exists' : 'Give the role a name with letters or digits (not "base")');
+          }
+          throw error;
+        }
+        if (first || request['makeDefault'] === true) {
+          await setDefaultRole(source.home, created.slug);
+          started = created.slug;
+        }
+        // A role was just made, so the portal has one.
+        return { status: 201, json: { role: { ...created, default: started === created.slug }, roles: await listRoles(source.home), defaultRole: (await portalRole())! } };
+      });
+    }],
+    // Where onboarding stands: whether there is a role yet, and what the chosen role's profile still lacks (paths only).
+    ['GET', '/api/onboarding', async ({ query }) => {
+      if (source.kind === 'file') return { json: { layered: false, needsRole: false, role: null, ...await standing(source) } };
+      if (!query.get('role') && await portalRole() === undefined) {
+        return { json: { layered: true, needsRole: true, role: null, complete: false, missing: [], sections: [] } };
+      }
+      const role = await requestedRole(query.get('role'));
+      return { json: { layered: true, needsRole: false, role, ...await standing(roleSource(source.home, role)) } };
     }],
     // A new application for a job URL with the chosen role (R55). Like every `apply <url>`, the run stops at review:
     // nothing is ever submitted from here, and a submit still needs the candidate's own confirmation.
+    // Whether this role's profile allows a real application (the Apply page disables the choice otherwise).
+    ['GET', '/api/apply/mode', async ({ query }) => {
+      const role = layered ? await requestedRole(query.get('role')) : undefined;
+      return { json: await realAllowance(role) };
+    }],
     ['POST', '/api/apply', async ({ body }) => {
       const request = asObject(await body());
       const url = jobUrl(request['url']);
       const role = layered ? await requestedRole(request['role']) : undefined;
+      await requireComplete(sourceFor(role));
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
       // R56: the Apply page's "Answer unknown questions with AI" box; absent, config.json decides.
       const ai = request['ai'] === true ? ['--ai'] : request['ai'] === false ? ['--no-ai'] : [];
+      // Dry run unless a real application is asked for; a dummy profile is dry run whatever the request says.
+      const asked = request['mode'];
+      if (asked !== undefined && asked !== 'dry-run' && asked !== 'live') throw new HttpError(400, 'mode must be dry-run or live');
+      const mode: RunMode = asked === 'live' && (await realAllowance(role)).realAllowed ? 'live' : 'dry-run';
       // R52: a job board posting opens in the candidate's own browser, with the answer panel here; nothing is automated there.
-      const args = ['--assisted', url, '--json', ...profileArgs(role), ...ai, ...context.runArgs];
-      return { status: 202, json: { job: runner.start(null, args, undefined, 'apply') } };
+      const args = ['--assisted', url, '--json', ...modeArgs(mode), ...profileArgs(role), ...ai, ...context.runArgs];
+      return { status: 202, json: { job: runner.start(null, args, undefined, 'apply', mode) } };
     }],
     ['GET', '/api/profile', async ({ query }) => {
       if (!layered) return { json: { profile: (await readProfile()).raw } };
       const role = await requestedRole(query.get('role'));
       const { base, role: own } = await roleFiles(role);
       // The editor works on the whole profile; a save splits it back into the base and the role.
-      return { json: { profile: deepMerge(base, own), role } };
+      return { json: { profile: deepMerge(base, own), role, ...await standing(roleSource(home!, role)) } };
     }],
     // A starting point for trying the portal: the editor shows it, and nothing is written until it is saved.
     ['GET', '/api/profile/dummy', async () => ({ json: { profile: DUMMY_PROFILE } })],
@@ -485,9 +575,10 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         const role = await requestedRole(query.get('role'));
         return serial(async () => {
           const { base, role: next } = splitForRole(await roleFiles(role), given);
-          await validated(() => writeRoleFiles(home!, role, { base, role: next }));
+          // An unfinished profile is saved too (onboarding fills it in steps); the response says what is still missing.
+          const state = await validated(() => writeRoleFiles(home!, role, { base, role: next }));
           answered.clear();
-          return { json: { profile: deepMerge(base, next), role } };
+          return { json: { profile: deepMerge(base, next), role, ...completeness(state) } };
         });
       }
       return serial(async () => {

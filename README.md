@@ -7,6 +7,11 @@ Applicant tracking systems to support (one driver each, behind a common interfac
 - Ashby (jobs.ashbyhq.com): single-page form.
 - Greenhouse (boards.greenhouse.io / gh_jid on company sites, often an iframe).
 - Jobvite (company career pages with ?p=job/<id>/apply, jobs.jobvite.com).
+- iCIMS (careers-<co>.icims.com/jobs/<id>/<slug>/job, often framed in the employer's careers page as `icims_content_iframe`):
+  email login with an account per portal (the Workday account rule), then profile, job questions, voluntary
+  self-identification and an electronic signature. The signature and the portal's consents are never filled by the tool:
+  the run stops at review on the signature page and you sign in the window.
+- SmartRecruiters (jobs.smartrecruiters.com postings and oneclick apply; the privacy consent is asked once per company, the profile import is never used).
 - Others (e.g. hackajob, LinkedIn wrapper links): resolve to the underlying ATS link; if it needs a login the tool cannot do, stop and ask.
 
 Test links provided by the author:
@@ -50,6 +55,13 @@ person. If either layer has `"dummy": true`, the whole run is dry-run.
 - `apply portal [--role <role>]`: the **Apply** page takes a job URL and a role (pre-selected to the default) and starts a
   run that stops at review; the board shows and filters applications by role; the profile and answers editors work
   per role and can copy answers between roles.
+- **First run**: `apply portal` starts even with no profile. With no role yet, the Profile page offers "Create your
+  first role" (it becomes the default); with an unfinished profile it lists the missing sections. `apply import resume`,
+  `apply import linkedin` and `apply setup` work on an empty or unfinished profile and propose what your sources say
+  (name, contact, links, education, experience, skills). Work authorization, sponsorship and voluntary (EEO) answers
+  are never imported or guessed: you give them on the Profile page. Until the profile is complete, `apply <url>` and the
+  Apply page refuse, naming the missing paths (never a value). A role without its own `resume.pdf` (nor the base's)
+  uses `~/.job-applier/resume.pdf`, the file `apply import resume` reads.
 - A single `~/.job-applier/profile.json` from before roles is migrated on first use into `base` + the role `default`
   (validated first; the old file is kept as `profile.json.migrated`). `--profile <file>` still runs with one file.
 
@@ -200,7 +212,7 @@ your explicit confirmation (R17). Nothing here prints a profile value, so an age
    click **Submit yourself** in the window (the run notices the site's confirmation and records it as submitted by you),
    or run `apply submit <appId>` and retype the company name and job ID. Closing the window without submitting is recorded
    as `declined`; nothing is sent.
-5. **Workday**: a tenant account is created only after you answer `yes` to the prompt. The generated password goes into the
+5. **Workday and iCIMS**: a tenant account is created only after you answer `yes` to the prompt. The generated password goes into the
    macOS Keychain (`job-applier:<tenant-host>`), and the verification code is read from your Gmail through Orca.
 6. **Record the outcome:** `apply report <appId>` prints the ATS, statuses, audit outcomes (`submitted` by `tool` or
    `candidate`, `blocked`, `declined`) and the absolute paths of the screenshots on this machine, with no profile value,
@@ -265,11 +277,11 @@ node bin/apply.ts --version
 
 ### Local mock ATS (R32)
 
-`test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite- and Workday-style
+`test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite-, Workday-, SmartRecruiters- and iCIMS-style
 flows built from the sanitized fixtures, with working Submit, Create Account, Sign In and verification-code
 endpoints. `npm run e2e:mock` drives each flow through the CLI with the dummy profile: `apply <url>` stops for
-questions, `apply resume --answers` answers them with dummy values, Workday creates an account and enters the
-mailed code, the run holds at review, and `apply submit --company … --job-id …` submits and enters the code. The
+questions, `apply resume --answers` answers them with dummy values, Workday and iCIMS create an account and enter the
+mailed code (iCIMS's e-signature is typed by the harness as the candidate), the run holds at review, and `apply submit --company … --job-id …` submits and enters the code. The
 server records each submission (field names only). Screenshots and a report (statuses and paths, no codes and no
 mail bodies) go to `test-results/e2e-mock/`.
 

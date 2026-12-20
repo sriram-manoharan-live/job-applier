@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { writeFileAtomic } from '../home/atomic.ts';
 import { ifPresent } from '../state/files.ts';
 import { parseProfile, ProfileError, type LoadedProfile, type ProfileIssue } from './load.ts';
+import { onlyMissing } from './completeness.ts';
 import { BASE_LAYER, isRoleSlug } from './role-slug.ts';
 import { AnswerValueSchema } from './schema.ts';
 
@@ -85,7 +86,7 @@ export async function readRoleFiles(home: string, role: string): Promise<RoleFil
   assertRole(role);
   const roleProfile = await readJson(path.join(layerDir(home, role), PROFILE_FILE), shown(role, PROFILE_FILE));
   if (!roleProfile) {
-    throw new ProfileError(`No role profile "${role}": list them with \`apply profile list\`, or create one with \`apply profile create <name>\``);
+    throw new ProfileError(`No role profile "${role}": list them with \`apply profile list\`, create one with \`apply profile create <name>\`, or open \`apply portal\` to create your first role`);
   }
   return {
     base: await readJson(path.join(layerDir(home, BASE_LAYER), PROFILE_FILE), shown(BASE_LAYER, PROFILE_FILE)) ?? {},
@@ -114,10 +115,18 @@ function layerPath(home: string, role: string, files: RoleFiles, key: 'resume' |
   return undefined;
 }
 
-/** Without a `resume` anywhere: the role's own `resume.pdf` when it has one, else the base's. */
+/**
+ * Without a `resume` anywhere: the role's own `resume.pdf` when it has one, else the base's, else the one in the home
+ * directory that `apply import resume` reads (a first run's only resume); a missing file is reported as the base's.
+ */
 async function defaultResume(home: string, role: string): Promise<string> {
+  const exists = (file: string) => access(file).then(() => true, () => false);
   const own = path.join(layerDir(home, role), 'resume.pdf');
-  return await access(own).then(() => own, () => path.join(layerDir(home, BASE_LAYER), 'resume.pdf'));
+  const shared = path.join(layerDir(home, BASE_LAYER), 'resume.pdf');
+  const imported = path.join(home, 'resume.pdf');
+  if (await exists(own)) return own;
+  if (!await exists(shared) && await exists(imported)) return imported;
+  return shared;
 }
 
 function layerIssues(files: RoleFiles, role: string): ProfileIssue[] {
@@ -148,18 +157,25 @@ function attribute(issue: ProfileIssue, files: RoleFiles, role: string): Profile
   return { ...issue, file: shown(layer, PROFILE_FILE) };
 }
 
+/** A role's profile as stored: usable, or not finished yet (R55 onboarding) with the missing paths and what is there. */
+export type RoleState =
+  | { complete: true; profile: LoadedProfile }
+  | { complete: false; missing: ProfileIssue[]; partial: LoadedProfile };
+
+const failure = (role: string, issues: ProfileIssue[]) => new ProfileError(
+  `Invalid profile ${role}:\n${issues.map((item) => `  ${item.file} ${item.path}: ${item.message}`).join('\n')}`, issues,
+);
+
 /**
- * The profile a run with this role uses: base deep-merged with the role, answers looked up in the role first and
- * then the base, dummy when either layer is (so a dummy part keeps the whole run dry). A `ProfileError` names each
- * problem's file and path, never its value.
+ * The profile a run with this role uses, or the paths it still lacks: base deep-merged with the role, answers looked up
+ * in the role first and then the base, dummy when either layer is (so a dummy part keeps the whole run dry). A
+ * `ProfileError` names each problem's file and path, never its value; a profile whose only problems are missing
+ * required values is `complete: false` instead.
  */
-export async function mergeRole(home: string, role: string, files: RoleFiles): Promise<LoadedProfile> {
+export async function roleState(home: string, role: string, files: RoleFiles): Promise<RoleState> {
   assertRole(role);
-  const fail = (issues: ProfileIssue[]) => new ProfileError(
-    `Invalid profile ${role}:\n${issues.map((item) => `  ${item.file} ${item.path}: ${item.message}`).join('\n')}`, issues,
-  );
   const issues = layerIssues(files, role);
-  if (issues.length) throw fail(issues);
+  if (issues.length) throw failure(role, issues);
   const merged = deepMerge(files.base, files.role);
   merged['answers'] = { ...files.baseAnswers, ...files.roleAnswers };
   if (files.base['dummy'] === true || files.role['dummy'] === true) merged['dummy'] = true;
@@ -167,15 +183,33 @@ export async function mergeRole(home: string, role: string, files: RoleFiles): P
   const coverLetter = layerPath(home, role, files, 'coverLetter');
   if (coverLetter) merged['coverLetter'] = coverLetter;
   try {
-    return parseProfile(merged, path.join(layerDir(home, role), PROFILE_FILE));
+    return { complete: true, profile: parseProfile(merged, path.join(layerDir(home, role), PROFILE_FILE)) };
   } catch (error) {
     // parseProfile throws only a ProfileError.
-    throw fail((error as ProfileError).issues.map((issue) => attribute(issue, files, role)));
+    const found = (error as ProfileError).issues.map((issue) => attribute(issue, files, role));
+    if (!onlyMissing(found)) throw failure(role, found);
+    // Every present value checked out; what is absent reads as the schema's empty defaults.
+    const partial = {
+      schemaVersion: 1, experience: [], education: [], skills: [], ...merged, resumePath: merged['resume'],
+    } as unknown as LoadedProfile;
+    return { complete: false, missing: found, partial };
   }
+}
+
+/** The profile a run with this role uses; an incomplete one is refused like any invalid profile. */
+export async function mergeRole(home: string, role: string, files: RoleFiles): Promise<LoadedProfile> {
+  const state = await roleState(home, role, files);
+  if (!state.complete) throw failure(role, state.missing);
+  return state.profile;
 }
 
 export async function loadRole(home: string, role: string): Promise<LoadedProfile> {
   return mergeRole(home, role, await readRoleFiles(home, role));
+}
+
+/** A stored role's state, complete or not. */
+export async function inspectRole(home: string, role: string): Promise<RoleState> {
+  return roleState(home, role, await readRoleFiles(home, role));
 }
 
 /**
@@ -217,13 +251,14 @@ async function writeLayerFile(file: string, data: Layer): Promise<void> {
 
 /**
  * Replaces some of a role's files. The result is validated as the merged profile first (nothing is written when it
- * is invalid); then each changed file keeps its previous version as `.bak` and is written atomically, 0600, in a
- * 0700 directory. Returns the merged profile.
+ * is invalid; a profile that only lacks required values is written, since onboarding fills it in steps); then each
+ * changed file keeps its previous version as `.bak` and is written atomically, 0600, in a 0700 directory. Returns the
+ * role's state after the write.
  */
-export async function writeRoleFiles(home: string, role: string, change: Partial<RoleFiles>): Promise<LoadedProfile> {
+export async function writeRoleFiles(home: string, role: string, change: Partial<RoleFiles>): Promise<RoleState> {
   const current = await readRoleFiles(home, role);
   const next = { ...current, ...change };
-  const merged = await mergeRole(home, role, next);
+  const merged = await roleState(home, role, next);
   await mkdir(profilesRoot(home), { recursive: true, mode: 0o700 });
   const targets: [keyof RoleFiles, string][] = [
     ['base', path.join(layerDir(home, BASE_LAYER), PROFILE_FILE)],

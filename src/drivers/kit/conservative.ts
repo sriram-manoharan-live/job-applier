@@ -16,7 +16,7 @@ import { normalizeQuestionKey } from '../../profile/normalize.ts';
 import type { Profile } from '../../profile/schema.ts';
 import type { PageFill } from '../../engine/walker/walker.ts';
 import type { FieldStatus, PendingQuestion } from '../../types.ts';
-import { fieldAttribute, readFields, wallSignals, type FieldInfo } from './page-scripts/fields.ts';
+import { fieldAttribute, readFields, wallSignals, type FieldInfo, type LabelFrom } from './page-scripts/fields.ts';
 import { specField, type AtsSpec } from './spec.ts';
 
 /** A driver's code for one custom widget: the controls inside `selector` are filled by `fill`. */
@@ -27,9 +27,13 @@ export interface WidgetHook {
 
 export interface KitFillOptions {
   fields?: AtsSpec['fields'];
+  labelFrom?: LabelFrom;
   accountWall?: readonly string[];
   widgets?: readonly WidgetHook[];
+  candidateOnly?: AtsSpec['candidateOnly'];
   timeoutMs?: number;
+  /** A driver's own plan for a field the kit would otherwise guess at (a consent box); undefined leaves it to the kit. */
+  override?: (field: FieldInfo) => FieldPlan | undefined;
 }
 
 export type FieldPlan =
@@ -54,7 +58,11 @@ function usable(value: unknown): Found {
 /** What the profile says for a field: the spec's mapping, the answer saved for this label, or one exact match. */
 function valueOf(field: FieldInfo, profile: Profile, fields: AtsSpec['fields'], tables?: MatchTables): Found {
   const mapped = specField({ fields }, field);
-  if (mapped) return usable(getProfileValue(profile, mapped));
+  if (mapped) {
+    // A mapped path the profile leaves empty (no employer yet) is no answer, except the one the candidate saved for this label.
+    const found = usable(getProfileValue(profile, mapped));
+    return found.kind === 'value' ? found : usable(profile.answers[normalizeQuestionKey(field.label)]);
+  }
   const key = normalizeQuestionKey(field.label);
   if (field.kind === 'file') {
     const file = (profile as Profile & { resumePath?: string }).resumePath ?? (profile.resume && path.resolve(profile.resume));
@@ -107,6 +115,17 @@ async function widgetFor(root: Page | Frame, field: FieldInfo, widgets: readonly
   return undefined;
 }
 
+/** Whether only the candidate may fill this field: its control sits in a candidate-only region, or its label says so. */
+async function candidateOnly(root: Page | Frame, field: FieldInfo, rule: KitFillOptions['candidateOnly']): Promise<boolean> {
+  if (!rule) return false;
+  if (rule.labels?.test(field.label)) return true;
+  const own = `[${fieldAttribute}="${field.index}"]`;
+  for (const selector of rule.selectors ?? []) {
+    if (await root.locator(`:is(${selector}, ${selector} *)${own}`).count() > 0) return true;
+  }
+  return false;
+}
+
 async function fillField(ctx: FillContext, control: Locator, field: FieldInfo, value: string | boolean, widget?: WidgetHook): Promise<FieldStatus> {
   const key = normalizeQuestionKey(field.label);
   if (widget) return await widget.fill(ctx, control, value, field);
@@ -134,7 +153,7 @@ export async function conservativeFill(
     return { kind: 'stop', steps: [], result: { kind: 'blocked', reason: 'account-required', detail: accountWallDetail } };
   }
   const ctx: FillContext = { guard, step, ...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }) };
-  const fields = await readFields(root);
+  const fields = await readFields(root, options.labelFrom);
   const uses = new Map<string, number>();
   for (const { label } of fields) if (label) uses.set(normalizeQuestionKey(label), (uses.get(normalizeQuestionKey(label)) ?? 0) + 1);
   const statuses: FieldStatus[] = [];
@@ -144,8 +163,15 @@ export async function conservativeFill(
     const key = field.label ? normalizeQuestionKey(field.label) : `field-${field.index + 1}`;
     const control = root.locator(`[${fieldAttribute}="${field.index}"]`);
     const widget = field.kind === 'custom' || field.kind === 'checkboxes' ? await widgetFor(root, field, options.widgets ?? []) : undefined;
-    const plan = planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget });
+    const plan = options.override?.(field) ??
+      planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget });
     const label = { ...(field.label && { label: field.label }), required: field.required && field.kind !== 'file' };
+    if (await candidateOnly(root, field, options.candidateOnly)) {
+      // Signed or agreed to by the candidate in the window, never by the run (R49).
+      stopped ||= field.required;
+      statuses.push({ key, step, status: field.required ? 'mismatch' : 'skipped', reason: 'only you can sign or agree to this: do it yourself', ...label });
+      continue;
+    }
     if (plan.kind === 'fill') statuses.push({ ...await fillField(ctx, control, field, plan.value, widget), ...label });
     else if (plan.kind === 'ask') questions.push(plan.question);
     else {

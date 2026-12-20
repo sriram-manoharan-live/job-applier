@@ -40,6 +40,19 @@ it('greenhouse: questions, dummy answers, review, R17 confirmation, mailed code,
   expect(mock.leaks(JSON.stringify(report))).toBe(false);
 }, 240_000);
 
+it('[R49] lever: question, dummy answers, review, R17 confirmation, mailed code, one recorded submission', async () => {
+  const report = await runFlow(mock, 'lever', { emailClient: fakeMail(FAKE_ORCA), reportDir });
+  expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);
+  expect(report.steps.at(-1)?.step).toBe('submitted');
+  expect(report.submissions).toBe(1);
+  expect(report.audit).toEqual(['submitted']);
+  expect(mock.codesSent).toBeGreaterThanOrEqual(1);
+  // Lever has no candidate accounts: no account was created or signed into, only the submission's code.
+  expect(mock.accounts).toEqual([]);
+  expect(report.leaked).toBe(false);
+  expect(mock.leaks(JSON.stringify(report))).toBe(false);
+}, 240_000);
+
 it('stays a dry run when the target is not the mock, even with the grant: review is reached, nothing is submitted', async () => {
   const other = await startMockAts({ orca: FAKE_ORCA, mailbox: 'candidate@mock-mail.example' });
   try {

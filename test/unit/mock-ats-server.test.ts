@@ -46,8 +46,8 @@ describe('the mock ATS server', () => {
     expect(mockAtsAllows(mock.grant, `http://localhost:${mock.port}/`)).toBe(false);
   });
 
-  it('serves the four flows with the overlay, under /job/<id>/ and from the root, and nothing else', async () => {
-    for (const page of ['/job/1/greenhouse/hosted.html', '/job/1/ashby/application.html', '/job/1/jobvite/apply.html', '/workday/apply.html']) {
+  it('serves the five flows with the overlay, under /job/<id>/ and from the root, and nothing else', async () => {
+    for (const page of ['/job/1/greenhouse/hosted.html', '/job/1/ashby/application.html', '/job/1/jobvite/apply.html', '/job/1/lever/apply.html', '/workday/apply.html']) {
       const response = await fetch(mock.url(page));
       expect(response.status).toBe(200);
       expect(await response.text()).toContain('<script src="/__mock/mock.js"></script>');
@@ -115,7 +115,7 @@ describe('the mock ATS server', () => {
   it('records sign-ins and refuses malformed requests', async () => {
     expect((await post('/__mock/sign-in', { ats: 'workday' })).status).toBe(200);
     expect(mock.accounts.map(({ kind }) => kind)).toEqual(['sign-in']);
-    expect((await post('/__mock/sign-in', { ats: 'lever' })).status).toBe(400);
+    expect((await post('/__mock/sign-in', { ats: 'taleo' })).status).toBe(400);
     expect((await post('/__mock/flow', { ats: 'greenhouse', kind: 'delete', jobId: '1' })).status).toBe(400);
     expect((await post('/__mock/flow', { ats: 'greenhouse', kind: 'submit', jobId: '' })).status).toBe(400);
     expect((await post('/__mock/flow', '[1]')).status).toBe(400);

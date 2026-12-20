@@ -153,6 +153,8 @@ export interface Applied { profile: Raw; applied: string[]; stale: string[] }
 
 /** Parts of the profile an import never touches, whatever a proposal says: the EEO answers, work authorization and the rest. */
 const PROTECTED = new Set(['voluntary', 'workAuthorization', 'answers', 'dummy', 'resume']);
+/** Sections an import fills key by key: a profile without one yet (a first run) gets it when a change lands in it. */
+const OBJECT_SECTIONS = new Set(['person', 'contact', 'links']);
 
 /**
  * The profile with the chosen changes made. A change whose starting point is no longer what the proposal saw (the
@@ -167,7 +169,7 @@ export function applyChanges(profile: Raw, changes: readonly Change[], accepted:
     const leaf = parts.pop()!;
     let holder: unknown = next;
     for (const part of parts) {
-      if (holder !== null && typeof holder === 'object' && !(part in holder) && part === 'links') (holder as Raw)[part] = {};
+      if (holder !== null && typeof holder === 'object' && !(part in holder) && OBJECT_SECTIONS.has(part)) (holder as Raw)[part] = {};
       holder = (holder as Raw | undefined)?.[part];
     }
     const target = holder !== null && typeof holder === 'object' ? holder as Raw : undefined;

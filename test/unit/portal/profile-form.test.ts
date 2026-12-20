@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 // The browser module, run in Node: it is plain JavaScript with no DOM.
 // @ts-expect-error -- a browser ES module without type declarations
-import { fromProfile, issueField, rowIndexes, SECTIONS, toProfile } from '../../../src/portal/public/profile-form.js';
+import { applyBlockReason, fromProfile, issueField, onboardingNotice, rowIndexes, SECTIONS, toProfile } from '../../../src/portal/public/profile-form.js';
 import { DUMMY_PROFILE, parseProfile, ProfileError } from '../../../src/profile/index.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
 
@@ -42,15 +42,16 @@ describe('profile form mapping', () => {
     expect(issuesOf(profileOf(form(full), full))).toEqual([]);
   });
 
-  it('flattens the profile into named entries, strings for text and booleans for checkboxes', () => {
+  it('flattens the profile into named entries: strings for text, booleans for checkboxes, yes/no for work authorization', () => {
     const entries = form(full);
     expect(entries).toMatchObject({
       'person.firstName': 'Taylor', 'contact.email': 'taylor@example.com', 'address.city': 'Testville',
-      'workAuthorization.authorizedUS': true, 'workAuthorization.requiresSponsorship': false,
+      'workAuthorization.authorizedUS': 'yes', 'workAuthorization.requiresSponsorship': 'no',
       'experience.0.title': 'Engineer', 'experience.1.current': true, 'experience.0.current': false,
       'education.0.gpa': '3.9', skills: 'TypeScript\nTesting',
     });
-    expect(form({})).toMatchObject({ 'person.firstName': '', skills: '', 'workAuthorization.authorizedUS': false });
+    // Not answered yet: no choice, never a default No.
+    expect(form({})).toMatchObject({ 'person.firstName': '', skills: '', 'workAuthorization.authorizedUS': '' });
     expect(form({ experience: [null], skills: [1, 'Go'] })).toMatchObject({ 'experience.0.title': '', skills: 'Go' });
     expect(form({ person: 'not an object', address: { city: 5 } })).toMatchObject({ 'person.firstName': '', 'address.city': '' });
   });
@@ -108,7 +109,7 @@ describe('profile form mapping', () => {
   });
 
   it('keeps extra work-authorization answers and starts from nothing without a base', () => {
-    const entries = { ...form(full), 'workAuthorization.requiresSponsorship': true };
+    const entries = { ...form(full), 'workAuthorization.requiresSponsorship': 'yes' };
     expect(profileOf(entries, full)['workAuthorization']).toEqual({ authorizedUS: true, requiresSponsorship: true, authorizedUK: 'no' });
     const fresh = profileOf(form(syntheticProfile()));
     expect(fresh).toEqual({ ...syntheticProfile(), experience: [], education: [], skills: [] });
@@ -130,5 +131,39 @@ describe('profile form mapping', () => {
     expect((SECTIONS as { id: string }[]).map(({ id }) => id)).toEqual([
       'person', 'contact', 'address', 'links', 'work-authorization', 'experience', 'education', 'skills', 'voluntary',
     ]);
+  });
+
+  it('never guesses a work-authorization answer: an unanswered one stays out, so it is reported missing', () => {
+    const entries = { ...form({}), 'person.firstName': 'Avery', 'person.lastName': 'Example' };
+    const fresh = profileOf(entries);
+    expect(fresh).not.toHaveProperty('workAuthorization');
+    expect(issuesOf(fresh).map(({ path: at }: { path: string }) => at)).toEqual(['contact', 'workAuthorization', 'voluntary']);
+    const half = profileOf({ ...entries, 'workAuthorization.authorizedUS': 'no' });
+    expect(half['workAuthorization']).toEqual({ authorizedUS: false });
+    expect(profileOf({ ...entries, 'workAuthorization.authorizedUS': 'maybe' })).not.toHaveProperty('workAuthorization');
+  });
+});
+
+describe('onboarding messages', () => {
+  const notice = onboardingNotice as (state: unknown) => string | null;
+  const reason = applyBlockReason as (state: unknown) => string | null;
+
+  it('asks for a first role, then names the missing sections, and says nothing once complete', () => {
+    expect(notice({ needsRole: true, complete: false })).toMatch(/^Welcome\. Create your first role/);
+    expect(notice({ complete: true })).toBeNull();
+    expect(notice({ complete: false, issues: [{ path: 'contact.email' }] })).toBe('Some profile fields are not valid: fix them below and save.');
+    const text = notice({ complete: false, sections: ['person', 'workAuthorization', 'other'] })!;
+    expect(text).toContain('Still missing: Person (first and last name), Work authorization, other.');
+    expect(text).toContain('never imported or guessed');
+    expect(notice({ complete: false })).toContain('Still missing: .');
+  });
+
+  it('gives the Apply page its reason to wait, or none', () => {
+    expect(reason({ needsRole: true, complete: false })).toBe('Create your first role on the Profile page before applying.');
+    expect(reason({ complete: true })).toBeNull();
+    expect(reason({ complete: false, issues: [{}] })).toBe('Your profile has fields that are not valid: fix them on the Profile page before applying.');
+    expect(reason({ complete: false, sections: ['contact', 'voluntary'] }))
+      .toBe('Finish your profile before applying. Still missing: Contact (email and phone), Voluntary self-identification. Fill them in on the Profile page.');
+    expect(reason({ complete: false })).toContain('Still missing: .');
   });
 });

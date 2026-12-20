@@ -10,7 +10,7 @@ import { walkApplication } from '../../engine/walker/dom.ts';
 import type { Profile } from '../../profile/schema.ts';
 import { publicUrl } from '../../resolve/ats-url.ts';
 import type { ActionMatcher, AtsDriver, AtsName, RunContext, StepResult } from '../../types.ts';
-import { conservativeFill, type WidgetHook } from './conservative.ts';
+import { conservativeFill, type KitFillOptions, type WidgetHook } from './conservative.ts';
 import { defineSpec, specTarget, type AtsSpec } from './spec.ts';
 
 export interface DriverHooks {
@@ -22,7 +22,11 @@ export interface DriverHooks {
   matches?: (url: URL) => boolean;
   /** Custom widgets the conservative fill hands to code. */
   widgets?: readonly WidgetHook[];
+  /** A driver's own plan for some fields (see `KitFillOptions.override`). */
+  override?: (ctx: RunContext) => KitFillOptions['override'];
   submitApplication?: AtsDriver['submitApplication'];
+  /** The ATS's page-step controls that post their form natively (see `AtsDriver.formNavigation`). */
+  formNavigation?: AtsDriver['formNavigation'];
   verificationEmail?: AtsDriver['verificationEmail'];
   /** Walker timing, for slow portals and fast tests. */
   walk?: { timeoutMs?: number; idleMs?: number; fillTimeoutMs?: number };
@@ -43,10 +47,11 @@ export function specMatches(spec: AtsSpec, url: URL | string): boolean {
 }
 
 /** The conservative walk: every page filled by the kit, through the walker. */
-export function kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<DriverHooks, 'widgets' | 'walk'> = {}): AsyncIterable<StepResult> {
+export function kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<DriverHooks, 'widgets' | 'override' | 'walk'> = {}): AsyncIterable<StepResult> {
   const { fillTimeoutMs, ...timing } = hooks.walk ?? {};
   const options = {
-    fields: spec.fields, accountWall: spec.accountWall, widgets: hooks.widgets,
+    fields: spec.fields, labelFrom: spec.questions, accountWall: spec.accountWall, widgets: hooks.widgets, override: hooks.override?.(ctx),
+    candidateOnly: spec.candidateOnly,
     ...(fillTimeoutMs !== undefined && { timeoutMs: fillTimeoutMs }),
   };
   return walkApplication(ctx, (page) => conservativeFill(ctx.frame ?? ctx.page, ctx.guard, ctx.profile as Profile, page.key, options), {
@@ -64,6 +69,7 @@ export function defineDriver(spec: AtsSpec, hooks: DriverHooks = {}): KitDriver 
     steps: hooks.steps ?? ((ctx) => kitSteps(ctx, spec, hooks)),
     dangerousActions: [...spec.buttons.dangerous, ...finalMatchers(spec)],
     verificationSenders: spec.verificationSenders,
+    ...(hooks.formNavigation && { formNavigation: hooks.formNavigation }),
     ...(hooks.submitApplication && { submitApplication: hooks.submitApplication }),
     ...(hooks.verificationEmail && { verificationEmail: hooks.verificationEmail }),
   };

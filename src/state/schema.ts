@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ROLE_SLUG } from '../profile/role-slug.ts';
 import type { AtsTarget, FieldStatus, PendingQuestion, RunMode } from '../types.ts';
 
-export const atsName = z.enum(['workday', 'greenhouse', 'ashby', 'jobvite', 'generic']);
+export const atsName = z.enum(['workday', 'greenhouse', 'ashby', 'jobvite', 'lever', 'smartrecruiters', 'icims', 'generic']);
 export const appIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const timestamp = z.iso.datetime();
 const text = z.string().min(1);
@@ -58,6 +58,11 @@ function persistedTarget(target: AtsTarget): AtsTarget {
   url.username = '';
   url.password = '';
   url.hash = '';
+  // iCIMS's posting opens its application only with its apply route (R49): exactly that, nothing else.
+  if (target.ats === 'icims' && url.searchParams.get('mode') === 'apply' && url.searchParams.get('apply') === 'yes') {
+    route.set('mode', 'apply');
+    route.set('apply', 'yes');
+  }
   // A generic portal's query can be what names the posting (R48): it is the page as given.
   if (target.ats !== 'generic') url.search = route.toString();
   return { ...target, applyUrl: url.href };

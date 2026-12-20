@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import type { RunMode } from '../types.ts';
 import { HttpError } from './http.ts';
 
 /** What a job does: finish an application after answers, fill it again from a changed profile, or start one (R55). */
@@ -9,6 +10,8 @@ export interface Job {
   /** Null for a new application until the run's result names it. */
   appId: string | null;
   kind: JobKind;
+  /** The mode this run was started in: a dry run, or a real application that stops at review. */
+  mode?: RunMode;
   state: 'running' | 'finished';
   /** The CLI result's status once it has finished (`review`, `needs-input`, …); never its output text. */
   status?: string;
@@ -72,10 +75,10 @@ export class JobRunner {
   }
 
   /** Starts the job; `done` runs once it has ended, however it ended. */
-  start(appId: string | null, args: string[], done: () => Promise<void> = async () => undefined, kind: JobKind = 'resume'): Job {
+  start(appId: string | null, args: string[], done: () => Promise<void> = async () => undefined, kind: JobKind = 'resume', mode?: RunMode): Job {
     if (this.stopped) throw new HttpError(503, 'The portal is closing');
     if (this.busy) throw new HttpError(409, 'Another application is already running');
-    const job: Job = { appId, kind, state: 'running' };
+    const job: Job = { appId, kind, ...(mode && { mode }), state: 'running' };
     this.current = job;
     let output = '';
     let settle!: () => void;
