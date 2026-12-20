@@ -197,11 +197,16 @@ export function profileEditor(root, hooks) {
       const { layered } = await picker.load();
       batch.hidden = !layered;
       shared.hidden = !layered;
-      if (!showProgress(await request('GET', withRole('/api/onboarding', picker.value)))) return;
+      const state = await request('GET', withRole('/api/onboarding', picker.value));
+      if (state.needsRole) {
+        showProgress(state);
+        return;
+      }
       const loaded = await request('GET', withRole('/api/profile', picker.value));
       clearIssues();
       show(loaded.profile);
-      if (loaded.complete !== undefined) showProgress(loaded);
+      // Publish progress only once the form reflects the imported values.
+      showProgress(loaded.complete !== undefined ? loaded : state);
       say(status, '');
       await imports.load();
     } catch (error) {
