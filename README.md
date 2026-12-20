@@ -11,6 +11,7 @@ Applicant tracking systems to support (one driver each, behind a common interfac
   email login with an account per portal (the Workday account rule), then profile, job questions, voluntary
   self-identification and an electronic signature. The signature and the portal's consents are never filled by the tool:
   the run stops at review on the signature page and you sign in the window.
+- SmartRecruiters (jobs.smartrecruiters.com postings and oneclick apply; the privacy consent is asked once per company, the profile import is never used).
 - Others (e.g. hackajob, LinkedIn wrapper links): resolve to the underlying ATS link; if it needs a login the tool cannot do, stop and ask.
 
 Test links provided by the author:
@@ -269,7 +270,7 @@ node bin/apply.ts --version
 
 ### Local mock ATS (R32)
 
-`test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite-, Workday- and iCIMS-style
+`test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite-, Workday-, SmartRecruiters- and iCIMS-style
 flows built from the sanitized fixtures, with working Submit, Create Account, Sign In and verification-code
 endpoints. `npm run e2e:mock` drives each flow through the CLI with the dummy profile: `apply <url>` stops for
 questions, `apply resume --answers` answers them with dummy values, Workday and iCIMS create an account and enter the

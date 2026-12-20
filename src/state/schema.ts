@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ROLE_SLUG } from '../profile/role-slug.ts';
 import type { AtsTarget, FieldStatus, PendingQuestion, RunMode } from '../types.ts';
 
-export const atsName = z.enum(['workday', 'greenhouse', 'ashby', 'jobvite', 'icims', 'generic']);
+export const atsName = z.enum(['workday', 'greenhouse', 'ashby', 'jobvite', 'smartrecruiters', 'icims', 'generic']);
 export const appIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const timestamp = z.iso.datetime();
 const text = z.string().min(1);

@@ -2,6 +2,7 @@ import { defaultHttpClient, type HttpClient } from '../net/index.ts';
 import type { AtsTarget, JobHints } from '../types.ts';
 import { ashbyEndpoint, ashbyHints } from './ashby.ts';
 import { greenhouseEndpoint, greenhouseHints } from './greenhouse.ts';
+import { smartrecruitersEndpoint, smartrecruitersHints } from './smartrecruiters.ts';
 import { workdayEndpoint, workdayHints } from './workday.ts';
 
 const providers = {
@@ -9,6 +10,7 @@ const providers = {
   greenhouse: { endpoint: greenhouseEndpoint, hints: greenhouseHints },
   workday: { endpoint: workdayEndpoint, hints: workdayHints },
   jobvite: undefined,
+  smartrecruiters: { endpoint: smartrecruitersEndpoint, hints: smartrecruitersHints },
   icims: undefined,
   generic: undefined,
 };

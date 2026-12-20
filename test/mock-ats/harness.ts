@@ -41,6 +41,11 @@ export const flows: Record<MockAts, {
     // Sponsorship reveals the visa question, which the profile cannot answer.
     profile: { workAuthorization: { authorizedUS: true, requiresSponsorship: true } },
   },
+  // The consent box is the candidate's call, so the first run stops to ask it (R49).
+  smartrecruiters: {
+    path: '/job/743999900001/smartrecruiters/oneclick-ui/multi.html',
+    target: { ats: 'smartrecruiters', boardToken: 'mockco', jobId: '743999900001' },
+  },
   workday: {
     // The stored application drops the query, so only the first run meets the account wall.
     path: '/job/R1001/workday/apply.html?step=account&verify=1',
