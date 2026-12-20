@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Quillfeather Labs - Support Engineer (Lever apply fixture)</title>
+  <!-- Sanitized capture of a Lever apply page (R30): vendor scripts and styles removed, values cleared, company synthetic. -->
+  <style>.hidden { display: none; } .application-question { margin: .6em 0; list-style: none; } .required { color: #b00; }</style>
+</head>
+<body>
+<div class="content-wrapper application-page">
+  <div class="posting-headline"><h2>Support Engineer</h2><div class="posting-categories"><span class="sort-by-location">Remote</span></div></div>
+  <form id="application-form" enctype="multipart/form-data" method="POST" action="/lever/submitted">
+    <div class="section page-centered application-form">
+      <h4>Submit your application</h4>
+      <ul>
+        <li class="application-question resume">
+          <label>
+            <div class="application-label">Resume/CV </div>
+            <div class="application-field">
+              <a href="#" class="postings-btn template-btn-utility visible-resume-upload"><span class="filename"></span><span class="default-label">ATTACH RESUME/CV</span><input class="application-file-input invisible-resume-upload" data-qa="input-resume" id="resume-upload-input" name="resume" tabindex="-1" type="file"></a>
+            </div>
+          </label>
+        </li>
+        <li class="application-question"><label><div class="application-label">Full name<span class="required">✱</span></div><div class="application-field"><input type="text" data-qa="name-input" name="name" required></div></label></li>
+        <li class="application-question">
+          <div class="application-label multiple-select">Pronouns</div>
+          <div class="application-field"><ul data-qa="candidatePronounsCheckboxes">
+            <li><label><input type="checkbox" name="pronouns" value="He/him"><span class="application-answer-alternative">He/him</span></label></li>
+            <li><label><input type="checkbox" name="pronouns" value="She/her"><span class="application-answer-alternative">She/her</span></label></li>
+            <li><label><input type="checkbox" name="pronouns" value="They/them"><span class="application-answer-alternative">They/them</span></label></li>
+          </ul></div>
+        </li>
+        <li class="application-question"><label><div class="application-label">Email<span class="required">✱</span></div><div class="application-field"><input name="email" data-qa="email-input" type="email" required></div></label></li>
+        <li class="application-question"><label><div class="application-label">Phone <span class="required">✱</span></div><div class="application-field"><input type="text" data-qa="phone-input" name="phone" required></div></label></li>
+        <li class="application-question" data-qa="structured-contact-location-question"><label><div class="application-label">Current location </div><div class="application-field"><input class="location-input" data-qa="location-input" id="location-input" type="text" maxlength="100" name="location"><input id="selected-location" type="hidden" name="selectedLocation"></div></label></li>
+        <li class="application-question"><label><div class="application-label">Current company <span class="required">✱</span></div><div class="application-field"><input type="text" data-qa="org-input" name="org" required></div></label></li>
+      </ul>
+    </div>
+    <div class="section page-centered application-form">
+      <h4>Links</h4>
+      <ul>
+        <li class="application-question"><label><div class="application-label">LinkedIn URL</div><div class="application-field"><input type="text" name="urls[LinkedIn]"></div></label></li>
+        <li class="application-question"><label><div class="application-label">Github URL</div><div class="application-field"><input type="text" name="urls[Github]"></div></label></li>
+        <li class="application-question"><label><div class="application-label">Other Website URL</div><div class="application-field"><input type="text" name="urls[Other Website]"></div></label></li>
+      </ul>
+    </div>
+    <div class="section page-centered application-form" data-qa="additional-cards">
+      <h4 data-qa="card-name">Eligibility</h4>
+      <ul>
+        <li class="application-question custom-question"><div><div class="application-label full-width dropdown"><div class="text">Are you eligible to work in the United States?<span class="required">✱</span></div></div><div class="application-field full-width required-field"><div class="application-dropdown"><select name="cards[11111111-2222-4333-8444-555555555555][field0]" required><option value="">Choose one</option><option value="Yes">Yes</option><option value="No">No</option></select></div></div></div></li>
+        <li class="application-question custom-question"><div><div class="application-label full-width"><div class="text">Why do you want to join us?</div></div><div class="application-field full-width"><textarea name="cards[11111111-2222-4333-8444-555555555555][field1]"></textarea></div></div></li>
+        <li class="application-question custom-question notice hidden"><div><div class="application-label full-width"><div class="text">Notice period<span class="required">✱</span></div></div><div class="application-field full-width"><input type="text" name="cards[11111111-2222-4333-8444-555555555555][field2]" required></div></div></li>
+      </ul>
+    </div>
+    <div class="section eeo-section page-centered application-form" data-qa="eeo-section">
+      <hr>
+      <h4>U.S. Equal Employment Opportunity information <span class="eeo-light-text">(Completion is voluntary and will not subject you to adverse treatment)</span></h4>
+      <div class="application-question"><label><div class="application-label">Gender</div><div class="application-field"><div class="application-dropdown"><select name="eeo[gender]"><option value="">Select ...</option><option value="Male">Male</option><option value="Female">Female</option><option value="Decline to self-identify">Decline to self-identify</option></select></div></div></label></div>
+      <div class="application-question"><label><div class="application-label">Veteran status</div><div class="application-field"><div class="application-dropdown"><select name="eeo[veteran]"><option value="">Select ...</option><option value="I am a Protected Veteran">I identify as one or more of the classifications of protected veteran listed above</option><option value="I am not a Protected Veteran">I am not a protected veteran</option><option value="Decline to self-identify">I decline to self-identify for protected veteran status</option></select></div></div></label></div>
+    </div>
+    <div class="section page-centered application-form" data-qa="consent">
+      <ul><li class="application-question"><label><input type="checkbox" name="consent[marketing]" value="on"><span class="application-answer-alternative">I agree that Quillfeather Labs may keep my details for future roles</span></label></li></ul>
+    </div>
+    <input type="hidden" name="accountId" value="00000000-0000-4000-8000-000000000000">
+    <input id="hcaptchaResponseInput" type="hidden" name="h-captcha-response" value="">
+    <button id="hcaptchaSubmitBtn" type="submit" class="hidden"></button>
+    <div id="h-captcha" class="h-captcha" data-sitekey="00000000-0000-0000-0000-000000000000" data-size="invisible"></div>
+    <div class="section page-centered application-form last-section-apply"><button id="btn-submit" type="button" class="postings-btn template-btn-submit shamrock" data-qa="btn-submit">Submit application</button></div>
+  </form>
+</div>
+<div id="extras"></div>
+<script src="shims/lever.js"></script>
+</body>
+</html>

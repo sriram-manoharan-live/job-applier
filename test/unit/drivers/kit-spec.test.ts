@@ -48,6 +48,7 @@ describe('[R48] spec validation', () => {
     ['submit', { buttons: { dangerous: [{ class: 'sign-in', name: 'Sign in' }] } }, 'buttons.dangerous: at least one submit control'],
     ['empty matcher', { buttons: { dangerous: [{ class: 'submit' }] } }, 'a dangerous action needs a selector, a role or a name'],
     ['both ways', { buttons: { advance: ['Go'], final: ['go'], dangerous: [{ class: 'submit', name: /x/ }] } }, '"Go" is both advance and final'],
+    ['question label', { questions: { container: '.q', label: '' } }, 'questions.label:'],
     ['sender', { verificationSenders: ['not an address'] }, 'verificationSenders.0:'],
     // [R49] a host per employer: a rule instead of a list, anchored; one of the two is needed.
     ['host rule', { urls: { hostPattern: /acme\.example/, path: /x/, target: nothing } }, 'urls.hostPattern: anchored with ^ and $'],
@@ -58,6 +59,10 @@ describe('[R48] spec validation', () => {
     const check = validateSpec(spec(overrides));
     expect(check.ok).toBe(false);
     expect((check as { errors: string[] }).errors.join('\n')).toContain(message);
+  });
+
+  it('[R49] accepts a question-label rule', () => {
+    expect(validateSpec(spec({ questions: { container: '.q', label: '.l' } })).ok).toBe(true);
   });
 
   it('accepts advance names without final ones', () => {

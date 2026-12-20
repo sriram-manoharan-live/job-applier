@@ -11,6 +11,7 @@
     jobvite: '#jv-application button[type=submit]',
     smartrecruiters: '[data-test="oneclick-submit"]',
     workday: '[data-automation-id="bottom-navigation-next-button"]',
+    lever: 'form#application-form #btn-submit',
     icims: '#iCIMS_SubmitApplication',
   };
 

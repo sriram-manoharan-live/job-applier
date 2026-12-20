@@ -3,6 +3,7 @@
  * The resolver reports them so the candidate knows what the board pointed to.
  */
 const destinations: ReadonlyArray<readonly [string, RegExp]> = [
+  // A Lever posting has its own driver and resolves before this; any other Lever page is only recognised.
   ["lever", /(?:^|\.)lever\.co$/],
   ["smartrecruiters", /(?:^|\.)smartrecruiters\.com$/],
   ["workable", /(?:^|\.)workable\.com$/],
