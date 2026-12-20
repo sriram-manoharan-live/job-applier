@@ -68,14 +68,14 @@ export const intents: readonly Intent[] = [
   {
     name: 'email',
     all: [/\be ?mail\b/],
-    none: [yesNo, /\b(update|updates|newsletter|subscribe|opt|consent|marketing|notif\w*|receive|alternate|alternative|secondary|send|sent|reference|referrer|manager)\b/],
+    none: [yesNo, /\b(update|updates|newsletter|subscribe|opt|consent|marketing|notif\w*|receive|alternate|alternative|secondary|send|sent|reference|referrer|referral|referred|refer|friends?|colleagues?|coworkers?|emergency|supervisor|recruiter|manager)\b/],
     maxWords: 10,
     target: fixed({ path: 'contact.email' }),
   },
   {
     name: 'phone',
     all: [/\b(phone|mobile|cell|cellphone|telephone)\b/],
-    none: [yesNo, /\b(interview|screen|screening|call|type|device|extension|ext|reference|referrer|manager|text|sms|consent|receive|alternate|alternative|secondary)\b/],
+    none: [yesNo, /\b(interview|screen|screening|call|type|device|extension|ext|reference|referrer|referral|referred|refer|friends?|colleagues?|coworkers?|emergency|supervisor|recruiter|manager|text|sms|consent|receive|alternate|alternative|secondary)\b/],
     maxWords: 10,
     target: fixed({ path: 'contact.phone' }),
   },
