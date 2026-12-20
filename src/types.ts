@@ -7,7 +7,7 @@ import type { EmailCodeResult } from './email/index.ts';
 import type { TenantKeychain } from './secrets/index.ts';
 
 /** The ATSes with markers of their own. */
-export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite' | 'ukg' | 'adp' | 'paylocity' | 'dayforce';
+export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite' | 'smartrecruiters' | 'icims' | 'ukg' | 'adp' | 'paylocity' | 'dayforce';
 /** `generic` is the conservative driver for a portal no driver recognises (R48): it is never detected. */
 export type AtsName = DetectableAts | 'generic';
 
@@ -173,6 +173,12 @@ export interface AtsDriver {
   dangerousActions: readonly ActionMatcher[];
   /** Email allowlist (R22). */
   verificationSenders: readonly string[];
+  /**
+   * Selectors of the ATS's own page-step controls that post their form natively (a server-rendered
+   * Next). The guard lets such a control's form submit happen as a page step; how the control is
+   * classified (submit by name, sign-in, create-account) is unchanged.
+   */
+  formNavigation?: readonly string[];
   /** Anchored wording of the ATS's verification mail (R21); without it the candidate is asked for the code. */
   verificationEmail?: { codePattern: RegExp; linkPattern?: RegExp };
   /**

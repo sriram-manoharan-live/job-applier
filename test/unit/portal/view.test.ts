@@ -70,6 +70,13 @@ describe('portal view model', () => {
     expect(badgesFor({ status: 'submitted' })).toEqual([]);
   });
 
+  it('badges how an application was run: Dry run or Real, nothing when unknown [SRI-127]', () => {
+    expect(badgesFor({ status: 'at-review', mode: 'dry-run' })).toEqual([{ kind: 'dry-run', label: 'Dry run' }]);
+    expect(badgesFor({ status: 'at-review', mode: 'live' })).toEqual([{ kind: 'real', label: 'Real' }]);
+    expect(badgesFor({ status: 'blocked', mode: 'live' })).toEqual([{ kind: 'real', label: 'Real' }, { kind: 'blocked', label: 'Blocked' }]);
+    expect(badgesFor({ status: 'at-review', mode: null })).toEqual([]);
+  });
+
   it('offers only the moves the lifecycle allows, with withdraw on its own', () => {
     expect(allowedMoves('submitted', lifecycle)).toEqual(['confirmed', 'assessment', 'interview', 'offer', 'rejected']);
     expect(allowedMoves('draft', lifecycle)).toEqual(['needs-input', 'blocked', 'at-review', 'submitted']);

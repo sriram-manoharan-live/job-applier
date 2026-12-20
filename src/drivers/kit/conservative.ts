@@ -30,11 +30,13 @@ export interface KitFillOptions {
   fields?: AtsSpec['fields'];
   accountWall?: readonly string[];
   widgets?: readonly WidgetHook[];
-  /** Fields only the candidate fills (an e-signature, an attestation): never touched (R49). */
-  candidateOnly?: readonly string[];
+  /** Fields only the candidate fills (an e-signature, a consent): never touched (R49). */
+  candidateOnly?: AtsSpec['candidateOnly'];
   /** The ATS's own account step, for a wall met mid-flow; without it a wall stops the run. */
   account?: () => Promise<PageFill>;
   timeoutMs?: number;
+  /** A driver's own plan for a field the kit would otherwise guess at (a consent box); undefined leaves it to the kit. */
+  override?: (field: FieldInfo) => FieldPlan | undefined;
 }
 
 export type FieldPlan =
@@ -117,8 +119,11 @@ async function widgetFor(root: Page | Frame, field: FieldInfo, widgets: readonly
   return undefined;
 }
 
-async function candidateOnly(root: Page | Frame, field: FieldInfo, selectors: readonly string[]): Promise<boolean> {
-  for (const selector of selectors) if (await holds(root, selector, field)) return true;
+/** Whether only the candidate may fill this field: its control sits in a candidate-only region, or its label says so. */
+async function candidateOnly(root: Page | Frame, field: FieldInfo, rule: KitFillOptions['candidateOnly']): Promise<boolean> {
+  if (!rule) return false;
+  if (rule.labels?.test(field.label)) return true;
+  for (const selector of rule.selectors ?? []) if (await holds(root, selector, field)) return true;
   return false;
 }
 
@@ -128,7 +133,7 @@ async function selectedPath(root: Page | Frame, field: FieldInfo, selectors: Rea
   return undefined;
 }
 
-export const candidateOnlyReason = 'only you can sign or confirm this';
+export const candidateOnlyReason = 'only you can sign or agree to this: do it yourself';
 
 async function fillField(ctx: FillContext, control: Locator, field: FieldInfo, key: string, value: string | boolean, widget?: WidgetHook): Promise<FieldStatus> {
   if (widget) return await widget.fill(ctx, control, value, field, key);
@@ -167,16 +172,18 @@ export async function conservativeFill(
     const key = field.label ? normalizeQuestionKey(field.label) : field.automationId ?? `field-${field.index + 1}`;
     const control = root.locator(`[${fieldAttribute}="${field.index}"]`);
     const label = field.label ? { label: field.label } : {};
-    if (await candidateOnly(root, field, options.candidateOnly ?? [])) {
-      // A signature or a consent is the candidate's call (R49), whether or not the page says it is required (pages
-      // often say so only in a way no field reads): the walk stops at review there, nothing more clicked.
-      stopped = true;
-      statuses.push({ key, step, status: 'mismatch', reason: candidateOnlyReason, ...label });
+    if (await candidateOnly(root, field, options.candidateOnly)) {
+      // Signed or agreed to by the candidate in the window, never by the run (R49). A required one stops the walk at
+      // review; so does any one a spec lists `always`, since pages mark a consent required only in ways no field reads.
+      const stop = field.required || !!options.candidateOnly?.always;
+      stopped ||= stop;
+      statuses.push({ key, step, status: stop ? 'mismatch' : 'skipped', reason: candidateOnlyReason, ...label });
       continue;
     }
     const widget = field.kind === 'custom' || field.kind === 'checkboxes' ? await widgetFor(root, field, options.widgets ?? []) : undefined;
     const selected = await selectedPath(root, field, options.fields?.selectors ?? {});
-    const plan = planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget, ...(selected && { selected }) });
+    const plan = options.override?.(field) ??
+      planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget, ...(selected && { selected }) });
     if (plan.kind === 'fill') statuses.push({ ...await fillField(ctx, control, field, key, plan.value, widget), ...label });
     else if (plan.kind === 'ask') questions.push(plan.question);
     else {

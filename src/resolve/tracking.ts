@@ -5,7 +5,7 @@ const tracking = /^(?:utm_.+|gclid|fbclid|msclkid|mc_[ce]id|_hs(?:enc|mi)|gh_src
 
 /** Parameters an ATS names its postings by on this host (ADP's `cid`), which are never tracking there. */
 const named = (host: string): string[] =>
-  urlSpecs.flatMap(({ urls }) => urls.hosts.includes(host) ? Object.keys(urls.query ?? {}) : []);
+  urlSpecs.flatMap(({ urls }) => urls.hosts?.includes(host) ? Object.keys(urls.query ?? {}) : []);
 
 /** A copy of the URL without tracking parameters or fragment. Kept parameters keep their original encoding. */
 export function stripTracking(input: URL): URL {

@@ -14,7 +14,7 @@ import type { Profile } from '../../profile/schema.ts';
 import { publicUrl } from '../../resolve/ats-url.ts';
 import type { ActionMatcher, AtsDriver, AtsName, AtsTarget, RunContext, StepResult } from '../../types.ts';
 import { accountShowing, accountStep, type AccountResult, type AccountTiming } from './account.ts';
-import { conservativeFill, type WidgetHook } from './conservative.ts';
+import { conservativeFill, type KitFillOptions, type WidgetHook } from './conservative.ts';
 import { defineSpec, specTarget, type AccountSpec, type AtsSpec } from './spec.ts';
 
 export interface DriverHooks {
@@ -26,7 +26,11 @@ export interface DriverHooks {
   matches?: (url: URL) => boolean;
   /** Custom widgets the conservative fill hands to code. */
   widgets?: readonly WidgetHook[];
+  /** A driver's own plan for some fields (see `KitFillOptions.override`). */
+  override?: (ctx: RunContext) => KitFillOptions['override'];
   submitApplication?: AtsDriver['submitApplication'];
+  /** The ATS's page-step controls that post their form natively (see `AtsDriver.formNavigation`). */
+  formNavigation?: AtsDriver['formNavigation'];
   verificationEmail?: AtsDriver['verificationEmail'];
   /** Walker timing, for slow portals and fast tests. */
   walk?: { timeoutMs?: number; idleMs?: number; fillTimeoutMs?: number };
@@ -100,7 +104,7 @@ const asPage = (result: AccountResult): PageFill => 'blocked' in result
  * The conservative walk: the account step first when it shows (R20), then every page filled by the kit,
  * through the walker. A wall met mid-flow goes to the same account step.
  */
-export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<DriverHooks, 'widgets' | 'walk' | 'account'> = {}): AsyncIterable<StepResult> {
+export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<DriverHooks, 'widgets' | 'override' | 'walk' | 'account'> = {}): AsyncIterable<StepResult> {
   const { fillTimeoutMs, ...timing } = hooks.walk ?? {};
   const root = ctx.frame ?? ctx.page;
   const { account } = spec;
@@ -116,7 +120,8 @@ export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<Driv
     await open(root, ctx.guard, spec, hooks.account?.actionMs ?? 5_000);
   }
   const options = {
-    fields: spec.fields, accountWall: spec.accountWall, widgets: hooks.widgets, candidateOnly: spec.candidateOnly,
+    fields: spec.fields, accountWall: spec.accountWall, widgets: hooks.widgets, override: hooks.override?.(ctx),
+    candidateOnly: spec.candidateOnly,
     ...(account && { account: async () => asPage(await accountStep(ctx, account, hooks.account)) }),
     ...(fillTimeoutMs !== undefined && { timeoutMs: fillTimeoutMs }),
   };
@@ -136,7 +141,7 @@ export async function specAccountWall(spec: AtsSpec, page: Page, target: AtsTarg
   if (!spec.account) return false;
   const host = new URL(page.url()).hostname;
   if (spec.account.hosts?.includes(host)) return true;
-  const own = host === new URL(target.applyUrl).hostname || !!spec.urls?.hosts.includes(host);
+  const own = host === new URL(target.applyUrl).hostname || !!(spec.urls?.hosts?.includes(host) || spec.urls?.hostPattern?.test(host));
   return own && await accountShowing(page, spec.account);
 }
 
@@ -151,6 +156,7 @@ export function defineDriver(spec: AtsSpec, hooks: DriverHooks = {}): KitDriver 
     dangerousActions: [...spec.buttons.dangerous, ...finalMatchers(spec), ...accountMatchers(spec.account)],
     verificationSenders: spec.verificationSenders,
     ...(spec.account && { accountWall: (page: Page, target: AtsTarget) => specAccountWall(spec, page, target) }),
+    ...(hooks.formNavigation && { formNavigation: hooks.formNavigation }),
     ...(hooks.submitApplication && { submitApplication: hooks.submitApplication }),
     ...(hooks.verificationEmail && { verificationEmail: hooks.verificationEmail }),
   };

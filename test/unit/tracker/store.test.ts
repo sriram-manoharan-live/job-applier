@@ -53,13 +53,13 @@ describe('tracking an application', () => {
 
     expect(entry).toEqual({
       appId: state.appId, ats: 'greenhouse', company: 'Acme-Corp', title: null,
-      jobUrl: 'https://boards.example/acme/jobs/101', status: 'draft',
+      jobUrl: 'https://boards.example/acme/jobs/101', status: 'draft', mode: 'dry-run',
       createdAt: state.createdAt, updatedAt: state.createdAt,
-      events: [{ type: 'created', at: state.createdAt, source: 'cli', status: 'draft' }],
+      events: [{ type: 'created', at: state.createdAt, source: 'cli', status: 'draft', note: 'Dry run' }],
     });
     expect((await stat(file())).mode & 0o777).toBe(0o600);
     expect(Object.keys((await stored()).applications[0]!).sort()).toEqual(
-      ['appId', 'ats', 'company', 'createdAt', 'events', 'jobUrl', 'status', 'title', 'updatedAt']);
+      ['appId', 'ats', 'company', 'createdAt', 'events', 'jobUrl', 'mode', 'status', 'title', 'updatedAt']);
     // Leaves no temp files behind.
     expect((await readdir(home.root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
@@ -537,5 +537,30 @@ describe('importing applications made elsewhere', () => {
     await tracker.importApplied([item(' ' + 'c'.repeat(600), 't'.repeat(600))]);
     const [entry] = await tracker.list();
     expect([entry!.company.length, entry!.title!.length]).toEqual([500, 500]);
+  });
+});
+
+describe('the mode of a run on the timeline [SRI-127]', () => {
+  it('records Dry run or Real application on the entry and its events, and the latest run wins', async () => {
+    const state = await application();
+    const first = await tracker.upsert(state);
+    expect(first.mode).toBe('dry-run');
+    expect(first.events[0]!.note).toBe('Dry run');
+    const real = { ...(await withResult(state, 'review', 'review')), mode: 'live' as const };
+    const entry = (await tracker.recordOutcome(real))!;
+    expect(entry.mode).toBe('live');
+    expect(entry.events.at(-1)).toMatchObject({ type: 'review', note: 'Real application' });
+    const again = (await tracker.recordOutcome({ ...real, mode: 'dry-run' }))!;
+    expect(again.mode).toBe('dry-run');
+    expect(again.events.at(-1)!.note).toBe('Dry run');
+  });
+
+  it('still reads a tracker file written before the mode was recorded', async () => {
+    const state = await application();
+    await tracker.upsert(state);
+    const file_ = await stored();
+    delete (file_.applications[0] as { mode?: string }).mode;
+    await writeFile(file(), JSON.stringify(file_), { mode: 0o600 });
+    expect((await tracker.get(state.appId)).mode).toBeUndefined();
   });
 });

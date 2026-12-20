@@ -267,3 +267,35 @@ it('refuses to dispatch when the locator resolves to a replacement element', asy
   await page.setContent('<button>Next</button><button>Submit</button>');
   await expect(guard(target, { kind: 'click' })).rejects.toThrow('Action target could not be verified');
 });
+
+it('[R49] lets a driver\'s page-step control post its form, and nothing else', async () => {
+  const page = await newPage();
+  await page.setContent(`
+    <form id="step" onsubmit="event.preventDefault(); window.posted = (window.posted ?? 0) + 1">
+      <input id="email" name="email">
+      <input type="submit" id="next" class="step" value="Next">
+      <input type="submit" id="send" class="step" value="Submit Application">
+      <input type="submit" id="other" value="Next">
+      <input type="submit" id="login" class="step" value="Log In">
+    </form>
+    <div class="step"><form onsubmit="event.preventDefault(); window.inner = true"><input type="submit" id="nested" value="Next"></form></div>
+  `);
+  const posted = () => page.evaluate('window.posted ?? 0');
+  const guard = (mode: 'dry-run' | 'live') => createActionGuard({
+    mode, logger: { warn: vi.fn() }, formNavigation: ['.step'], dangerousActions: [{ selector: '#login', class: 'sign-in' }],
+  });
+  // The listed Next posts its page, in a dry run too: it sends no application and makes no account.
+  await guard('dry-run')(page.locator('#next'), { kind: 'click' });
+  expect(await posted()).toBe(1);
+  // A listed control named like a final one is still a submit; one not listed still has its post stopped.
+  await expect(guard('live')(page.locator('#send'), { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
+  await expect(guard('live')(page.locator('#other'), { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
+  // Enter in a field is still a submit; a control only inside a listed region is not listed.
+  await expect(guard('live')(page.locator('#email'), { kind: 'press', key: 'Enter' })).rejects.toMatchObject({ actionClass: 'submit' });
+  await expect(guard('live')(page.locator('#nested'), { kind: 'click' })).rejects.toMatchObject({ actionClass: 'submit' });
+  // An account control keeps its class: refused in a dry run, posted in a live one.
+  await expect(guard('dry-run')(page.locator('#login'), { kind: 'click' })).rejects.toMatchObject({ actionClass: 'sign-in' });
+  await guard('live')(page.locator('#login'), { kind: 'click' });
+  expect(await posted()).toBe(2);
+  expect(await page.evaluate('window.inner ?? false')).toBe(false);
+});

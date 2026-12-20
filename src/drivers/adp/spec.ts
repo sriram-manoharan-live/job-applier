@@ -44,7 +44,7 @@ export const adpSpec = defineSpec({
     ],
   },
   accountWall: ['[data-view-name="loginView"]'],
-  candidateOnly: ['[data-view-name="eSignatureView"]', '[id*="eSignature" i]', '[id*="attestation" i]'],
+  candidateOnly: { selectors: ['[data-view-name="eSignatureView"]', '[id*="eSignature" i]', '[id*="attestation" i]'], always: true },
   account: {
     markers: ['[data-view-name="loginView"]'],
     email: '#guestEmail',

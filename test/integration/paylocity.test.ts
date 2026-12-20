@@ -33,7 +33,7 @@ describe('[R49] Paylocity dry run', () => {
       infoFirstName: 'filled', infoEmail: 'filled', infoCellPhone: 'filled', 'Address Line 1': 'filled',
       'State Select a state': 'filled', 'Country United States': 'filled',
       'Are you legally authorized to work in the United States?': 'filled',
-      'Electronic Signature': 'mismatch: only you can sign or confirm this',
+      'Electronic Signature': 'mismatch: only you can sign or agree to this: do it yourself',
     });
     expect(await page.locator('[data-automation-id="public-site-address-us-state-input-base"] .input-select-input-single-value').innerText()).toBe('OH');
     expect(await page.locator('[id="acknowledgements.signature"]').inputValue()).toBe('');

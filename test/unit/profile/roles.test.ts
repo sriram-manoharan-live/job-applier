@@ -153,7 +153,7 @@ describe('writing role files [R55]', () => {
     expect(await readFile(layer('base'), 'utf8')).toBe(before);
 
     const merged = await writeRoleFiles(home, 'lead', { base: { ...files.base, pronouns: 'they/them' }, roleAnswers: { 'why this role': 'Teams' } });
-    expect(merged.pronouns).toBe('they/them');
+    expect(merged.complete && merged.profile.pronouns).toBe('they/them');
     expect((await json(layer('base')))['pronouns']).toBe('they/them');
     expect(await readFile(layerBackup(layer('base')), 'utf8')).toBe(before);
     expect((await stat(layer('base'))).mode & 0o777).toBe(0o600);

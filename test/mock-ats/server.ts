@@ -1,5 +1,5 @@
 /**
- * The local mock ATS (R32). Serves Greenhouse-, Ashby-, Jobvite-, Workday-, UKG-, ADP-, Paylocity- and
+ * The local mock ATS (R32). Serves Greenhouse-, Ashby-, Jobvite-, Workday-, SmartRecruiters-, iCIMS-, UKG-, ADP-, Paylocity- and
  * Dayforce-style apply flows built from
  * the sanitized fixtures, with working Submit, Create Account, Sign In and verification-code endpoints.
  * It listens on 127.0.0.1 only, records what it receives in memory (field keys, never values) and mails
@@ -23,7 +23,7 @@ const MAX_TRIES = 3;
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
 };
-export const MOCK_ATSES = ['greenhouse', 'ashby', 'jobvite', 'workday', 'ukg', 'adp', 'paylocity', 'dayforce'] as const;
+export const MOCK_ATSES = ['greenhouse', 'ashby', 'jobvite', 'workday', 'smartrecruiters', 'icims', 'ukg', 'adp', 'paylocity', 'dayforce'] as const;
 export type MockAts = typeof MOCK_ATSES[number];
 type FlowKind = 'submit' | 'create-account';
 
@@ -131,7 +131,7 @@ export async function startMockAts({ orca, mailbox }: MockAtsOptions): Promise<M
     // fixture scripts also fetch their own files from the root.
     const pathname = /^\/job\/[\w-]{1,64}(\/.*)$/.exec(url.pathname)?.[1] ?? url.pathname;
     const [ats] = pathname.split('/').filter(Boolean);
-    // Only the flows and the shims they share are served.
+    // Only the mock flows and the shims they share are served.
     if (!isAts(ats) && ats !== 'generic') throw new HttpError(404, 'not found');
     let file: string;
     try {

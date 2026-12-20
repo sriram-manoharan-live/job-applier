@@ -1,5 +1,5 @@
 // The mock ATS overlay (R32), added to every fixture page the mock serves. It turns each fixture's
-// Submit (and Workday's Create Account and Sign In) into real requests to the mock server, then asks
+// Submit (and Workday's and iCIMS's Create Account and Sign In) into real requests to the mock server, then asks
 // for the verification code that was mailed, as an ATS would. Field values never leave the page:
 // only the names of the fields are sent.
 (() => {
@@ -9,12 +9,14 @@
     greenhouse: '#application-form button[type=submit]',
     ashby: '.ashby-application-form-submit-button',
     jobvite: '#jv-application button[type=submit]',
+    smartrecruiters: '[data-test="oneclick-submit"]',
     workday: '[data-automation-id="bottom-navigation-next-button"]',
     // The payroll suites (R49): one footer button that reads Submit Application on the last step.
     ukg: '[data-next]',
     adp: '[data-next]',
     paylocity: '[data-automation-id="btnNext"]',
     dayforce: '[data-next]',
+    icims: '#iCIMS_SubmitApplication',
   };
   /** Footer buttons that only send on the last step, by their words. */
   const sendsByName = ['workday', 'ukg', 'adp', 'paylocity', 'dayforce'];
@@ -129,6 +131,71 @@
       });
     }, true);
     return;
+  }
+
+  if (ats === 'icims') {
+    // iCIMS's login: Log In is recorded and goes on; Create Account mails a code, and Verify checks it here
+    // instead of in the fixture (which would take any code).
+    let flow;
+    document.addEventListener('click', async (event) => {
+      const control = event.target instanceof Element && event.target.closest('input[type=submit], button');
+      if (control?.id === 'loginSubmitButton') {
+        await post('/__mock/sign-in', { ats });
+        return;
+      }
+      if (control?.id !== 'createAccountSubmitButton' && control?.id !== 'verifyCodeButton') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const box = document.getElementById('iCIMS_ErrorMessage_login');
+      const fail = (text) => {
+        box.textContent = text;
+        box.classList.remove('NoDisplay');
+      };
+      if (control.id === 'createAccountSubmitButton') {
+        const started = await post('/__mock/flow', { ats, kind: 'create-account', jobId, fields: ['email', 'password'] });
+        if (!started.ok) return fail('The account could not be created.');
+        flow = started.body.flow;
+        document.getElementById('codeStep').hidden = false;
+        return;
+      }
+      const code = document.getElementById('verificationCode').value.trim();
+      const verified = await post('/__mock/verify', { flow, code });
+      if (!verified.ok) return fail('That code is not right.');
+      window.location.assign(`/job/${encodeURIComponent(jobId)}/icims/apply.html?page=profile`);
+    }, true);
+    return;
+  }
+
+  // SmartRecruiters' SmartProfile wall: Create account mails a code and asks for it, as an account-based
+  // portal would. The driver never gets here (a dry run stops at the wall); the mock exercises the flow itself.
+  if (ats === 'smartrecruiters') {
+    document.addEventListener('click', async (event) => {
+      const control = event.target instanceof Element && event.target.closest('[data-test="create-account"]');
+      if (!control) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const wall = document.querySelector('[data-test="smartprofile-sign-in"]');
+      const started = await post('/__mock/flow', { ats, kind: 'create-account', jobId, fields: ['user', 'pass'] });
+      if (!started.ok) {
+        alert(wall, 'The account could not be created');
+        return;
+      }
+      wall.insertAdjacentHTML('beforeend', `
+        <div id="mock-account-code">
+          <label for="sr-code">Verification code</label>
+          <input id="sr-code" autocomplete="one-time-code">
+          <button type="button" id="sr-verify">Verify</button>
+        </div>`);
+      document.getElementById('sr-verify').addEventListener('click', async () => {
+        const code = document.getElementById('sr-code').value.trim();
+        const verified = await post('/__mock/verify', { flow: started.body.flow, code });
+        if (!verified.ok) {
+          alert(wall, 'That code is not right.');
+          return;
+        }
+        wall.innerHTML = '<h1 id="mock-account-created">Account created</h1>';
+      });
+    }, true);
   }
 
   if (ats !== 'workday') return;

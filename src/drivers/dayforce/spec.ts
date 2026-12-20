@@ -33,7 +33,7 @@ export const dayforceSpec = defineSpec({
     ],
   },
   // E-signature and attestation fields are the candidate's (R49).
-  candidateOnly: ['[test-id*="signature" i]', '[test-id*="attestation" i]'],
+  candidateOnly: { selectors: ['[test-id*="signature" i]', '[test-id*="attestation" i]'], always: true },
   account: {
     markers: ['[test-id="flow-selection-page"]', '[test-id="candidate-sign-in-form"]', '[test-id="candidate-create-account-form"]'],
     guest: '[test-id="apply-without-account"]',

@@ -29,13 +29,22 @@ import { syntheticProfile } from '../unit/profile/fixture.ts';
 import type { MockAts, MockAtsServer } from './server.ts';
 
 /** Where each flow starts on the mock, and the posting it stands for. */
-export const flows: Record<MockAts, { path: string; target: Omit<AtsTarget, 'applyUrl'>; profile?: Record<string, unknown> }> = {
+export const flows: Record<MockAts, {
+  path: string; target: Omit<AtsTarget, 'applyUrl'>; profile?: Record<string, unknown>;
+  /** The candidate's own steps in the review window before `apply submit` (an e-signature). */
+  candidate?: (page: Page) => Promise<void>;
+}> = {
   greenhouse: { path: '/job/1001/greenhouse/hosted.html', target: { ats: 'greenhouse', boardToken: 'mockco', jobId: '1001' } },
   ashby: { path: '/job/a1b2c3/ashby/application.html', target: { ats: 'ashby', boardToken: 'mockco', jobId: 'a1b2c3' } },
   jobvite: {
     path: '/job/oMock01/jobvite/apply.html', target: { ats: 'jobvite', tenant: 'mockco', jobId: 'oMock01' },
     // Sponsorship reveals the visa question, which the profile cannot answer.
     profile: { workAuthorization: { authorizedUS: true, requiresSponsorship: true } },
+  },
+  // The consent box is the candidate's call, so the first run stops to ask it (R49).
+  smartrecruiters: {
+    path: '/job/743999900001/smartrecruiters/oneclick-ui/multi.html',
+    target: { ats: 'smartrecruiters', boardToken: 'mockco', jobId: '743999900001' },
   },
   workday: {
     // The stored application drops the query, so only the first run meets the account wall.
@@ -53,10 +62,20 @@ export const flows: Record<MockAts, { path: string; target: Omit<AtsTarget, 'app
   dayforce: {
     path: '/job/239470/dayforce/apply.html?guest=0', target: { ats: 'dayforce', tenant: 'mockdayforce', boardToken: 'CANDIDATEPORTAL', jobId: '239470' },
   },
+  icims: {
+    // A new candidate: the first run creates the account (code by mail); the resumed run signs in with it.
+    path: '/job/I1001/icims/apply.html?new=1',
+    target: { ats: 'icims', tenant: 'mockco', jobId: 'I1001' },
+    // R49: the e-signature is the candidate's, typed by them in the window.
+    async candidate(page) {
+      await page.locator('#esignature').fill('Mockingbird Quillfeather');
+      await page.locator('#esign_agree').check();
+    },
+  },
 };
 
-/** Flows whose first run creates the candidate's account, after a yes on the terminal (R20). */
-export const accountFlows: readonly MockAts[] = ['workday', 'ukg', 'adp', 'dayforce'];
+/** The flows that meet an account wall first: the candidate says yes to creating the account. */
+export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {
@@ -159,7 +178,7 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
   }
 
   try {
-    // 1. The first run stops for the questions the dummy profile cannot answer (account-based ATSes make the account first).
+    // 1. The first run stops for the questions the dummy profile cannot answer (account-based ATSes make their account first).
     const first = await cli([target.applyUrl], accountFlows.includes(ats) ? 'yes\n' : undefined);
     if (first.code !== 10) throw new Error(`${ats}: the first run ended ${first.result['status']}: ${first.stderr} ${JSON.stringify(first.result)}`);
     await first.held;
@@ -185,6 +204,8 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
     if (!options.expectRefusal) {
       await vi.waitFor(() => access(socketPath(home, appId)), { timeout: 30_000, interval: 50 });
     }
+
+    await flow.candidate?.(page!);
 
     // 3. R17: the company name and job ID, retyped; the code comes from the mailbox.
     const company = flow.target.boardToken ?? flow.target.tenant!;

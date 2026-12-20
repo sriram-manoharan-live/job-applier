@@ -15,6 +15,8 @@ const urls: Record<AtsName, string> = {
   adp: 'https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=11111111-2222-3333-4444-555555555555&jobId=9201150089656_1',
   paylocity: 'https://recruiting.paylocity.com/Recruiting/Jobs/Apply/4732101',
   dayforce: 'https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL/jobs/239470/apply',
+  smartrecruiters: 'https://jobs.smartrecruiters.com/Acme/743999912345678-platform-engineer',
+  icims: 'https://careers-acme.icims.com/jobs/1001/robotics-technician/job?mode=apply&apply=yes',
 };
 const allAts = Object.keys(urls) as AtsName[];
 

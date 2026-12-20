@@ -35,7 +35,7 @@ export const ukgSpec = defineSpec({
     ],
   },
   // E-signature and attestation fields are the candidate's (R49).
-  candidateOnly: ['[data-automation="electronic-signature"]', '[data-automation="applicant-attestation"]'],
+  candidateOnly: { selectors: ['[data-automation="electronic-signature"]', '[data-automation="applicant-attestation"]'], always: true },
   account: {
     hosts: ['signin-us.ultipro.com'],
     markers: [`${primary}:has(input#username), ${primary}:has(input#email)`],

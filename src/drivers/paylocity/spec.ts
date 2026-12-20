@@ -44,6 +44,6 @@ export const paylocitySpec = defineSpec({
     ],
   },
   // The applicant's electronic signature, acknowledgements and consent to texts are the candidate's (R49).
-  candidateOnly: ['[id^="acknowledgements."]', '[data-automation-id*="signature" i]', '[id*="eSignature" i]', '[id="info.smsOptedIn"]'],
+  candidateOnly: { selectors: ['[id^="acknowledgements."]', '[data-automation-id*="signature" i]', '[id*="eSignature" i]', '[id="info.smsOptedIn"]'], always: true },
   verificationSenders: [],
 });
