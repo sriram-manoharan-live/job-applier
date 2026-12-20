@@ -15,6 +15,11 @@ const providers = {
   smartrecruiters: { endpoint: smartrecruitersEndpoint, hints: smartrecruitersHints },
   icims: undefined,
   generic: undefined,
+  // No public posting API for these (R49): the page is the only source.
+  ukg: undefined,
+  adp: undefined,
+  paylocity: undefined,
+  dayforce: undefined,
 };
 
 export async function getJobHints(target: AtsTarget, client: HttpClient = defaultHttpClient()): Promise<JobHints> {

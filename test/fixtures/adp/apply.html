@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- ADP Workforce Now career center (recruitment.html?cid=…&jobId=…). The job description, its Apply and the
+       name-and-email step that mails a code ("loginView") are from a sanitized capture of a live posting
+       (December 2026): ids, view names and labels as captured. The application screens after the code are
+       synthetic (no candidate identity was created to see them), in the same markup conventions. Values
+       cleared; scripts replaced by ../generic/shims/pack.js. The employer is a placeholder. -->
+  <title>Career Center | Quillfeather Bank (ADP fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="adp">
+  <sfc-shell-left-nav-flat id="recruitmentLeftNav" role="navigation"><a href="#current-openings">Current Openings</a></sfc-shell-left-nav-flat>
+  <div id="onetrust-banner-sdk" role="region" aria-label="Cookie banner">
+    <p>We use cookies to improve your experience.</p>
+    <button id="onetrust-reject-all-handler" type="button" onclick="this.parentElement.hidden = true">Reject All</button>
+    <button id="onetrust-accept-btn-handler" type="button" onclick="this.parentElement.hidden = true">Accept All Cookies</button>
+  </div>
+
+  <section data-screen="description" data-view-name="jobDescriptionView">
+    <h1>Branch Operations Associate</h1>
+    <p>Quillfeather Bank · Springfield, OH · Full Time</p>
+    <button id="recruitment_jobDescription_apply" type="button" class="job-description-apply-item vdl-button" data-show="login">Apply</button>
+    <button id="recruitment_jobDescription_back" type="button" class="vdl-button">Back</button>
+  </section>
+
+  <section data-screen="login" data-view-name="loginView" id="recruitment_content">
+    <h2>Apply</h2>
+    <div class="MDFContentPane">Please be advised that the mobile number or email associated with this verification process is intended to be unique to you.</div>
+    <label class="personal-step-phoneHeader required-indicator">First Name</label>
+    <input id="guestFirstName" aria-describedby="firstNameErrLbl" aria-label="First Name" aria-required="true" class="vdl-textbox" maxlength="50" type="text">
+    <label class="personal-step-phoneHeader required-indicator">Last Name</label>
+    <input id="guestLastName" aria-describedby="lastNameErrLbl" aria-label="Last Name" aria-required="true" class="vdl-textbox" maxlength="50" type="text">
+    <label class="personal-step-phoneHeader required-indicator">Email</label>
+    <input id="guestEmail" aria-describedby="loginIdErrLbl" aria-label="Email" aria-required="true" class="vdl-textbox" name="Email" type="text">
+    <label class="personal-step-phoneHeader" id="mobileNumberLbl">Mobile Number</label>
+    <input id="guestMobile" aria-labelledby="mobileNumberLbl" class="vdl-textbox" type="tel">
+    <sdf-button id="recruitment_login_recaptcha" role="button" tabindex="0" aria-label="Continue" class="g-recaptcha">Continue</sdf-button>
+    <sdf-button id="recruitment_login_signInWithGoogle" role="button" tabindex="0" aria-label="Sign in with Google" title="Sign in with Google"></sdf-button>
+  </section>
+
+  <div data-view-name="jobApplicationFlowView">
+    <p data-indicator="Step {n} of {total}"></p>
+    <section data-screen="personal" data-step hidden>
+      <h2>Personal Information</h2>
+      <label for="applicantFirstName">First Name *</label><input id="applicantFirstName" required>
+      <label for="applicantLastName">Last Name *</label><input id="applicantLastName" required>
+      <label for="applicantEmail">Email *</label><input id="applicantEmail" type="email" required>
+      <label for="applicantPhone">Mobile Number *</label><input id="applicantPhone" type="tel" required data-reject="Enter a valid mobile number">
+      <label for="applicantCity">City *</label><input id="applicantCity" required>
+      <label for="applicantPostal">ZIP Code *</label><input id="applicantPostal" required>
+    </section>
+    <section data-screen="questions" data-step hidden>
+      <h2>Questions</h2>
+      <fieldset role="radiogroup">
+        <legend>Are you legally authorized to work in the United States? *</legend>
+        <label><input type="radio" name="authorized" value="yes"> Yes</label>
+        <label><input type="radio" name="authorized" value="no"> No</label>
+      </fieldset>
+      <label for="experienceYears">How many years of banking experience do you have? *</label><input id="experienceYears" required>
+    </section>
+    <section data-screen="review" data-step data-view-name="reviewView" hidden>
+      <h2>Review</h2>
+      <p>Review your application before you submit it.</p>
+    </section>
+    <footer>
+      <button type="button" id="recruitment_application_next" class="vdl-button" data-next data-next-name="Next" data-final-name="Submit Application" hidden>Next</button>
+    </footer>
+  </div>
+  <script>
+    // `?login=1`: Apply asks for the name and email that ADP mails a code to, as on the live posting. Without it the
+    // session is verified already (as on the mock ATS after its first run), and Apply opens the application.
+    if (new URLSearchParams(location.search).get('login') !== '1') {
+      document.getElementById('recruitment_jobDescription_apply').dataset.show = 'personal';
+    }
+  </script>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

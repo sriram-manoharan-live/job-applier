@@ -11,9 +11,16 @@
     jobvite: '#jv-application button[type=submit]',
     smartrecruiters: '[data-test="oneclick-submit"]',
     workday: '[data-automation-id="bottom-navigation-next-button"]',
+    // The payroll suites (R49): one footer button that reads Submit Application on the last step.
+    ukg: '[data-next]',
+    adp: '[data-next]',
+    paylocity: '[data-automation-id="btnNext"]',
+    dayforce: '[data-next]',
     lever: 'form#application-form #btn-submit',
     icims: '#iCIMS_SubmitApplication',
   };
+  /** Footer buttons that only send on the last step, by their words. */
+  const sendsByName = ['workday', 'ukg', 'adp', 'paylocity', 'dayforce'];
 
   const post = async (path, body) => {
     const response = await fetch(path, {
@@ -66,11 +73,66 @@
   document.addEventListener('click', (event) => {
     const control = event.target instanceof Element && event.target.closest(submitControls[ats]);
     if (!control) return;
-    if (ats === 'workday' && !/\bsubmit\b/i.test(control.textContent)) return;
+    if (sendsByName.includes(ats) && !/\bsubmit\b/i.test(control.textContent)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     void submitFlow();
   }, true);
+
+  // The payroll suites' account steps (R49): Create Account (or ADP's Continue) mails a code, asked for in the
+  // account form itself; Verify makes the account and the application starts. Sign In is recorded.
+  const accounts = {
+    ukg: {
+      create: '#sign-up', signIn: '#sign-in',
+      code: '<form data-form-primary="true" onsubmit="return false"><label for="code">Verification code</label>' +
+        '<input id="code" autocomplete="one-time-code"><button type="button" name="action">Continue</button></form>',
+      verify: 'button', after: '',
+    },
+    adp: {
+      create: '#recruitment_login_recaptcha',
+      code: '<div data-view-name="verificationCodeView"><label for="adp-code">Verification code</label>' +
+        '<input id="adp-code" autocomplete="one-time-code"><button type="button" aria-label="Verify">Verify</button></div>',
+      verify: 'button', after: '?screen=personal',
+    },
+    dayforce: {
+      create: '[test-id="candidate-create-account-submit"]', signIn: '[test-id="candidate-sign-in-submit"]',
+      code: '<div test-id="verification-code-input"><label for="df-code">Verification code</label>' +
+        '<input id="df-code" autocomplete="one-time-code"></div><button type="button" test-id="verification-code-submit">Verify</button>',
+      verify: '[test-id="verification-code-submit"]', after: '?screen=candidate-info',
+    },
+  };
+  const account = accounts[ats];
+  if (account) {
+    document.addEventListener('click', async (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (account.signIn && target?.closest(account.signIn)) {
+        await post('/__mock/sign-in', { ats });
+        return;
+      }
+      const create = target?.closest(account.create);
+      if (!create) return;
+      event.stopImmediatePropagation();
+      const started = await post('/__mock/flow', { ats, kind: 'create-account', jobId, fields: ['email'] });
+      const form = create.closest('section') ?? document.body;
+      if (!started.ok) {
+        alert(form, 'Error: the account could not be created');
+        return;
+      }
+      const step = document.createElement('div');
+      step.innerHTML = account.code;
+      form.append(step);
+      step.querySelector(account.verify).addEventListener('click', async () => {
+        const code = step.querySelector('input').value.trim();
+        const verified = await post('/__mock/verify', { flow: started.body.flow, code });
+        if (!verified.ok) {
+          alert(form, 'Error: the verification code is not right');
+          return;
+        }
+        window.location.assign(`${window.location.pathname}${account.after}`);
+      });
+    }, true);
+    return;
+  }
 
   if (ats === 'icims') {
     // iCIMS's login: Log In is recorded and goes on; Create Account mails a code, and Verify checks it here
