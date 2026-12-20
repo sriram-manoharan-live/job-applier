@@ -47,7 +47,7 @@ export async function within<T>(query: Promise<T>, ms: number): Promise<T | unde
 const rules = Object.values(markers);
 
 export function frameMarkers(frame: Frame) {
-  return whileAttached(frame, () => frame.evaluate(readMarkers, rules));
+  return whileAttached(frame, () => readMarkers(frame, rules));
 }
 
 /**

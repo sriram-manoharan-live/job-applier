@@ -1,5 +1,5 @@
 import type { Frame, Page } from 'playwright';
-import type { readMarkers } from '../../../src/detect/page-scripts/markers.ts';
+import type { Marker } from '../../../src/detect/markers/types.ts';
 import { describe, expect, it } from 'vitest';
 import { atsFromUrl, confirmAts, detect, markers, urlMatches } from '../../../src/detect/index.ts';
 import type { Clock } from '../../../src/net/clock.ts';
@@ -32,7 +32,7 @@ function fakeFrame({ url = careersUrl, dom = () => [], error, detached = false, 
     url: () => url,
     isDetached: () => detached,
     page: () => ({ isClosed: () => closed }),
-    evaluate: async (_read: typeof readMarkers, rules: Parameters<typeof readMarkers>[0]) => {
+    evaluate: async (_read: unknown, rules: Marker[]) => {
       if (error) throw error;
       const shown = dom();
       return rules.map(rule => rule.selectors.some(selector => shown.includes(selector)) ? 'app'
