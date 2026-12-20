@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Careers at Quillfeather Robotics (iCIMS embed fixture)</title>
+</head>
+<!-- An employer's careers page framing its iCIMS portal, as the hosted iCIMS page also does: the frame is made by
+     script (the captured page sizes it from the portal's postMessage). `?page=<name>` opens that portal page. -->
+<body>
+  <header><h1>Careers at Quillfeather Robotics</h1></header>
+  <span id="icims_iframe_span" role="main" aria-label="Career Portal"></span>
+  <script>
+    const page = new URLSearchParams(location.search).get('page');
+    const frame = document.createElement('iframe');
+    frame.id = 'icims_content_iframe';
+    frame.name = 'icims_content_iframe';
+    frame.title = 'iCIMS Content iFrame';
+    frame.width = '900';
+    frame.height = '900';
+    frame.src = '{{ALT_ORIGIN}}/icims/apply.html?in_iframe=1' + (page ? `&page=${encodeURIComponent(page)}` : '');
+    document.getElementById('icims_iframe_span').appendChild(frame);
+  </script>
+</body>
+</html>

@@ -18,7 +18,7 @@ import type { AtsTarget } from '../../src/types.ts';
 const applyUrl = process.env['JA_TEST_APPLY_URL'];
 if (!applyUrl) throw new Error('JA_TEST_APPLY_URL is not set');
 
-const fixtureTarget = (url: string): AtsTarget => ({ ats: 'greenhouse', boardToken: 'acme', jobId: '1', applyUrl: url });
+const fixtureTarget = (url: string): AtsTarget => ({ ats: 'greenhouse', boardToken: 'acme', jobId: process.env['JA_TEST_JOB_ID'] ?? '1', applyUrl: url });
 
 const engine: Partial<EngineDeps> = {
   resolve: async () => fixtureTarget(applyUrl),

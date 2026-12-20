@@ -1,5 +1,6 @@
 import { greenhouseSpec } from "../drivers/greenhouse/spec.ts";
 import { leverSpec } from "../drivers/lever/spec.ts";
+import { icimsSpec } from "../drivers/icims/spec.ts";
 import { smartrecruitersSpec } from "../drivers/smartrecruiters/spec.ts";
 import { specTarget } from "../drivers/kit/spec.ts";
 import type { KnownTarget } from "../types.ts";
@@ -50,6 +51,8 @@ export function parseAtsUrl(input: string | URL): KnownTarget | undefined {
   if (lever) return lever;
   const smartrecruiters = specTarget(smartrecruitersSpec, hostname, path);
   if (smartrecruiters) return smartrecruiters;
+  const icims = specTarget(icimsSpec, hostname, path);
+  if (icims) return icims;
   if (hostname === "jobs.jobvite.com") {
     const match = /^\/([\w-]+)\/job\/([\w-]+)\/apply$/.exec(path);
     if (match) return jobviteTarget(match[1]!, match[2]!);

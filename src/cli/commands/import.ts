@@ -3,9 +3,10 @@ import { loadConfig, type LlmSettings } from '../../config/config.ts';
 import { acceptChanges, importLinkedIn, pruneImports, type Change, type ImportSource, type Proposal } from '../../importer/index.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../../home/layout.ts';
 import { createProvider, LLM_PROVIDERS, type LlmProvider } from '../../llm/index.ts';
-import { profileStore } from '../../profile/index.ts';
+import { inspectSource, missingSections, profileStore, type ProfileSource } from '../../profile/index.ts';
 import { defaultResumePath, importResume } from '../../resume/index.ts';
 import { createLineAsker, plain } from '../prompt.ts';
+import { noRoleMessage } from './setup.ts';
 import type { CommandHandler, CommandIo, CommandOutcome } from './types.ts';
 
 export interface ImportCommandDeps {
@@ -71,12 +72,24 @@ async function review(
   return { applied, stale, waiting: changes.filter(({ id }) => !ids.has(id)) };
 }
 
+/** For an unfinished profile (first run): what is still missing after the import, or that it is now complete. */
+async function progress(source: ProfileSource): Promise<string> {
+  const state = await inspectSource(source);
+  if (state.complete) return 'Your profile is complete: you can apply now.';
+  return `Still to fill in before you can apply: ${missingSections(state.missing).join(', ')}. `
+    + 'Work authorization and voluntary answers are never imported: give them on the Profile page of `apply portal`.';
+}
+
 export function createImportCommand({ home = () => ensureHome(resolveHomeRoot()), now, provider }: ImportCommandDeps = {}): CommandHandler {
-  return async ({ args, options, profileSource, io }): Promise<CommandOutcome> => {
+  return async ({ args, options, profileSource, profileState, io }): Promise<CommandOutcome> => {
     const paths = await home();
     if (args[0] === 'prune') {
       const removed = await pruneImports(paths);
       return { kind: 'review', step: 'import-prune', message: `Removed ${removed} item(s) from ${paths.root}/imports. The export itself was never changed.` };
+    }
+    // An unfinished profile is fine (this is how it gets filled); a role that does not exist has nowhere to go.
+    if (profileState?.kind === 'no-role' && profileSource.kind === 'role') {
+      return { kind: 'error', step: `import-${args[0]}`, message: noRoleMessage(profileSource.role) };
     }
     const store = profileStore(profileSource);
     if (args[0] === 'resume') {
@@ -101,6 +114,7 @@ export function createImportCommand({ home = () => ensureHome(resolveHomeRoot())
           `Resume: ${proposal.changes.length} profile change(s) proposed, ${applied.length} applied${stale.length ? `, ${stale.length} skipped because the profile changed since` : ''}.`,
           ...(droppedCount ? [`${droppedCount} value(s) were left out because the resume's own text does not back them (${left.map(([section, count]) => `${section}: ${count}`).join(', ')}).`] : []),
           ...(waiting.length ? [`${waiting.length} change(s) wait for you: review them on the Profile page of \`apply portal\`, or run again with --accept.`] : []),
+          ...(profileState ? [await progress(profileSource)] : []),
         ].join('\n'),
       };
     }
@@ -124,6 +138,7 @@ export function createImportCommand({ home = () => ensureHome(resolveHomeRoot())
         `Profile: ${changes.length} change(s) proposed, ${applied.length} applied${stale.length ? `, ${stale.length} skipped because the profile changed since` : ''}.`,
         ...(waiting.length ? [`${waiting.length} change(s) wait for you: review them on the Profile page of \`apply portal\`, or run again with --accept.`] : []),
         ...(copy ? [`A private copy of the export is in imports/${copy}; remove it with \`apply import prune\`.`] : []),
+        ...(profileState ? [await progress(profileSource)] : []),
       ].join('\n'),
     };
   };

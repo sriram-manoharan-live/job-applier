@@ -117,6 +117,12 @@ describe('the portal server', () => {
     expect(CSP).not.toMatch(/https?:|\*|unsafe/);
   });
 
+  it('reports an unreadable profile as dummy in the session, so the page claims no real run [SRI-127]', async () => {
+    const { session } = await open();
+    await writeFile(seeded.profilePath, '{', { mode: 0o600 });
+    expect((await call(session, 'GET', '/api/session')).json()['dummy']).toBe(true);
+  });
+
   it('serves the page and its assets from the repository, and the session to the page', async () => {
     const { session } = await open();
     const page = await call(session, 'GET', '/');
@@ -124,7 +130,7 @@ describe('the portal server', () => {
     expect(page.body.toString()).toContain('<script type="module" src="/app.ts">');
     expect((await call(session, 'GET', '/app.ts')).headers['content-type']).toBe('text/javascript; charset=utf-8');
     expect((await call(session, 'GET', '/api/session')).json()).toEqual({
-      csrf: session.csrf, mode: 'dry-run', dryRun: true, liveAnswers: false, statuses: [...STATUSES], transitions: TRANSITIONS,
+      csrf: session.csrf, mode: 'dry-run', dryRun: true, dummy: false, liveAnswers: false, statuses: [...STATUSES], transitions: TRANSITIONS,
     });
   });
 
@@ -321,7 +327,7 @@ describe('POST /api/applications/:id/resume and GET /api/jobs/current', () => {
     expect((await call(session, 'GET', '/api/jobs/current')).json()).toEqual({ job: null });
     const reply = await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {});
     expect(reply.status).toBe(202);
-    expect(reply.json()).toEqual({ job: { appId: seeded.appId, kind: 'resume', state: 'running' } });
+    expect(reply.json()).toEqual({ job: { appId: seeded.appId, kind: 'resume', mode: 'dry-run', state: 'running' } });
     expect(spawn).toHaveBeenCalledWith(process.execPath, expect.arrayContaining([
       'resume', seeded.appId, '--json', '--profile', path.resolve(seeded.profilePath),
     ]));
@@ -329,14 +335,24 @@ describe('POST /api/applications/:id/resume and GET /api/jobs/current', () => {
     expect((await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {})).status).toBe(409);
     child.finish(0, '{"status":"review"}\n');
     expect((await call(session, 'GET', '/api/jobs/current')).json()).toEqual({
-      job: { appId: seeded.appId, kind: 'resume', state: 'finished', exitCode: 0, status: 'review' },
+      job: { appId: seeded.appId, kind: 'resume', mode: 'dry-run', state: 'finished', exitCode: 0, status: 'review' },
     });
   });
 
-  it('passes --live and --headless only when the portal itself runs that way', async () => {
+  it('passes --headless when asked, and --live only for an application recorded as real, whatever the portal\'s own mode', async () => {
     const { session, spawn } = await open({ mode: 'live', headless: true });
     await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {});
-    expect(spawn.mock.calls[0]![1]).toEqual(expect.arrayContaining(['--live', '--headless']));
+    expect(spawn.mock.calls[0]![1]).toEqual(expect.arrayContaining(['--headless']));
+    expect(spawn.mock.calls[0]![1]).not.toContain('--live');
+  });
+
+  it('resumes a real application with --live and reports its mode', async () => {
+    const { session, spawn } = await open();
+    const file = seeded.store.paths(seeded.appId).state;
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), mode: 'live' }), { mode: 0o600 });
+    const reply = await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {});
+    expect(reply.json()['job']).toMatchObject({ mode: 'live' });
+    expect(spawn.mock.calls[0]![1]).toContain('--live');
   });
 
   it('needs the pending questions answered, then hands the answers to the run in a private file removed afterwards', async () => {

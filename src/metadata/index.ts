@@ -13,6 +13,7 @@ const providers = {
   jobvite: undefined,
   lever: { endpoint: leverEndpoint, hints: leverHints },
   smartrecruiters: { endpoint: smartrecruitersEndpoint, hints: smartrecruitersHints },
+  icims: undefined,
   generic: undefined,
 };
 

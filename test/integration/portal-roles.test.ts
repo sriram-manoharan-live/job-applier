@@ -63,11 +63,11 @@ describe('the Apply page with role profiles [R55]', () => {
     const role = page.locator('#apply-role');
     await expect.poll(() => role.locator('option').allTextContents()).toEqual(['Individual Contributor (ic)', 'Engineering Lead (lead)']);
     expect(await role.inputValue()).toBe('lead');
-    expect(await page.locator('#dry-run').isVisible()).toBe(true);
+    expect(await page.locator('#dry-run').isVisible()).toBe(false);
 
     await page.getByLabel('Job URL').fill('https://boards.jobhost.test/acme/jobs/7');
     await page.getByRole('button', { name: 'Start dry run' }).click();
-    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started with the lead role profile. Follow it above; it stops at review.');
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a dry run with the lead role profile. Follow it above; it stops at review.');
     expect(spawner.mock.calls[0]![1].slice(-5)).toEqual(['https://boards.jobhost.test/acme/jobs/7', '--json', '--role', 'lead', '--headless']);
     expect(spawner.mock.calls[0]![1]).not.toContain('submit');
 

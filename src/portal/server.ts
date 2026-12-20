@@ -4,7 +4,7 @@ import { loadConfig, type LlmSettings } from '../config/config.ts';
 import type { HomePaths } from '../home/layout.ts';
 import { createProvider, type LlmProvider } from '../llm/index.ts';
 import { consoleSink, createLogger, type Logger } from '../log/index.ts';
-import { fileSource, roleSource, type ProfileSource } from '../profile/index.ts';
+import { fileSource, isDryRun, loadFromSource, roleSource, type ProfileSource } from '../profile/index.ts';
 import { ApplicationStore } from '../state/index.ts';
 import { STATUSES, Tracker, TRANSITIONS } from '../tracker/index.ts';
 import type { RunMode } from '../types.ts';
@@ -76,7 +76,7 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
     runner,
     tempRoot: home.root,
     provider: async () => (options.llm ?? createProvider)((await loadConfig(home.root)).llm),
-    runArgs: [...(mode === 'live' ? ['--live'] : []), ...(options.headless ? ['--headless'] : [])],
+    runArgs: options.headless ? ['--headless'] : [],
   });
   let origin = '';
 
@@ -114,7 +114,9 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
       // The lifecycle too: the page lays out its columns and offers only the moves the tracker allows.
       // R56: whether live AI answers are on in config.json, the Apply page's default; an unreadable config means off.
       const liveAnswers = await loadConfig(home.root).then((config) => config.llm.liveAnswers, () => false);
-      sendJson(response, 200, { csrf, mode, dryRun: mode === 'dry-run', liveAnswers, statuses: STATUSES, transitions: TRANSITIONS });
+      // SRI-127: a dummy profile is always a dry run; a real one is dry run or real per run, chosen on the Apply page.
+      const dummy = await loadFromSource(source).then(isDryRun, () => true);
+      sendJson(response, 200, { csrf, mode, dryRun: mode === 'dry-run', dummy, liveAnswers, statuses: STATUSES, transitions: TRANSITIONS });
       return;
     }
     const asset = method === 'GET' ? await readAsset(pathname) : undefined;

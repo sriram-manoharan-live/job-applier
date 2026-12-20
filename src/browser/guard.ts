@@ -21,6 +21,12 @@ interface GuardOptions {
    * checked on the element's own frame and every frame above it. Submit still needs a token.
    */
   mockAts?: MockAtsGrant;
+  /**
+   * A driver's page-step controls whose native form submit only moves to the ATS's next page (a
+   * server-rendered Next). Their submit event is allowed through; their class still comes from
+   * their name and the dangerous matchers, so a final or account control stays one.
+   */
+  formNavigation?: readonly string[];
 }
 
 export class GuardStop extends Error {
@@ -71,9 +77,10 @@ async function classify(
   element: ResolvedElement,
   action: BrowserAction,
   matchers: readonly ActionMatcher[],
-): Promise<ActionClass> {
+  navigation: readonly string[] = [],
+): Promise<{ kind: ActionClass; navigates: boolean }> {
   const key = action.kind === 'press' ? action.key.split('+').at(-1) : undefined;
-  const metadata = await element.evaluate((resolved, selectors) => {
+  const metadata = await element.evaluate((resolved, [selectors, steps]) => {
     const node = resolved as BrowserElement;
     const controls = 'button, input, label, select, textarea, a[href], [role="button"], [role="link"]';
     const ancestor = node.closest(controls) ?? node;
@@ -95,10 +102,12 @@ async function classify(
         (native.tagName === 'INPUT' && (native.type === 'submit' || native.type === 'image'))
       ),
       enterMaySubmit: !!form && native.tagName === 'INPUT',
+      // Only the control itself: a page-step control is never found by an ancestor.
+      navigation: steps.length > 0 && native.matches(steps.join(', ')),
       matches: selectors.map((selector) =>
         selector === undefined || !!node.closest(selector) || !!control.closest(selector)),
     };
-  }, matchers.map(({ selector }) => selector));
+  }, [matchers.map(({ selector }) => selector), [...navigation]] as const);
   const snapshot = await target.ariaSnapshotJSON({ ...actionTimeout, depth: 1 }) as
     { name?: string; role?: string }[];
   const sameElement = await target.evaluate((node, resolved) => node === resolved, element);
@@ -127,13 +136,15 @@ async function classify(
     }
   }
   const event = action.kind === 'dispatchEvent' ? action.event : undefined;
+  // A driver's page-step control posts its form by pointer only; a key press stays a submit.
+  const navigates = metadata.nativeSubmit && metadata.navigation && isPointerActivation(action);
   if (classified.includes('submit') ||
-      metadata.nativeSubmit || ((key === 'Enter' || key === 'NumpadEnter') && metadata.enterMaySubmit) ||
+      (metadata.nativeSubmit && !navigates) || ((key === 'Enter' || key === 'NumpadEnter') && metadata.enterMaySubmit) ||
       action.kind === 'submit' || action.kind === 'requestSubmit' ||
       (event !== undefined && !['input', 'change', 'blur', 'focus'].includes(event))) {
-    return 'submit';
+    return { kind: 'submit', navigates: false };
   }
-  return classified[0] ?? 'safe';
+  return { kind: classified[0] ?? 'safe', navigates };
 }
 
 async function dispatch(element: ResolvedElement, action: BrowserAction, trial = false) {
@@ -192,7 +203,7 @@ async function dispatchWithoutNativeSubmit(element: ResolvedElement, action: Bro
 export type ActionGuard = ReturnType<typeof createActionGuard>;
 
 export function createActionGuard({
-  mode, logger, dangerousActions = [], consumeAuthorization, mockAts,
+  mode, logger, dangerousActions = [], consumeAuthorization, mockAts, formNavigation = [],
 }: GuardOptions) {
   // A dry run acts only where the mock exception holds for this very element.
   const acts = async (kind: ActionClass, element: ResolvedElement) =>
@@ -202,15 +213,16 @@ export function createActionGuard({
     let element: ResolvedElement | undefined;
     try {
       let kind: ActionClass;
+      let navigates = false;
       try {
         element = await target.elementHandle(actionTimeout);
         if (action.kind === 'press') await element.focus();
-        kind = await classify(target, element, action, dangerousActions);
+        ({ kind, navigates } = await classify(target, element, action, dangerousActions, formNavigation));
         if ((kind === 'safe' || (kind !== 'submit' && await acts(kind, element))) && isPointerActivation(action)) {
           // Playwright can wait for the element to become actionable. Check its
           // semantics again after that wait before requesting a real activation.
           await dispatch(element, action, true);
-          kind = await classify(target, element, action, dangerousActions);
+          ({ kind, navigates } = await classify(target, element, action, dangerousActions, formNavigation));
         }
       } catch (error) {
         if (error instanceof GuardStop) throw error;
@@ -227,7 +239,8 @@ export function createActionGuard({
           throw new GuardStop(kind, 'Submit authorization required');
         }
       }
-      return await (kind !== 'submit' && isPointerActivation(action)
+      // A page step's own form post is the page step; any other native submit is still stopped.
+      return await (kind !== 'submit' && isPointerActivation(action) && !navigates
         ? dispatchWithoutNativeSubmit(element, action) : dispatch(element, action));
     } catch (error) {
       if (error instanceof GuardStop) {
