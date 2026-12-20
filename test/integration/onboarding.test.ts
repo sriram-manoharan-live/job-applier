@@ -158,10 +158,12 @@ it('starts on an empty home, onboards the first role from the resume and the Pro
   expect(await page.locator('#apply-start').isDisabled()).toBe(true);
 
   // The candidate answers the rest on the Profile page.
+  // The page reloads the stored profile into the form: answer only once that reload has rendered.
+  const reloaded = page.waitForResponse((response) => response.url().includes('/api/profile?') && response.request().method() === 'GET');
   await page.locator('#nav-profile').click();
-  // The page reloads the stored profile into the form: answer once it is there.
-  await vi.waitFor(async () => expect(await page.locator('#field-person-firstName').inputValue()).toBe('Avery'), { timeout: 15_000 });
+  await reloaded;
   await page.waitForLoadState('networkidle');
+  await vi.waitFor(async () => expect(await page.locator('#field-person-firstName').inputValue()).toBe('Avery'), { timeout: 15_000 });
   await page.locator('#field-workAuthorization-authorizedUS').selectOption('yes');
   await page.locator('#field-workAuthorization-requiresSponsorship').selectOption('no');
   for (const field of ['gender', 'race', 'hispanicLatino', 'veteran', 'disability']) {
@@ -178,7 +180,7 @@ it('starts on an empty home, onboards the first role from the resume and the Pro
   expect(await page.locator('#apply-role').inputValue()).toBe('software-engineer');
   await page.locator('#apply-url').fill(target.applyUrl);
   await page.locator('#apply-start').click();
-  await page.locator('#apply-status').getByText(/Started with the software-engineer role profile/).waitFor();
+  await page.locator('#apply-status').getByText(/Started a dry run with the software-engineer role profile/).waitFor();
   await vi.waitFor(() => expect(runner.current?.state).toBe('finished'), { timeout: 120_000, interval: 250 });
   expect(spawn.mock.calls[0]![1]).toEqual(expect.arrayContaining([target.applyUrl, '--json', '--role', 'software-engineer', '--headless']));
   expect(spawn.mock.calls[0]![1]).not.toContain('--live');

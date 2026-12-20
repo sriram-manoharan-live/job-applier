@@ -242,6 +242,18 @@ button.link {
   border: 1px solid currentColor;
 }
 
+.badge-dry-run {
+  color: #555;
+}
+
+.badge-real {
+  color: #1a5fb4;
+}
+
+.mode-choice .choice {
+  margin: 0.25rem 0;
+}
+
 .badge-needs-input {
   color: #b35c00;
 }
