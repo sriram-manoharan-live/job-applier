@@ -124,13 +124,14 @@ async function resumePdf(home: HomePaths): Promise<Buffer | undefined> {
 }
 
 /** What the wizard would send and cost, before anything is sent (R56). */
-export async function planSetup({ home, profile, brief, provider, model, pricing }: {
+export async function planSetup({ home, profile, brief, provider, model, pricing, extracted }: {
+  extracted?: string;
   home: HomePaths; profile: LoadedProfile; brief: RoleBrief; provider: LlmProvider; model: string; pricing?: SetupSettings['pricing'];
 }): Promise<SetupPlan> {
-  const sources = await collectSources(home, profile);
+  const sources = await collectSources(home, profile, extracted);
   const context = sourcesBlock(sources);
   // The API reads the PDF itself (layout and all); Claude Code has its text among the sources.
-  const pdf = provider.kind === 'anthropic' ? await resumePdf(home) : undefined;
+  const pdf = provider.kind === 'anthropic' && extracted === undefined ? await resumePdf(home) : undefined;
   const skills = [...profile.skills, ...(sources.linkedin ? linkedinSkills(sources.linkedin) : [])];
   const skipped = { neverDraft: 0, answered: 0 };
   const questions = questionBank(skills).filter((question) => {
@@ -167,7 +168,14 @@ export interface SetupSettings {
   pricing?: { input: number; output: number; cacheRead: number; cacheWrite: number } | undefined;
 }
 
+export interface SetupProposal {
+  draft?: ProfileDraft;
+  answers: Record<string, unknown>;
+  records: Record<string, Parameters<typeof markAiAnswer>[3]>;
+}
+
 export interface SetupOptions {
+  proposal?: SetupProposal;
   home: HomePaths;
   source: ProfileSource;
   profile: LoadedProfile;
@@ -195,7 +203,7 @@ export interface SetupStats {
  * and saved to the role's bank with provenance `ai`, unreviewed, for the candidate's bulk review; answers the bank
  * already holds are never overwritten.
  */
-export async function runSetup({ home, source, brief, provider, settings, plan, now = () => new Date() }: SetupOptions): Promise<SetupStats> {
+export async function runSetup({ home, source, brief, provider, settings, plan, proposal, now = () => new Date() }: SetupOptions): Promise<SetupStats> {
   const budget: Budget = createBudget({
     home, kind: 'setup', model: settings.model, price: priceOf(settings.model, settings.pricing),
     capUsd: settings.maxSetupCostUsd, billed: provider.kind === 'anthropic', now,
@@ -226,7 +234,8 @@ export async function runSetup({ home, source, brief, provider, settings, plan, 
       ...(cited.length && fine(drafted.summary) && drafted.summary.trim() && { summary: drafted.summary.trim().slice(0, 2000) }),
     };
     if (draft.headline || draft.summary || draft.skills.length) {
-      await writeFileAtomic(profileDraftPath(source), `${JSON.stringify(draft, null, 2)}\n`);
+      if (proposal) proposal.draft = draft;
+      else await writeFileAtomic(profileDraftPath(source), `${JSON.stringify(draft, null, 2)}\n`);
       stats.profileDrafted = true;
     }
   }
@@ -247,12 +256,18 @@ export async function runSetup({ home, source, brief, provider, settings, plan, 
         stats.asked += 1;
         continue;
       }
-      await saveAnswer(source, question.key, result.value);
-      await markAiAnswer(home, scope, question.key, {
+      const record: Parameters<typeof markAiAnswer>[3] = {
         at: now().toISOString(), model: settings.model, via: 'setup', sources: result.sources,
         question: { label: question.label, type: question.type, ...(question.options && { options: question.options }) },
         valueHash: valueHash(result.value),
-      });
+      };
+      if (proposal) {
+        proposal.answers[question.key] = result.value;
+        proposal.records[question.key] = record;
+      } else {
+        await saveAnswer(source, question.key, result.value);
+        await markAiAnswer(home, scope, question.key, record);
+      }
       stats.answered += 1;
     }
   }
