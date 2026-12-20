@@ -72,7 +72,6 @@ function valueOf(field: FieldInfo, profile: Profile, fields: AtsSpec['fields'], 
     const file = (profile as Profile & { resumePath?: string }).resumePath ?? (profile.resume && path.resolve(profile.resume));
     return (mapped === 'resume' || resumeLabel.test(key)) && file ? { kind: 'value', value: file } : { kind: 'none' };
   }
-  if (mapped) return usable(getProfileValue(profile, mapped));
   const saved = usable(profile.answers[key]);
   if (saved.kind === 'value') return saved;
   const match = matchQuestion(field.label, profile, tables);
