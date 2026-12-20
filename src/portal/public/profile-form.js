@@ -13,6 +13,8 @@ export const SECTIONS = [
       { name: 'preferredName', label: 'Preferred name' },
       { name: 'pronouns', label: 'Pronouns' },
       { name: 'location', label: 'Location' },
+      { name: 'headline', label: 'Role headline' },
+      { name: 'summary', label: 'Role summary', type: 'textarea' },
       { name: 'description', label: 'Summary', type: 'textarea' },
     ],
   },
@@ -87,7 +89,7 @@ export const SECTIONS = [
 
 /** The top-level profile keys the form owns; every other key (answers, resume, dummy, …) is kept as it was. */
 const OWNED = [
-  'person', 'preferredName', 'pronouns', 'location', 'description', 'contact', 'phoneType', 'address', 'links',
+  'person', 'preferredName', 'pronouns', 'location', 'headline', 'summary', 'description', 'contact', 'phoneType', 'address', 'links',
   'experience', 'education', 'skills', 'voluntary', 'gpa',
 ];
 

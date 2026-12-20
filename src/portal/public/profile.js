@@ -74,7 +74,13 @@ export function profileEditor(root, hooks) {
     el('div', { class: 'field check' }, makeDefault, el('label', { for: 'new-role-default', text: 'Use it as the default role' })),
     el('button', { type: 'submit', id: 'create-role', text: 'Create role' }), createStatus);
   const editor = el('div', { id: 'profile-editor' }, imports.node, el('div', { class: 'toolbar' }, picker.node, dummy), shared, errors, form, status, confirm);
-  root.replaceChildren(notice, create, editor);
+  const batch = batchSetup(async (slug) => {
+    await picker.load();
+    picker.select.value = slug;
+    hooks.onProgress?.();
+    return load();
+  });
+  root.replaceChildren(notice, create, batch, editor);
 
   create.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -240,12 +246,18 @@ export function profileEditor(root, hooks) {
   async function load() {
     try {
       const { layered } = await picker.load();
+      batch.hidden = !layered;
       shared.hidden = !layered;
-      if (!showProgress(await request('GET', withRole('/api/onboarding', picker.value)))) return;
+      const state = await request('GET', withRole('/api/onboarding', picker.value));
+      if (state.needsRole) {
+        showProgress(state);
+        return;
+      }
       const loaded = await request('GET', withRole('/api/profile', picker.value));
       clearIssues();
       show(loaded.profile);
-      if (loaded.complete !== undefined) showProgress(loaded);
+      // Publish progress only once the form reflects the imported values.
+      showProgress(loaded.complete !== undefined ? loaded : state);
       say(status, '');
       await imports.load();
     } catch (error) {
@@ -254,4 +266,62 @@ export function profileEditor(root, hooks) {
   }
 
   return { load };
+}
+
+function batchSetup(saved) {
+  const titles = el('input', { 'aria-label': 'Role titles', placeholder: 'Software Engineer Lead, Engineering Director' });
+  const start = el('button', { type: 'button', text: 'Prepare drafts' });
+  const status = el('p', { role: 'status' });
+  const review = el('div');
+  const node = el('details', { hidden: true },
+    el('summary', { text: 'Create role profiles from my resume' }),
+    el('p', { text: 'Use resume.pdf in your job-applier home. Separate new role titles with commas.' }),
+    titles, start, status, review);
+  const setup = (body) => request('POST', '/api/roles/setup', body);
+  start.onclick = async () => {
+    start.disabled = true;
+    review.replaceChildren();
+    say(status, 'Checking resume…');
+    try {
+      const { id, cost } = await setup({ titles: titles.value });
+      if (!window.confirm(cost + '. Send your resume, profile and sources to the model?')) return say(status, 'Nothing sent.');
+      say(status, 'Drafting roles…');
+      const { changes, proposals } = await setup({ id, consent: true });
+      say(status, 'Review shared changes and select each role to save. Review individual AI answers on Answers before submitting.');
+      review.append(el('h3', { text: 'Shared changes' }));
+      for (const change of changes) review.append(el('p', { text: change.label + ' — ' + change.quote }));
+      const choices = proposals.map(({ slug, title, draft, answers }) => {
+        const choice = el('input', { type: 'checkbox', value: slug });
+        const section = el('fieldset', {}, el('legend', { text: title }),
+          el('h4', { text: draft?.headline ?? 'No suggested headline' }),
+          el('p', { text: draft?.summary ?? '' }), el('p', { text: draft?.skills.join(', ') ?? '' }));
+        for (const [question, value] of Object.entries(answers)) section.append(el('p', { text: question + ' — ' + value }));
+        section.append(el('label', {}, choice, ' Save ' + title));
+        review.append(section);
+        return choice;
+      });
+      const save = el('button', { type: 'button', text: 'Save selected roles and shared changes' });
+      save.onclick = async () => {
+        save.disabled = start.disabled = true;
+        try {
+          const selected = choices.filter((choice) => choice.checked).map((choice) => choice.value);
+          const { role } = await setup({ id, selected });
+          review.replaceChildren();
+          titles.value = '';
+          say(status, 'Roles saved.');
+          await saved(role);
+        } catch (error) {
+          say(status, error.message, true);
+        } finally {
+          save.disabled = start.disabled = false;
+        }
+      };
+      review.append(save);
+    } catch (error) {
+      say(status, error.message, true);
+    } finally {
+      start.disabled = false;
+    }
+  };
+  return node;
 }
