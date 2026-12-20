@@ -1,29 +1,49 @@
-// The Apply page (R55): a job URL and the role profile to fill it with, pre-selected to the default role. Starting
-// it runs `apply <url> --role <role>` in the background: the run fills the application and stops at review. It never
-// submits; a submit still needs the candidate's own confirmation for that application.
+// The Apply page (R55): a job URL, the role profile to fill it with (pre-selected to the default role) and how to run
+// it: Dry run (default) or Real application (SRI-127). Starting runs `apply <url> --role <role>` in the background:
+// the run fills the application and stops at review. It never submits; a submit still needs the candidate's own
+// confirmation for that application. A dummy profile cannot make a real application: the choice is disabled and
+// the server forces a dry run anyway.
 import { el, request, rolePicker, say } from './api.js';
 
 /**
  * @param {HTMLElement} root
- * @param {{ dryRun: boolean, liveAnswers?: boolean, onStarted: () => void }} hooks
+ * @param {{ liveAnswers?: boolean, onStarted: (mode: string) => void }} hooks
  */
 export function applyPage(root, hooks) {
   const url = el('input', { id: 'apply-url', name: 'url', type: 'url', autocomplete: 'off', 'aria-required': 'true' });
-  const picker = rolePicker('apply-role', 'Role profile');
-  const start = el('button', { type: 'submit', id: 'apply-start', text: hooks.dryRun ? 'Start dry run' : 'Start' });
-  const note = el('p', {
-    class: 'note',
-    text: hooks.dryRun
-      ? 'Dry run: the application is filled and stops at review; nothing is submitted.'
-      : 'The application is filled and stops at review. Nothing is submitted until you confirm that application.',
-  });
+  const picker = rolePicker('apply-role', 'Role profile', () => void refreshMode());
+  const start = el('button', { type: 'submit', id: 'apply-start', text: 'Start dry run' });
+  const radio = (value, id, label, detail) => el('div', { class: 'field choice' },
+    el('input', { type: 'radio', name: 'mode', id, value, ...(value === 'dry-run' && { checked: true }) }),
+    el('label', { for: id, text: label }), el('span', { class: 'note', id: `${id}-detail`, text: detail }));
+  const dry = radio('dry-run', 'apply-mode-dry', 'Dry run',
+    'Fills the application and stops at review. Never submits and never creates accounts.');
+  const real = radio('live', 'apply-mode-real', 'Real application',
+    'Fills and stops at review. Nothing is sent until you confirm that application: Submit in the window, or `apply submit` with the company name and job ID retyped.');
+  const reason = el('p', { class: 'note', id: 'apply-mode-reason', role: 'status' });
+  const modeField = el('fieldset', { id: 'apply-mode', class: 'mode-choice' }, el('legend', { text: 'How to run' }), dry, real, reason);
+  const dryInput = dry.querySelector('input');
+  const realInput = real.querySelector('input');
+  const chosen = () => realInput.checked ? 'live' : 'dry-run';
+  const label = () => { start.textContent = realInput.checked ? 'Start real application' : 'Start dry run'; };
+  modeField.addEventListener('change', label);
   const status = el('p', { id: 'apply-status', role: 'status' });
   // R56: questions the role's answers do not cover are answered by Claude from your own sources and saved to the role.
   const ai = el('input', { id: 'apply-ai', type: 'checkbox', ...(hooks.liveAnswers && { checked: true }) });
   const aiField = el('div', { class: 'field checkbox' }, ai,
     el('label', { for: 'apply-ai', text: 'Answer unknown questions with AI (saved to the role for review)' }));
+  /** Real application needs a real profile: ask the server for the chosen role, and disable it with the reason. */
+  async function refreshMode() {
+    const query = picker.value ? `?role=${encodeURIComponent(picker.value)}` : '';
+    const { realAllowed, reason: why } = await request('GET', `/api/apply/mode${query}`).catch(() => ({ realAllowed: false, reason: 'Could not check the profile, so only a dry run is possible.' }));
+    realInput.disabled = !realAllowed;
+    if (!realAllowed) dryInput.checked = true;
+    reason.textContent = realAllowed ? '' : why;
+    label();
+  }
+
   const form = el('form', { id: 'apply-form', novalidate: true },
-    el('div', { class: 'field' }, el('label', { for: 'apply-url', text: 'Job URL' }), url), picker.node, aiField, note, start);
+    el('div', { class: 'field' }, el('label', { for: 'apply-url', text: 'Job URL' }), url), picker.node, modeField, aiField, start);
   root.replaceChildren(el('h2', { text: 'Apply to a job' }), form, status);
 
   form.addEventListener('submit', (event) => {
@@ -33,13 +53,14 @@ export function applyPage(root, hooks) {
     const role = picker.value;
     // Only a choice that differs from config.json's llm.liveAnswers is sent: otherwise the config decides.
     const choice = ai.checked === (hooks.liveAnswers === true) ? {} : { ai: ai.checked };
-    request('POST', '/api/apply', { url: url.value, ...choice, ...(role && { role }) }).then(() => {
-      say(status, role ? `Started with the ${role} role profile. Follow it above; it stops at review.` : 'Started. Follow it above; it stops at review.');
-      hooks.onStarted();
+    request('POST', '/api/apply', { url: url.value, mode: chosen(), ...choice, ...(role && { role }) }).then(({ job }) => {
+      const kind = job.mode === 'live' ? 'real application' : 'dry run';
+      say(status, role ? `Started a ${kind} with the ${role} role profile. Follow it above; it stops at review.` : `Started a ${kind}. Follow it above; it stops at review.`);
+      hooks.onStarted(job.mode);
     }, (error) => say(status, error.message, true)).finally(() => { start.disabled = false; });
   });
 
   return {
-    load: () => picker.load().catch((error) => say(status, error.message, true)),
+    load: () => picker.load().then(refreshMode).catch((error) => say(status, error.message, true)),
   };
 }

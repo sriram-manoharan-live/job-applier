@@ -271,7 +271,7 @@ describe('profile changed since fill', () => {
     const target = `/api/applications/${seeded.appId.slice(0, 10)}/refill`;
     const reply = await call(session, 'POST', target, {});
     expect(reply.status).toBe(202);
-    expect(reply.json()).toEqual({ job: { appId: seeded.appId, kind: 'refill', state: 'running' } });
+    expect(reply.json()).toEqual({ job: { appId: seeded.appId, kind: 'refill', mode: 'dry-run', state: 'running' } });
     const argv = spawn.mock.calls[0]![1].slice(spawn.mock.calls[0]![1].indexOf('--json') - 1);
     const { applyUrl } = (await seeded.store.load(seeded.appId))!.target;
     expect(argv.slice(0, 2)).toEqual([applyUrl, '--json']);

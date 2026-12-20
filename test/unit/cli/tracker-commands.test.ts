@@ -140,7 +140,7 @@ describe('apply show', () => {
     expect(stderr).toContain('acme  (no title)  interview');
     expect(stderr).toContain('greenhouse https://boards.jobhost.test/acme/jobs/1');
     expect(stderr).toContain(`ID ${ids[0]}`);
-    expect(stderr).toMatch(/created {2}-> draft {2}\[cli\]\n/);
+    expect(stderr).toMatch(/created {2}-> draft {2}\[cli\] {2}"Dry run"\n/);
     expect(stderr).toMatch(/mark {2}-> submitted {2}\[cli\] mark {2}"applied via site"/);
   });
 
