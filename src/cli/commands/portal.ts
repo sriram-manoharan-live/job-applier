@@ -4,6 +4,7 @@ import { signals } from '../../engine/hold.ts';
 import { ensureHome, resolveHomeRoot, type HomePaths } from '../../home/layout.ts';
 import { consoleSink, createLogger, stringLeaves } from '../../log/index.ts';
 import { startPortal } from '../../portal/index.ts';
+import { missingSections } from '../../profile/index.ts';
 import type { CommandHandler } from './types.ts';
 
 type Exec = (file: string, args: string[]) => Promise<unknown>;
@@ -49,6 +50,12 @@ export function createPortalCommand(deps: PortalCommandDeps = {}): CommandHandle
       logger: createLogger({ sink: consoleSink(out), sensitiveValues: stringLeaves(context.profile) }),
     });
     out.write(`Portal running at ${portal.url}\nThe link works once. Press Ctrl-C to stop.\n`);
+    // First run: say where to start, instead of failing before the portal is up.
+    const state = context.profileState;
+    if (state?.kind === 'no-role') out.write('No role profile yet: create your first role on the Profile page.\n');
+    if (state?.kind === 'incomplete') {
+      out.write(`Your profile is not finished (missing: ${missingSections(state.missing).join(', ')}): the Profile page shows what to fill in. Apply waits until then.\n`);
+    }
     if (context.options['no-open'] !== true) {
       await open(portal.url).catch(() => out.write('Could not open a browser: open the address above.\n'));
     }

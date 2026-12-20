@@ -14,9 +14,9 @@ import { acceptChanges, readProposal, settleChanges, type ImportSource } from '.
 import { LlmError, type LlmProvider } from '../llm/index.ts';
 import { defaultResumePath, importResume, ResumeError } from '../resume/index.ts';
 import {
-  answerLayer, AnswerValueSchema, answersQuestion, deepMerge, DUMMY_PROFILE, isDryRun, isRoleSlug, listRoles, normalizeQuestionKey,
-  loadFromSource, ProfileError, profileStore, readRoleFiles, roleExists, roleSource, splitForRole, writeProfile, writeRoleFiles, type AnswerBank,
-  type ProfileSource,
+  answerLayer, AnswerValueSchema, answersQuestion, createRole, deepMerge, defaultRole, DUMMY_PROFILE, finishProfileHint, inspectSource, isDryRun, isRoleSlug,
+  listRoles, loadFromSource, missingSections, normalizeQuestionKey, ProfileError, profileStore, readRoleFiles, roleExists, RoleError,
+  roleSource, setDefaultRole, splitForRole, writeProfile, writeRoleFiles, type AnswerBank, type ProfileSource, type RoleState,
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
 import type { RunMode } from '../types.ts';
@@ -98,14 +98,48 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
   const { tracker, store, source, runner } = context;
   const layered = source.kind === 'role';
   const home = source.kind === 'role' ? source.home : undefined;
+  /**
+   * The portal's own role: the one it was started with, while it exists. On a first run it may not exist yet (R55
+   * onboarding): then the default role, else the first one there is, else none until the candidate creates one.
+   */
+  let started = source.kind === 'role' ? source.role : undefined;
+  const portalRole = async (): Promise<string | undefined> => {
+    const { home: root } = source as { home: string };
+    if (started !== undefined && await roleExists(root, started)) return started;
+    const fallback = await defaultRole(root);
+    if (await roleExists(root, fallback)) return fallback;
+    return (await listRoles(root))[0]?.slug;
+  };
   /** The role a request names (`?role=`), else the portal's; refused when it does not exist. */
   const requestedRole = async (value: unknown): Promise<string> => {
     if (source.kind !== 'role') throw new HttpError(409, 'Role profiles are not in use: the portal runs with one profile file');
-    const role = value === undefined || value === null || value === '' ? source.role : value;
+    const given = value === undefined || value === null || value === '';
+    const role = given ? await portalRole() : value;
+    if (role === undefined) throw new HttpError(409, 'No role profile yet: create your first role on the Profile page');
     if (typeof role !== 'string' || !isRoleSlug(role) || !await roleExists(source.home, role)) {
       throw new HttpError(400, 'No such role');
     }
     return role;
+  };
+  /** Where a profile stands, for the onboarding view: the missing paths and sections only, never a value. */
+  const completeness = (state: RoleState) => state.complete
+    ? { complete: true, missing: [], sections: [] }
+    : { complete: false, missing: state.missing, sections: missingSections(state.missing) };
+  /** Where a stored profile stands; one with wrong values (to fix in the editor) is not complete, with its issues. */
+  const standing = async (chosen: ProfileSource) => {
+    try {
+      return completeness(await inspectSource(chosen));
+    } catch (error) {
+      if (error instanceof ProfileError && error.issues.length) return { complete: false, missing: [], sections: [], issues: error.issues };
+      throw error;
+    }
+  };
+  /** An application runs only with a complete profile; the Apply page says so too, but the server decides. */
+  const requireComplete = async (chosen: ProfileSource): Promise<void> => {
+    const state = await validated(() => inspectSource(chosen));
+    if (!state.complete) {
+      throw new HttpError(409, finishProfileHint(state.missing), { missing: state.missing, sections: missingSections(state.missing) });
+    }
   };
   /** The profile an application is filled with: its own role when it has one, else the portal's. */
   const sourceFor = (role: string | undefined): ProfileSource =>
@@ -465,7 +499,43 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['GET', '/api/roles', async () => {
       if (source.kind === 'file') return { json: { layered: false, roles: [], defaultRole: null } };
       // The page pre-selects the role the portal was started with: `--role`, else the default role.
-      return { json: { layered: true, roles: await listRoles(source.home), defaultRole: source.role } };
+      return { json: { layered: true, roles: await listRoles(source.home), defaultRole: await portalRole() ?? null } };
+    }],
+    // First run (R55 onboarding): the candidate's first role, or another one, made from the portal. The first role
+    // becomes the default (and the portal's), as does any role created with `makeDefault`.
+    ['POST', '/api/roles', async ({ body }) => {
+      if (source.kind !== 'role') throw new HttpError(409, 'Role profiles are not in use: the portal runs with one profile file');
+      const request = asObject(await body());
+      const name = request['name'];
+      if (typeof name !== 'string' || !name.trim() || name.length > 100) throw new HttpError(400, 'Give the role a name (up to 100 characters)');
+      return serial(async () => {
+        const first = await portalRole() === undefined;
+        let created;
+        try {
+          created = await createRole(source.home, name);
+        } catch (error) {
+          // The store's messages quote the name; the portal never echoes what it was sent.
+          if (error instanceof RoleError) {
+            throw new HttpError(400, /already exists/.test(error.message) ? 'A role with that name already exists' : 'Give the role a name with letters or digits (not "base")');
+          }
+          throw error;
+        }
+        if (first || request['makeDefault'] === true) {
+          await setDefaultRole(source.home, created.slug);
+          started = created.slug;
+        }
+        // A role was just made, so the portal has one.
+        return { status: 201, json: { role: { ...created, default: started === created.slug }, roles: await listRoles(source.home), defaultRole: (await portalRole())! } };
+      });
+    }],
+    // Where onboarding stands: whether there is a role yet, and what the chosen role's profile still lacks (paths only).
+    ['GET', '/api/onboarding', async ({ query }) => {
+      if (source.kind === 'file') return { json: { layered: false, needsRole: false, role: null, ...await standing(source) } };
+      if (!query.get('role') && await portalRole() === undefined) {
+        return { json: { layered: true, needsRole: true, role: null, complete: false, missing: [], sections: [] } };
+      }
+      const role = await requestedRole(query.get('role'));
+      return { json: { layered: true, needsRole: false, role, ...await standing(roleSource(source.home, role)) } };
     }],
     // A new application for a job URL with the chosen role (R55). Like every `apply <url>`, the run stops at review:
     // nothing is ever submitted from here, and a submit still needs the candidate's own confirmation.
@@ -478,6 +548,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       const request = asObject(await body());
       const url = jobUrl(request['url']);
       const role = layered ? await requestedRole(request['role']) : undefined;
+      await requireComplete(sourceFor(role));
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
       // R56: the Apply page's "Answer unknown questions with AI" box; absent, config.json decides.
       const ai = request['ai'] === true ? ['--ai'] : request['ai'] === false ? ['--no-ai'] : [];
@@ -494,7 +565,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       const role = await requestedRole(query.get('role'));
       const { base, role: own } = await roleFiles(role);
       // The editor works on the whole profile; a save splits it back into the base and the role.
-      return { json: { profile: deepMerge(base, own), role } };
+      return { json: { profile: deepMerge(base, own), role, ...await standing(roleSource(home!, role)) } };
     }],
     // A starting point for trying the portal: the editor shows it, and nothing is written until it is saved.
     ['GET', '/api/profile/dummy', async () => ({ json: { profile: DUMMY_PROFILE } })],
@@ -504,9 +575,10 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         const role = await requestedRole(query.get('role'));
         return serial(async () => {
           const { base, role: next } = splitForRole(await roleFiles(role), given);
-          await validated(() => writeRoleFiles(home!, role, { base, role: next }));
+          // An unfinished profile is saved too (onboarding fills it in steps); the response says what is still missing.
+          const state = await validated(() => writeRoleFiles(home!, role, { base, role: next }));
           answered.clear();
-          return { json: { profile: deepMerge(base, next), role } };
+          return { json: { profile: deepMerge(base, next), role, ...completeness(state) } };
         });
       }
       return serial(async () => {

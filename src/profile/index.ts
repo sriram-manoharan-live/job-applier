@@ -15,11 +15,12 @@ export {
   copyRole, createRole, defaultRole, deleteRole, listRoles, renameRole, RoleError, setDefaultRole, type RoleSummary,
 } from './role-store.ts';
 export {
-  BASE_KEYS, deepMerge, loadRole, mergeRole, profilesRoot, readRoleFiles, roleExists, splitForRole, splitProfile, writeRoleFiles,
-  type AnswerBank, type Layer, type RoleFiles,
+  BASE_KEYS, deepMerge, inspectRole, loadRole, mergeRole, profilesRoot, readRoleFiles, roleExists, splitForRole, splitProfile, writeRoleFiles,
+  type AnswerBank, type Layer, type RoleFiles, type RoleState,
 } from './roles.ts';
 export { isRoleIndependent } from './scope.ts';
 export {
-  fileSource, loadFromSource, profileStore, roleSource, sourceArgs, sourceRole, type ProfileSource, type ProfileStore,
+  fileSource, inspectSource, loadFromSource, profileStore, roleSource, sourceArgs, sourceRole, type ProfileSource, type ProfileStore,
 } from './source.ts';
 export { isTestOwned, TEST_OWNED_DIR } from './owned.ts';
+export { finishProfileHint, isMissing, missingSections, onlyMissing, REQUIRED_SECTIONS } from './completeness.ts';

@@ -357,12 +357,12 @@ describe('POST /api/apply mode [SRI-127]', () => {
     expect(spawn.mock.calls[0]![1]).not.toContain('--live');
   });
 
-  it('forces a dry run when the profile cannot be read', async () => {
+  it('refuses to run (even a dry run) when the profile cannot be read', async () => {
     const { session, spawn } = await open();
     await writeFile(layer('ic'), '{', { mode: 0o600 });
     const reply = await call(session, 'POST', '/api/apply', { url, role: 'ic', mode: 'live' });
-    expect(reply.json()['job']).toMatchObject({ mode: 'dry-run' });
-    expect(spawn.mock.calls[0]![1]).not.toContain('--live');
+    expect(reply.status).toBeGreaterThanOrEqual(400);
+    expect(spawn).not.toHaveBeenCalled();
   });
 
   it('refuses a mode that is neither dry-run nor live, and starts nothing', async () => {
