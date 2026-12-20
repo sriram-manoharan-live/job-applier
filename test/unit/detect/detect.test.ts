@@ -1,6 +1,7 @@
 import type { Frame, Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { atsFromUrl, confirmAts, detect, markers, urlMatches } from '../../../src/detect/index.ts';
+import { frameMarkers } from '../../../src/detect/markers/index.ts';
 import type { Clock } from '../../../src/net/clock.ts';
 import type { AtsTarget, DetectableAts as AtsName } from '../../../src/types.ts';
 
@@ -32,6 +33,10 @@ function fakeFrame({ url = careersUrl, dom = () => [], error, detached = false, 
     isDetached: () => detached,
     page: () => ({ isClosed: () => closed }),
     locator: (query: string) => ({
+      evaluateAll: (read: (nodes: unknown[], rules: unknown) => unknown, rules: unknown) => {
+        if (error) throw error;
+        return read(dom().map(item => ({ matches: (css: string) => css.split(', ').includes(item) })), rules);
+      },
       count: async () => {
         if (error) throw error;
         return dom().filter((selector) => query.split(', ').includes(selector)).length;
@@ -69,6 +74,29 @@ describe('URL rule', () => {
 });
 
 describe('detect verdicts', () => {
+  it('[R49] recognizes Teamtailor on a custom domain resolved as generic', async () => {
+    const main = fakeFrame({ dom: () => [app('teamtailor')] });
+    expect(await run(fakePage(careersUrl, main), { ats: 'generic', jobId: '42', applyUrl: careersUrl }))
+      .toMatchObject({ kind: 'detected', ats: 'teamtailor', via: 'page' });
+  });
+
+  it('[R49] retains the embed diagnostic if the slot disappears before the last scan', async () => {
+    let first = true;
+    const frame = fakeFrame({ dom: () => {
+      const seen = first ? [slot] : [];
+      first = false;
+      return seen;
+    } });
+    expect(await run(fakePage(careersUrl, frame))).toMatchObject({
+      kind: 'unsupported', detail: expect.stringContaining('embedded Greenhouse slot'),
+    });
+  });
+
+  it('[R49] checks form and embed together with form precedence', async () => {
+    const frame = fakeFrame({ dom: () => [slot, app('greenhouse')] });
+    expect(await frameMarkers(frame, ['greenhouse'])).toEqual([{ ats: 'greenhouse', strength: 'app' }]);
+  });
+
   it('falls back to the resolved target when the page URL matches no rule', async () => {
     const page = fakePage(careersUrl, fakeFrame({ dom: () => [app('ashby')] }));
 
@@ -80,7 +108,7 @@ describe('detect verdicts', () => {
 
   it('waits for the expected root when another ATS renders first', async () => {
     let scans = 0;
-    const main = fakeFrame({ dom: () => (++scans > 10 ? [app('ashby'), app('greenhouse')] : [app('ashby')]) });
+    const main = fakeFrame({ dom: () => (++scans > 1 ? [app('ashby'), app('greenhouse')] : [app('ashby')]) });
 
     expect(await run(fakePage(greenhouseUrl, main))).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'page', frame: main });
   });
@@ -204,7 +232,8 @@ describe('detect verdicts', () => {
   });
 
   it('does not wait forever on a frame whose query never settles', async () => {
-    const stuck = { ...fakeFrame({}), locator: () => ({ count: () => new Promise(() => {}) }) } as unknown as Frame;
+    const never = () => new Promise(() => {});
+    const stuck = { ...fakeFrame({}), locator: () => ({ count: never, evaluateAll: never }) } as unknown as Frame;
     const main = fakeFrame({ dom: () => [app('greenhouse')] });
 
     const started = Date.now();
@@ -271,6 +300,7 @@ describe('frame failures', () => {
     const page = fakePage(careersUrl, fakeFrame({}), fakeFrame(options));
 
     expect(await confirmAts(page, 'ashby')).toBe(false);
+    expect(await frameMarkers(fakeFrame(options), ['ashby'])).toEqual([]);
   });
 
   it.each([
@@ -279,5 +309,6 @@ describe('frame failures', () => {
     ['a closed page', { error: new Error('Target closed'), detached: true, closed: true }],
   ])('rethrows %s', async (_label, options) => {
     await expect(confirmAts(fakePage(careersUrl, fakeFrame(options)), 'ashby')).rejects.toThrow(options.error);
+    await expect(frameMarkers(fakeFrame(options), ['ashby'])).rejects.toThrow(options.error);
   });
 });

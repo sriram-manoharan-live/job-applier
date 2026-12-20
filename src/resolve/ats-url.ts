@@ -1,4 +1,5 @@
 import { greenhouseSpec } from "../drivers/greenhouse/spec.ts";
+import { guestSpecs } from "../drivers/guest/specs.ts";
 import { leverSpec } from "../drivers/lever/spec.ts";
 import { icimsSpec } from "../drivers/icims/spec.ts";
 import { smartrecruitersSpec } from "../drivers/smartrecruiters/spec.ts";
@@ -47,6 +48,10 @@ export function parseAtsUrl(input: string | URL): KnownTarget | undefined {
   const path = pathname.replace(/\/$/, "");
   const greenhouse = specTarget(greenhouseSpec, hostname, path);
   if (greenhouse) return greenhouse;
+  for (const spec of guestSpecs) {
+    const target = specTarget(spec, hostname, path);
+    if (target) return target;
+  }
   const lever = specTarget(leverSpec, hostname, path);
   if (lever) return lever;
   const smartrecruiters = specTarget(smartrecruitersSpec, hostname, path);

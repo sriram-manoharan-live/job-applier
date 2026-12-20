@@ -7,7 +7,8 @@ import type { EmailCodeResult } from './email/index.ts';
 import type { TenantKeychain } from './secrets/index.ts';
 
 /** The ATSes with markers of their own. */
-export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite' | 'lever' | 'smartrecruiters' | 'icims';
+export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite' | 'lever' | 'smartrecruiters' | 'icims'
+  | 'bamboohr' | 'rippling' | 'recruitee' | 'teamtailor';
 /** `generic` is the conservative driver for a portal no driver recognises (R48): it is never detected. */
 export type AtsName = DetectableAts | 'generic';
 

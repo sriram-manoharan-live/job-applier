@@ -13,6 +13,10 @@
     workday: '[data-automation-id="bottom-navigation-next-button"]',
     lever: 'form#application-form #btn-submit',
     icims: '#iCIMS_SubmitApplication',
+    bamboohr: 'button[form="job-application-form"][type=submit]',
+    teamtailor: '#job-application-form input[name=commit]',
+    recruitee: '#offer-application-form button[type=submit]',
+    rippling: 'form:has(input[type=file]) button[type=submit]',
   };
 
   const post = async (path, body) => {

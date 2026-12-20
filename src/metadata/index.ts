@@ -14,6 +14,10 @@ const providers = {
   lever: { endpoint: leverEndpoint, hints: leverHints },
   smartrecruiters: { endpoint: smartrecruitersEndpoint, hints: smartrecruitersHints },
   icims: undefined,
+  bamboohr: undefined,
+  rippling: undefined,
+  recruitee: undefined,
+  teamtailor: undefined,
   generic: undefined,
 };
 

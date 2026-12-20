@@ -22,7 +22,7 @@ const MAX_TRIES = 3;
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
 };
-export const MOCK_ATSES = ['greenhouse', 'ashby', 'jobvite', 'workday', 'lever', 'smartrecruiters', 'icims'] as const;
+export const MOCK_ATSES = ['greenhouse', 'ashby', 'jobvite', 'workday', 'lever', 'smartrecruiters', 'icims', 'bamboohr', 'rippling', 'recruitee', 'teamtailor'] as const;
 export type MockAts = typeof MOCK_ATSES[number];
 type FlowKind = 'submit' | 'create-account';
 

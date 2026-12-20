@@ -1,10 +1,11 @@
 import { defaultHttpClient, isBlockedChallenge, type HttpClient } from "../net/index.ts";
 import type { AtsTarget } from "../types.ts";
 import { needsEmployerLink, resolveBoard, resolveCandidates, type ResolveResult } from "./board.ts";
+import { teamtailor } from "../drivers/guest/specs.ts";
 import { boardFor } from "./boards.ts";
 import { greenhouseTarget, jobviteTarget, parseAtsUrl, publicUrl } from "./ats-url.ts";
 import {
-  greenhouseBoard, isHackajob, isHackajobLogin, isLinkedIn, jobviteCareersite,
+  elements, greenhouseBoard, isHackajob, isHackajobLogin, isLinkedIn, jobviteCareersite,
   linkedInApplyLinks, linksToHackajobLogin,
 } from "./public-page.ts";
 
@@ -46,7 +47,8 @@ async function resolveEmployer(url: URL, client: HttpClient, fromApplyLink = fal
   const uuid = posting?.match(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?=-|$)/i)?.[0];
   const postingId = uuid ?? posting;
   let job = embeddedJob(url);
-  if (!job && !postingId && !fromApplyLink) return unsupported;
+  const careerPage = teamtailor.urls.path.test(url.pathname.replace(/\/$/, ""));
+  if (!careerPage && !job && !postingId && !fromApplyLink) return unsupported;
 
   let hostname = url.hostname;
   let redirectResult: ReturnType<typeof resolveKnownUrl>;
@@ -72,6 +74,12 @@ async function resolveEmployer(url: URL, client: HttpClient, fromApplyLink = fal
   if (!response.ok) return unsupported;
   const page = new URL(finalUrl);
   const html = await response.text();
+  // On a custom domain a jobs path alone is ambiguous. Require Teamtailor's form or career site controller.
+  const match = teamtailor.urls.path.exec(page.pathname.replace(/\/$/, ""));
+  if (match && [...elements(html, "form"), ...elements(html, "body")].some(({ attributes }) =>
+    /(?:^|\s)careersite--(?:ready|form|job-application|jobs)(?:\s|$)/.test(attributes.get("data-controller") ?? ""))) {
+    return teamtailor.urls.target(page.hostname, match.slice(1));
+  }
   if (postingId && linksToHackajobLogin(html, page, postingId)) return loginRequired;
   if (job?.ats === "greenhouse") {
     const board = greenhouseBoard(html, page);
