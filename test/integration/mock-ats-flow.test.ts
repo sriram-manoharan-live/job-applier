@@ -40,6 +40,19 @@ it('greenhouse: questions, dummy answers, review, R17 confirmation, mailed code,
   expect(mock.leaks(JSON.stringify(report))).toBe(false);
 }, 240_000);
 
+// [R49] An account-based payroll suite end to end: UKG's sign-up, the mailed account code, then the application,
+// R17's confirmation and the submission code. Its sign-in screen goes to the driver, not the engine's login check.
+it('[R49] ukg: account created with a mailed code, then questions, review, confirmation and one recorded submission', async () => {
+  const report = await runFlow(mock, 'ukg', { emailClient: fakeMail(FAKE_ORCA), reportDir });
+  expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);
+  expect(report.steps.at(-1)?.step).toBe('submitted');
+  expect(report.submissions).toBe(1);
+  expect(mock.accounts.filter(({ ats }) => ats === 'ukg').map(({ kind }) => kind)).toEqual(['created']);
+  expect(report.audit).toEqual(['submitted']);
+  expect(report.leaked).toBe(false);
+  expect(mock.leaks(JSON.stringify(report))).toBe(false);
+}, 240_000);
+
 it('stays a dry run when the target is not the mock, even with the grant: review is reached, nothing is submitted', async () => {
   const other = await startMockAts({ orca: FAKE_ORCA, mailbox: 'candidate@mock-mail.example' });
   try {

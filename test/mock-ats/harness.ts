@@ -42,7 +42,21 @@ export const flows: Record<MockAts, { path: string; target: Omit<AtsTarget, 'app
     path: '/job/R1001/workday/apply.html?step=account&verify=1',
     target: { ats: 'workday', tenant: 'mockco', jobId: 'R1001' },
   },
+  // R49. The account-based ones meet their account step on the first run only (the stored URL drops the query).
+  // Their tenants differ: on the one loopback host, the tenant is what keeps their saved passwords apart.
+  ukg: {
+    path: '/job/66666666-7777-8888-9999-000000000000/ukg/apply.html?screen=account',
+    target: { ats: 'ukg', tenant: 'mockukg', jobId: '66666666-7777-8888-9999-000000000000' },
+  },
+  adp: { path: '/job/9201150089656_1/adp/apply.html?login=1', target: { ats: 'adp', tenant: 'mockadp', jobId: '9201150089656_1' } },
+  paylocity: { path: '/job/4732101/paylocity/apply.html', target: { ats: 'paylocity', tenant: 'mockco', jobId: '4732101' } },
+  dayforce: {
+    path: '/job/239470/dayforce/apply.html?guest=0', target: { ats: 'dayforce', tenant: 'mockdayforce', boardToken: 'CANDIDATEPORTAL', jobId: '239470' },
+  },
 };
+
+/** Flows whose first run creates the candidate's account, after a yes on the terminal (R20). */
+export const accountFlows: readonly MockAts[] = ['workday', 'ukg', 'adp', 'dayforce'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {
@@ -145,8 +159,8 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
   }
 
   try {
-    // 1. The first run stops for the questions the dummy profile cannot answer (Workday makes its account first).
-    const first = await cli([target.applyUrl], ats === 'workday' ? 'yes\n' : undefined);
+    // 1. The first run stops for the questions the dummy profile cannot answer (account-based ATSes make the account first).
+    const first = await cli([target.applyUrl], accountFlows.includes(ats) ? 'yes\n' : undefined);
     if (first.code !== 10) throw new Error(`${ats}: the first run ended ${first.result['status']}: ${first.stderr} ${JSON.stringify(first.result)}`);
     await first.held;
     const answers = path.join(home, 'answers.json');

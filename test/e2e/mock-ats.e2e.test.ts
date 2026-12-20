@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createGmailProvider, createOrcaGmailClient } from '../../src/email/index.ts';
-import { fakeMail, runFlow, type FlowReport } from '../mock-ats/harness.ts';
+import { accountFlows, fakeMail, runFlow, type FlowReport } from '../mock-ats/harness.ts';
 import { MOCK_ATSES, startMockAts, type MockAtsServer } from '../mock-ats/server.ts';
 
 const FAKE_ORCA = path.resolve('test/fixtures/orca/fake-orca-mail');
@@ -60,7 +60,8 @@ describe.skipIf(gmail)('the mock ATS, offline (fake orca mail)', () => {
     const report = await runFlow(mock, ats, { emailClient: fakeMail(FAKE_ORCA), reportDir: REPORT_DIR });
     reports.push(report);
     expectSubmitted(mock, report);
-    if (ats === 'workday') expect(mock.accounts.map(({ kind }) => kind)).toEqual(['created']);
+    // Account-based ATSes (Workday, and R49's UKG, ADP and Dayforce) create the account once, with its own code.
+    if (accountFlows.includes(ats)) expect(mock.accounts.filter((entry) => entry.ats === ats).map(({ kind }) => kind)).toEqual(['created']);
   });
 });
 

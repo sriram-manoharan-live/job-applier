@@ -38,6 +38,7 @@ export function readFields(root: Page | Frame): Promise<FieldInfo[]> {
       options?: ArrayLike<Node & { value: string }>;
       getAttribute(name: string): string | null;
       setAttribute(name: string, value: string): void;
+      removeAttribute(name: string): void;
       hasAttribute(name: string): boolean;
       closest(selector: string): Node | null;
       querySelector(selector: string): Node | null;
@@ -78,6 +79,8 @@ export function readFields(root: Page | Frame): Promise<FieldInfo[]> {
     const marked = (text: string) => /\*\s*$|\(required\)\s*$/i.test(text);
     const clean = (text: string) => text.replace(/\s*(\*|\(required\))\s*$/i, '').trim();
 
+    // Numbers from an earlier read (a step now hidden) would make two controls answer to one field.
+    for (const node of all(`[${attribute}]`)) node.removeAttribute(attribute);
     const fields: { index: number; label: string; kind: string; required: boolean; automationId?: string; options?: string[] }[] = [];
     const groups = new Map<string, number>();
     const skipTypes = ['hidden', 'submit', 'button', 'reset', 'image'];

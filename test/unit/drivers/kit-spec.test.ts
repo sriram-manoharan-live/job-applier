@@ -49,6 +49,14 @@ describe('[R48] spec validation', () => {
     ['empty matcher', { buttons: { dangerous: [{ class: 'submit' }] } }, 'a dangerous action needs a selector, a role or a name'],
     ['both ways', { buttons: { advance: ['Go'], final: ['go'], dangerous: [{ class: 'submit', name: /x/ }] } }, '"Go" is both advance and final'],
     ['sender', { verificationSenders: ['not an address'] }, 'verificationSenders.0:'],
+    // [R49] query rules and accounts.
+    ['query name', { urls: { hosts: ['a.example'], path: /x/, query: { 'no spaces': /x/ }, target: nothing } }, 'urls.query'],
+    ['query pattern', { urls: { hosts: ['a.example'], path: /x/, query: { id: 'x' }, target: nothing } }, 'urls.query.id:'],
+    ['code without verify', { account: { markers: ['#a'], email: '#e', password: '#p', create: '#c', code: '#code' } }, 'a code field needs its verify control'],
+    ['account without password or code', { account: { markers: ['#a'], email: '#e', create: '#c' } }, 'an account without a password needs a code field'],
+    ['sign-in without password', { account: { markers: ['#a'], email: '#e', create: '#c', signIn: '#s', code: '#k', verify: '#v' } }, 'signing in needs a password field'],
+    ['account markers', { account: { markers: [], email: '#e', password: '#p', create: '#c' } }, 'account.markers:'],
+    ['selector map', { fields: { selectors: { '#resume': 'not a path!' } } }, 'fields.selectors.#resume: a dotted profile path'],
   ])('names a bad %s', (_what, overrides, message) => {
     const check = validateSpec(spec(overrides));
     expect(check.ok).toBe(false);
@@ -143,5 +151,33 @@ describe('[R48] drivers from specs', () => {
       { ats: 'greenhouse', boardToken: 'acme', jobId: '123', applyUrl: 'https://job-boards.greenhouse.io/acme/jobs/123' });
     expect(greenhouse.matches(new URL('https://boards.greenhouse.io/acme/jobs/123'))).toBe(true);
     expect(greenhouse.matches(new URL('https://boards.greenhouse.io/acme/jobs/abc'))).toBe(false);
+  });
+});
+
+describe('[R49] query rules', () => {
+  const rules = spec({
+    urls: {
+      hosts: ['jobs.acme.example'], path: /^\/apply$/, query: { job: /\d+/g, site: /[a-z]+/i },
+      target: (host: string, _groups: readonly string[], params: URLSearchParams) =>
+        ({ ats: 'greenhouse', jobId: params.get('job')!, applyUrl: `https://${host}/apply?job=${params.get('job')!}` }),
+    },
+  });
+
+  it('needs every named parameter, each matching in full', () => {
+    expect(specTarget(rules, 'jobs.acme.example', '/apply', new URLSearchParams('job=12&site=Main'))).toMatchObject({ jobId: '12' });
+    expect(specTarget(rules, 'jobs.acme.example', '/apply', new URLSearchParams('job=12'))).toBeUndefined();
+    expect(specTarget(rules, 'jobs.acme.example', '/apply', new URLSearchParams('job=12a&site=main'))).toBeUndefined();
+    // A global flag does not carry state from one test to the next.
+    expect(specTarget(rules, 'jobs.acme.example', '/apply', new URLSearchParams('job=13&site=main'))).toMatchObject({ jobId: '13' });
+    expect(specTarget(rules, 'jobs.acme.example', '/apply')).toBeUndefined();
+    expect(specMatches(rules, 'https://jobs.acme.example/apply?job=7&site=x')).toBe(true);
+  });
+
+  it('accepts a complete account', () => {
+    expect(validateSpec(spec({
+      account: { hosts: ['signin.acme.example'], markers: ['#a'], guest: '#g', toCreate: '#t', email: '#e', password: '#p', verifyPassword: '#vp',
+        fields: { '#first': 'person.firstName' }, consent: '#terms', signIn: '#s', create: '#c', code: '#k', verify: '#v' },
+      start: ['#apply'], dismiss: ['#reject'], candidateOnly: ['#sign'],
+    })).ok).toBe(true);
   });
 });

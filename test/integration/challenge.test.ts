@@ -78,6 +78,9 @@ describe('challenge and injected responses in Chromium', () => {
     ['a visibility:hidden frame', frame('anchor', 'visibility:hidden;width:300px;height:80px')],
     ['a zero-size frame', frame('anchor', 'width:0;height:0;border:0')],
     ['a hidden g-recaptcha container', '<div class="g-recaptcha" hidden></div>'],
+    // [R49] ADP's Continue: invisible reCAPTCHA bound to the button that runs it.
+    ['a button invisible reCAPTCHA is bound to', '<button type="button" class="g-recaptcha" data-sitekey="k">Continue</button>'],
+    ['a custom-element button it is bound to', '<sdf-button role="button" tabindex="0" class="g-recaptcha" style="display:inline-block">Continue</sdf-button>'],
   ])('does not flag %s', async (_name, body) => {
     const page = await newPage();
     await page.setContent(`<main><form><input></form>${body}</main>`);

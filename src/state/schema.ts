@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { ROLE_SLUG } from '../profile/role-slug.ts';
+import { parseAtsUrl } from '../resolve/ats-url.ts';
 import type { AtsTarget, FieldStatus, PendingQuestion, RunMode } from '../types.ts';
 
-export const atsName = z.enum(['workday', 'greenhouse', 'ashby', 'jobvite', 'generic']);
+export const atsName = z.enum(['workday', 'greenhouse', 'ashby', 'jobvite', 'ukg', 'adp', 'paylocity', 'dayforce', 'generic']);
 export const appIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const timestamp = z.iso.datetime();
 const text = z.string().min(1);
@@ -53,11 +54,15 @@ function persistedTarget(target: AtsTarget): AtsTarget {
     if (routeJobId !== target.jobId) throw new Error('Application URL routes to a different job ID');
     route.set(key, value);
   }
+  // A posting named in its query (UKG's opportunityId, ADP's cid and jobId, R49) keeps the query its own
+  // URL rule builds, and only when that names this very posting.
+  const own = parseAtsUrl(url);
+  const named = own?.ats === target.ats && own.jobId === target.jobId ? new URL(own.applyUrl).search : '';
   url.username = '';
   url.password = '';
   url.hash = '';
   // A generic portal's query can be what names the posting (R48): it is the page as given.
-  if (target.ats !== 'generic') url.search = route.toString();
+  if (target.ats !== 'generic') url.search = named || route.toString();
   return { ...target, applyUrl: url.href };
 }
 
