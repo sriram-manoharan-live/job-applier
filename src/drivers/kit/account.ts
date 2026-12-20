@@ -13,9 +13,10 @@
  */
 import type { Frame, Locator, Page } from 'playwright';
 import { GuardStop } from '../../browser/guard.ts';
+import { hasVisibleRecaptcha } from '../../browser/page-scripts/recaptcha.ts';
 import { getProfileValue } from '../../fill/match/index.ts';
 import { settles, type FillContext } from '../../fill/primitives/core.ts';
-import { fillCheckbox, fillText } from '../../fill/primitives/index.ts';
+import { fillCheckbox, fillSelect, fillText } from '../../fill/primitives/index.ts';
 import type { Profile } from '../../profile/schema.ts';
 import { generateTenantPassword } from '../../secrets/index.ts';
 import type { AccountServices, AtsTarget, FieldStatus, RunContext } from '../../types.ts';
@@ -119,7 +120,12 @@ async function fillForm(step: Step, password: string | undefined, creating: bool
     for (const [selector, path] of Object.entries(account.fields ?? {})) {
       const value = getProfileValue(profile, path);
       if (typeof value !== 'string' || value === '' || !await visible(root, selector)) continue;
-      fields.push(await fillText(fill, { key: `account.${path}`, input: control(root, selector), value }));
+      const input = control(root, selector);
+      // A country is often a select (SuccessFactors' Country/Region of Residence).
+      const select = await input.locator('xpath=self::select').count() > 0;
+      fields.push(select
+        ? await fillSelect(fill, { key: `account.${path}`, select: input, value })
+        : await fillText(fill, { key: `account.${path}`, input, value }));
     }
   }
   return fields;
@@ -140,7 +146,8 @@ async function guarded<T>(work: () => Promise<T>, refused: () => T | Promise<T>)
 /** Dry run: fill what is shown with the email and a placeholder, try its button so the guard refuses it (R15, R20). */
 async function dryRun(step: Step, signingIn: boolean): Promise<AccountResult> {
   const { root, account, fill, key } = step;
-  const fields = await fillForm(step, account.password ? dryRunPassword : undefined, !signingIn);
+  // Within the ATS's longest password, so its own policy check has nothing to flag.
+  const fields = await fillForm(step, account.password ? dryRunPassword.slice(0, account.passwordLength) : undefined, !signingIn);
   const stopped = await guarded(async () => {
     await fill.guard(control(root, signingIn ? account.signIn! : account.create), { kind: 'click' });
     return false;
@@ -189,6 +196,18 @@ async function enterCode(step: Step, fields: FieldStatus[], services: AccountSer
     : verifyYourself(key));
 }
 
+/** Opens the terms and presses their Accept, after the candidate's yes to them (`confirmCreate`). */
+async function acceptTerms(step: Step, open: string, accept: string): Promise<FieldStatus> {
+  const { root, fill } = step;
+  const status = (ok: boolean): FieldStatus => ok
+    ? { key: 'account.consent', step: 'account', status: 'filled' }
+    : { key: 'account.consent', step: 'account', status: 'mismatch', reason: 'the terms did not open or close' };
+  await fill.guard(control(root, open), { kind: 'click' });
+  if (!await settles(fill, () => visible(root, accept))) return status(false);
+  await fill.guard(control(root, accept), { kind: 'click' });
+  return status(await settles(fill, async () => !await visible(root, accept)));
+}
+
 /**
  * Only after the candidate's yes. A password is saved before it is typed, so it is never lost, and removed
  * again wherever the account was surely not created (nothing was sent).
@@ -196,7 +215,7 @@ async function enterCode(step: Step, fields: FieldStatus[], services: AccountSer
 async function create(step: Step, services: AccountServices): Promise<AccountResult> {
   const { root, account, fill, key } = step;
   const keychain = account.password ? services.keychain() : undefined;
-  const password = keychain ? generateTenantPassword() : undefined;
+  const password = keychain ? generateTenantPassword(account.passwordLength) : undefined;
   if (keychain) await keychain.setPassword(key, password!);
   const forget = async () => { if (keychain) await keychain.deletePassword(key); };
   const opened = async (): Promise<FieldStatus[] | AccountResult> => {
@@ -208,7 +227,9 @@ async function create(step: Step, services: AccountServices): Promise<AccountRes
     }
     const typed = await fillForm(step, password, true);
     if (account.consent && await visible(root, account.consent)) {
-      typed.push(await fillCheckbox(fill, { key: 'account.consent', checkbox: control(root, account.consent), value: true }));
+      typed.push(account.consentAccept
+        ? await acceptTerms(step, account.consent, account.consentAccept)
+        : await fillCheckbox(fill, { key: 'account.consent', checkbox: control(root, account.consent), value: true }));
     }
     return typed;
   };
@@ -255,6 +276,10 @@ export async function accountStep(ctx: RunContext, account: AccountSpec, timing:
   if (ctx.mode === 'dry-run' || !ctx.account) {
     if (ctx.mode === 'dry-run') return await dryRun(step, signingIn);
     return blocked([], `Sign in to ${step.key} in the browser window, then run it again.`);
+  }
+  // A captcha on the account form is the candidate's to solve: pressing on would only fail (SuccessFactors' sign-in).
+  if (await hasVisibleRecaptcha(ctx.page)) {
+    return blocked([], `The account form on ${step.key} asks you to prove you are not a robot. Sign in in the browser window, then run it again.`);
   }
   const host = hostOf(ctx.page);
   const own = new URL(ctx.target.applyUrl).hostname;

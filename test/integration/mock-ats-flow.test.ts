@@ -53,6 +53,20 @@ it('[R49] ukg: account created with a mailed code, then questions, review, confi
   expect(mock.leaks(JSON.stringify(report))).toBe(false);
 }, 240_000);
 
+// [R49] SuccessFactors end to end: the account created after the candidate's yes (its data privacy statement accepted
+// in the dialog, a mailed code), the application's statement asked once and accepted on the saved answer when the
+// resumed run signs in, then R17's confirmation and the submission code on the application's Apply.
+it('[R49] successfactors: account created with a mailed code, consent asked once, review, confirmation and one recorded submission', async () => {
+  const report = await runFlow(mock, 'successfactors', { emailClient: fakeMail(FAKE_ORCA), reportDir });
+  expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);
+  expect(report.steps.at(-1)?.step).toBe('submitted');
+  expect(report.submissions).toBe(1);
+  expect(mock.accounts.filter(({ ats }) => ats === 'successfactors').map(({ kind }) => kind)).toEqual(['created', 'sign-in']);
+  expect(report.audit).toEqual(['submitted']);
+  expect(report.leaked).toBe(false);
+  expect(mock.leaks(JSON.stringify(report))).toBe(false);
+}, 240_000);
+
 it('[R49] lever: question, dummy answers, review, R17 confirmation, mailed code, one recorded submission', async () => {
   const report = await runFlow(mock, 'lever', { emailClient: fakeMail(FAKE_ORCA), reportDir });
   expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);
