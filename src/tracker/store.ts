@@ -73,6 +73,9 @@ function jobUrl(applyUrl: string): string {
   return url.href;
 }
 
+/** What the timeline says about a run's mode. */
+const modeNote = (state: Pick<ApplicationState, 'mode'>): string => state.mode === 'live' ? 'Real application' : 'Dry run';
+
 /** The application as its stored state describes it, so an entry made late (or rebuilt) starts where it stands. */
 function entryFrom(state: ApplicationState): TrackerEntry {
   const { appId, ats, target, createdAt, lastResult } = state;
@@ -80,12 +83,13 @@ function entryFrom(state: ApplicationState): TrackerEntry {
     // One odd company name must not make the whole file invalid.
     appId, ats, company: expectedCompany(target).trim().slice(0, MAX_TEXT) || ats, title: null, jobUrl: jobUrl(target.applyUrl),
     status: 'draft', createdAt, updatedAt: createdAt,
-    events: [{ type: 'created', at: createdAt, source: 'cli', status: 'draft' }],
+    events: [{ type: 'created', at: createdAt, source: 'cli', status: 'draft', note: modeNote(state) }],
+    mode: state.mode,
     ...(state.role && { role: state.role }),
   };
   if (lastResult) {
     entry.status = (state.finished ? 'submitted' : statusForOutcome(lastResult)) ?? 'draft';
-    addEvent(entry, { type: lastResult.status, at: state.updatedAt, source: 'cli', status: entry.status, ref: lastResult.step.slice(0, MAX_TEXT) });
+    addEvent(entry, { type: lastResult.status, at: state.updatedAt, source: 'cli', status: entry.status, ref: lastResult.step.slice(0, MAX_TEXT), note: modeNote(state) });
   }
   return entry;
 }
@@ -151,6 +155,7 @@ export class Tracker {
       // The role the latest run used.
       if (state.role) entry.role = state.role;
       else delete entry.role;
+      entry.mode = state.mode;
       const next = statusForOutcome(lastResult);
       if (next && next !== entry.status && (canTransition(entry.status, next) || sentAfterWithdrawing(entry, next))) {
         entry.status = next;
@@ -160,7 +165,7 @@ export class Tracker {
       if (this.recovered && entry.events.some((event) => event.type === lastResult.status && event.ref === ref && event.at === state.updatedAt)) {
         return entry;
       }
-      addEvent(entry, { type: lastResult.status, at: this.stamp(), source, status: entry.status, ref });
+      addEvent(entry, { type: lastResult.status, at: this.stamp(), source, status: entry.status, ref, note: modeNote(state) });
       return entry;
     });
   }

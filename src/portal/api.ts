@@ -14,11 +14,12 @@ import { acceptChanges, readProposal, settleChanges, type ImportSource } from '.
 import { LlmError, type LlmProvider } from '../llm/index.ts';
 import { defaultResumePath, importResume, ResumeError } from '../resume/index.ts';
 import {
-  answerLayer, AnswerValueSchema, answersQuestion, deepMerge, DUMMY_PROFILE, isRoleSlug, listRoles, normalizeQuestionKey,
+  answerLayer, AnswerValueSchema, answersQuestion, deepMerge, DUMMY_PROFILE, isDryRun, isRoleSlug, listRoles, normalizeQuestionKey,
   loadFromSource, ProfileError, profileStore, readRoleFiles, roleExists, roleSource, splitForRole, writeProfile, writeRoleFiles, type AnswerBank,
   type ProfileSource,
 } from '../profile/index.ts';
 import type { ApplicationState, ApplicationStore } from '../state/index.ts';
+import type { RunMode } from '../types.ts';
 import { InvalidTransition, isStatus, type Tracker, type TrackerEntry } from '../tracker/index.ts';
 import { assistRoutes } from './assist.ts';
 import { currentFingerprint, isOpen, profileChanged } from './freshness.ts';
@@ -35,7 +36,7 @@ export interface ApiContext {
   /** The portal's profile: one file, or role profiles with the role the portal was started with (R55). */
   source: ProfileSource;
   runner: JobRunner;
-  /** Options every run the portal starts gets: `--live` only when the portal is live, `--headless` when asked. */
+  /** Options every run the portal starts gets (`--headless` when asked). The run's mode is chosen per run, never here. */
   runArgs: string[];
   /** The private (0700) directory a resume's answers file is written under, in a new 0700 directory each time. */
   tempRoot: string;
@@ -69,8 +70,8 @@ async function tracked<T>(operation: () => Promise<T>): Promise<T> {
 
 interface Usage { appId: string; company: string; title?: string | null | undefined; status: string }
 
-const summary = ({ appId, ats, company, title, jobUrl, status, role, createdAt, updatedAt }: TrackerEntry) =>
-  ({ appId, ats, company, title, jobUrl, status, role: role ?? null, createdAt, updatedAt });
+const summary = ({ appId, ats, company, title, jobUrl, status, role, mode, createdAt, updatedAt }: TrackerEntry) =>
+  ({ appId, ats, company, title, jobUrl, status, role: role ?? null, mode: mode ?? null, createdAt, updatedAt });
 
 /** A job URL the portal may start a run for: http(s) only, at most 2000 characters. */
 function jobUrl(value: unknown): string {
@@ -109,6 +110,15 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
   /** The profile an application is filled with: its own role when it has one, else the portal's. */
   const sourceFor = (role: string | undefined): ProfileSource =>
     source.kind === 'role' && role ? roleSource(source.home, role) : source;
+  /** `--live` for a run the candidate chose to make real; a dry run needs no flag. */
+  const modeArgs = (mode: RunMode): string[] => mode === 'live' ? ['--live'] : [];
+  /** Whether a real application is possible with this role's profile: a dummy one (any dummy layer) is never real. */
+  const realAllowance = async (role: string | undefined): Promise<{ realAllowed: boolean; reason: string | null }> => {
+    const loaded = await loadFromSource(sourceFor(role)).catch(() => undefined);
+    if (!loaded) return { realAllowed: false, reason: 'The profile could not be read, so only a dry run is possible.' };
+    if (isDryRun(loaded)) return { realAllowed: false, reason: 'The dummy profile is loaded: only a dry run is possible.' };
+    return { realAllowed: true, reason: null };
+  };
   /** The options that give a child the same profile. */
   const profileArgs = (role: string | undefined): string[] => {
     const chosen = sourceFor(role);
@@ -346,8 +356,8 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     ['POST', '/api/applications/:id/resume', async ({ params }) => {
       const state = await openState(params['id']!);
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
-      const args = ['resume', state.appId, '--json', ...profileArgs(state.role), ...context.runArgs];
-      if (!state.pendingQuestions.length) return { status: 202, json: { job: runner.start(state.appId, args) } };
+      const args = ['resume', state.appId, '--json', ...modeArgs(state.mode), ...profileArgs(state.role), ...context.runArgs];
+      if (!state.pendingQuestions.length) return { status: 202, json: { job: runner.start(state.appId, args, undefined, 'resume', state.mode) } };
       // With nothing answered yet, questions that are all optional need no answers; a required one does.
       const stored = answered.get(state.appId) ?? [];
       // The questions may have changed since (a resume from the terminal): stale answers are asked for again.
@@ -365,7 +375,7 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
         const file = path.join(directory, 'answers.json');
         await writeFileAtomic(file, JSON.stringify(Object.fromEntries(answers.map(({ key, value }) => [key, value]))));
         // Another resume may have started while the file was written: then this one is refused here.
-        const job = runner.start(state.appId, [...args, '--answers', file], cleanup);
+        const job = runner.start(state.appId, [...args, '--answers', file], cleanup, 'resume', state.mode);
         answered.delete(state.appId);
         return { status: 202, json: { job } };
       } catch (error) {
@@ -382,8 +392,8 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
       // `apply <stored URL>` resolves to the same appId and restarts it from the current profile; it stops at review
       // and never submits. The CLI takes only a URL there, not an appId.
-      const args = [state!.target.applyUrl, '--json', ...profileArgs(state!.role), ...context.runArgs];
-      return { status: 202, json: { job: runner.start(application.appId, args, undefined, 'refill') } };
+      const args = [state!.target.applyUrl, '--json', ...modeArgs(state!.mode), ...profileArgs(state!.role), ...context.runArgs];
+      return { status: 202, json: { job: runner.start(application.appId, args, undefined, 'refill', state!.mode) } };
     }],
     // AI-drafted answers to an application's pending questions (R46): drafts with their sources, the cost before a
     // batch, and the candidate's decision on each. Only an accepted or edited answer reaches the answers bank.
@@ -459,6 +469,11 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
     }],
     // A new application for a job URL with the chosen role (R55). Like every `apply <url>`, the run stops at review:
     // nothing is ever submitted from here, and a submit still needs the candidate's own confirmation.
+    // Whether this role's profile allows a real application (the Apply page disables the choice otherwise).
+    ['GET', '/api/apply/mode', async ({ query }) => {
+      const role = layered ? await requestedRole(query.get('role')) : undefined;
+      return { json: await realAllowance(role) };
+    }],
     ['POST', '/api/apply', async ({ body }) => {
       const request = asObject(await body());
       const url = jobUrl(request['url']);
@@ -466,9 +481,13 @@ export function apiRoutes(context: ApiContext): Route<Handler>[] {
       if (runner.busy) throw new HttpError(409, 'Another application is already running');
       // R56: the Apply page's "Answer unknown questions with AI" box; absent, config.json decides.
       const ai = request['ai'] === true ? ['--ai'] : request['ai'] === false ? ['--no-ai'] : [];
+      // Dry run unless a real application is asked for; a dummy profile is dry run whatever the request says.
+      const asked = request['mode'];
+      if (asked !== undefined && asked !== 'dry-run' && asked !== 'live') throw new HttpError(400, 'mode must be dry-run or live');
+      const mode: RunMode = asked === 'live' && (await realAllowance(role)).realAllowed ? 'live' : 'dry-run';
       // R52: a job board posting opens in the candidate's own browser, with the answer panel here; nothing is automated there.
-      const args = ['--assisted', url, '--json', ...profileArgs(role), ...ai, ...context.runArgs];
-      return { status: 202, json: { job: runner.start(null, args, undefined, 'apply') } };
+      const args = ['--assisted', url, '--json', ...modeArgs(mode), ...profileArgs(role), ...ai, ...context.runArgs];
+      return { status: 202, json: { job: runner.start(null, args, undefined, 'apply', mode) } };
     }],
     ['GET', '/api/profile', async ({ query }) => {
       if (!layered) return { json: { profile: (await readProfile()).raw } };
