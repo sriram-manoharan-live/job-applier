@@ -160,7 +160,7 @@ it('starts on an empty home, onboards the first role from the resume and the Pro
   // The candidate answers the rest on the Profile page.
   await page.locator('#nav-profile').click();
   // The page reloads the stored profile into the form: answer once it is there.
-  await page.locator('#profile-status').getByText('Imported').or(page.locator('#onboarding').getByText('Still missing')).first().waitFor();
+  await vi.waitFor(async () => expect(await page.locator('#field-person-firstName').inputValue()).toBe('Avery'), { timeout: 15_000 });
   await page.waitForLoadState('networkidle');
   await page.locator('#field-workAuthorization-authorizedUS').selectOption('yes');
   await page.locator('#field-workAuthorization-requiresSponsorship').selectOption('no');
