@@ -104,6 +104,14 @@ describe('[R49] the iCIMS login\'s uncommon answers', () => {
     expect(await detail(silent, services())).toEqual({ kind: 'blocked', detail: expect.stringContaining('got no answer in time') });
   });
 
+  it('[R49] waits for Verify while the account form remains visible', async () => {
+    const page = await portal(createForm().replace('</form>', codeStep() + '</form>'), `
+      on('createAccountSubmitButton', () => show('codeStep'));
+      on('verifyCodeButton', () => setTimeout(leave, 500));
+    `);
+    expect((await signInToPortal(context(page, 'live', services().services))).kind).toBe('signed-in');
+  });
+
   it('[R49] a code step whose field will not take the code, or whose Verify gets no answer', async () => {
     const stuck = await portal(`${createForm()}${codeStep(stubborn)}`, "on('createAccountSubmitButton', () => show('codeStep'));");
     expect(await detail(stuck, services())).toEqual({ kind: 'blocked', detail: expect.stringContaining('needs its email verified') });

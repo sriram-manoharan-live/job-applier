@@ -14,6 +14,10 @@ const providers = {
   lever: { endpoint: leverEndpoint, hints: leverHints },
   smartrecruiters: { endpoint: smartrecruitersEndpoint, hints: smartrecruitersHints },
   icims: undefined,
+  bamboohr: undefined,
+  rippling: undefined,
+  recruitee: undefined,
+  teamtailor: undefined,
   generic: undefined,
   // No public posting API for these (R49): the page is the only source.
   ukg: undefined,

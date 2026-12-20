@@ -86,7 +86,9 @@ async function press(step: Step, button: string): Promise<Answer> {
     goneSince = undefined;
     // What the click brought: a new error first (the step stays up with it), then the next step.
     seen = await errors(root) > errorsBefore ? 'error'
-      : await showing(root, accountSelectors.code) && button !== accountSelectors.verify ? 'code'
+      // Verify lives inside the create form. Both stay visible until the server answers.
+      : button === accountSelectors.verify ? 'none'
+      : await showing(root, accountSelectors.code) ? 'code'
         : await showing(root, accountSelectors.createForm) && button !== accountSelectors.create ? 'create'
           : await showing(root, accountSelectors.signInForm) && button !== accountSelectors.signIn ? 'sign-in' : 'none';
     return seen !== 'none';

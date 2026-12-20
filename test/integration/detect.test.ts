@@ -17,6 +17,10 @@ const urls: Record<AtsName, string> = {
   dayforce: 'https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL/jobs/239470/apply',
   lever: 'https://jobs.lever.co/acme/58db3f8e-b108-47d1-9e6e-87a1712497cd/apply',
   smartrecruiters: 'https://jobs.smartrecruiters.com/Acme/743999912345678-platform-engineer',
+  bamboohr: 'https://acme.bamboohr.com/careers/123',
+  teamtailor: 'https://acme.teamtailor.com/jobs/123-designer',
+  recruitee: 'https://acme.recruitee.com/o/designer',
+  rippling: 'https://ats.rippling.com/acme/jobs/123',
   icims: 'https://careers-acme.icims.com/jobs/1001/robotics-technician/job?mode=apply&apply=yes',
 };
 const allAts = Object.keys(urls) as AtsName[];

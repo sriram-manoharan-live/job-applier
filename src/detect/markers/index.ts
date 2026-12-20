@@ -6,6 +6,8 @@ import { dayforce } from './dayforce.ts';
 import { greenhouse } from './greenhouse.ts';
 import { icims } from './icims.ts';
 import { jobvite } from './jobvite.ts';
+import { specMarker } from '../../drivers/kit/spec.ts';
+import { bamboohr, rippling, recruitee, teamtailor } from '../../drivers/guest/specs.ts';
 import { lever } from './lever.ts';
 import { paylocity } from './paylocity.ts';
 import { smartrecruiters } from './smartrecruiters.ts';
@@ -13,7 +15,13 @@ import type { Marker } from './types.ts';
 import { ukg } from './ukg.ts';
 import { workday } from './workday.ts';
 
-export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite, lever, smartrecruiters, icims, ukg, adp, paylocity, dayforce };
+export const markers: Record<DetectableAts, Marker> = {
+  workday, greenhouse, ashby, jobvite, lever, smartrecruiters, icims, ukg, adp, paylocity, dayforce,
+  bamboohr: specMarker(bamboohr),
+  rippling: specMarker(rippling),
+  recruitee: specMarker(recruitee),
+  teamtailor: specMarker(teamtailor),
+};
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.
 const frameGone = /Execution context was destroyed|Frame was detached|frame got detached/i;
@@ -39,9 +47,21 @@ export async function within<T>(query: Promise<T>, ms: number): Promise<T | unde
   }
 }
 
-export async function frameMarker(frame: Frame, marker: Marker): Promise<'app' | 'embed' | undefined> {
-  if (await present(frame, marker.selectors)) return 'app';
-  if (marker.embed && (await present(frame, marker.embed))) return 'embed';
+/** One browser round trip per frame, including open shadow roots. */
+export async function frameMarkers(frame: Frame, names: readonly DetectableAts[]) {
+  const rules = names.map(ats => ({
+    ats, form: markers[ats].selectors.join(', '), slot: markers[ats].embed?.join(', '),
+  }));
+  const query = rules.flatMap(({ form, slot }) => slot ? [form, slot] : [form]).join(', ');
+  try {
+    return await frame.locator(query).evaluateAll((nodes, rules) => rules.map(({ ats, form, slot }) => ({
+      ats, strength: nodes.some(node => node.matches(form)) ? 'app'
+        : slot && nodes.some(node => node.matches(slot)) ? 'embed' : undefined,
+    })), rules);
+  } catch (error) {
+    if (!frame.page().isClosed() && (frame.isDetached() || frameGone.test(String(error)))) return [];
+    throw error;
+  }
 }
 
 /**
