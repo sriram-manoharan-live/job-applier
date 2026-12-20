@@ -45,7 +45,8 @@
   };
 
   const title = (field, tag, forId) => {
-    const attrs = { class: `ashby-application-form-question-title${field.required ? ' _required' : ''}` };
+    // The live page's class is a CSS-module name (`_required_<hash>`): `window.__requiredClass` gives one.
+    const attrs = { class: `ashby-application-form-question-title${field.required ? ` ${window.__requiredClass ?? '_required'}` : ''}` };
     if (forId) attrs.for = forId;
     return el(tag, attrs, field.title);
   };

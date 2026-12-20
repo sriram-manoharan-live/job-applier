@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Robotics Technician application (iCIMS fixture)</title>
+  <style>
+    [hidden], .NoDisplay { display: none; }
+    [aria-invalid="true"] { outline: 1px solid red; }
+    .iCIMS_ErrorMessage { color: darkred; }
+  </style>
+</head>
+<!-- The iCIMS candidate flow, server-rendered in the real portal: the login (email and privacy consent, then a
+     password or a new account, sometimes an emailed code), then profile, job questions, voluntary
+     self-identification and the electronic signature with Submit. The login markup follows a capture of a public
+     posting (December 2026); the later pages are synthetic. Every page posts its form natively, as iCIMS does: the
+     shim catches the submit, keeps the values in sessionStorage (never in the URL) and loads the next page. -->
+<body class="iCIMS_other">
+  <div class="iCIMS_MainWrapper" id="wrapper">
+    <div id="iCIMS_ErrorMessage_login" class="iCIMS_Message iCIMS_ErrorMessage NoDisplay" role="alert" tabindex="-1"></div>
+    <main id="slot"></main>
+    <div class="iCIMS_Logo"><p class="iCIMS_Logo_Text">Software Powered by iCIMS</p></div>
+  </div>
+  <script src="shims/icims.js"></script>
+</body>
+</html>

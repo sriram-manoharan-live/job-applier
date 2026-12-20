@@ -80,5 +80,5 @@ export async function fillEntry(ctx: FillContext, node: Locator, entry: Entry): 
         return fillText(step, { key, input: node.locator('input, textarea').first(), value: asText(value) });
     }
   })();
-  return { ...status, label: entry.label };
+  return { ...status, label: entry.label, required: entry.required && entry.kind !== 'file' };
 }

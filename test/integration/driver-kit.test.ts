@@ -68,7 +68,7 @@ describe('[R48] a driver built from a spec', () => {
       'Earliest start date': 'skipped: custom control',
     });
     expect(widget).toHaveBeenCalledWith(expect.objectContaining({ step: 'apply-data-engineer' }), expect.anything(), 'Pipelines',
-      expect.objectContaining({ label: 'Primary skill', kind: 'custom' }));
+      expect.objectContaining({ label: 'Primary skill', kind: 'custom' }), 'primary skill');
     expect(await page.locator('#country').inputValue()).toBe('Canada');
     // The spec maps the box to "requires sponsorship: no": it is cleared, not left as the page had it.
     expect(await page.locator('#sponsor').isChecked()).toBe(false);
@@ -110,7 +110,7 @@ describe('[R48] apply new-driver scaffolds a working stub', () => {
     const driver = await loadDriver('acme-hire', path.join(temp, 'src', 'drivers')) as KitDriver;
     expect(validateSpec(driver.spec)).toMatchObject({ ok: true });
     expect(driver.matches(new URL('https://jobs.acme-hire.example/widgets/jobs/42'))).toBe(true);
-    expect(driver.matches(new URL('https://jobs.acme-hire.example/widgets/jobs/42')) && driver.spec.urls!.target('jobs.acme-hire.example', ['widgets', '42']))
+    expect(driver.matches(new URL('https://jobs.acme-hire.example/widgets/jobs/42')) && driver.spec.urls!.target('jobs.acme-hire.example', ['widgets', '42'], new URLSearchParams()))
       .toMatchObject({ tenant: 'widgets', jobId: '42', applyUrl: 'https://jobs.acme-hire.example/widgets/jobs/42' });
 
     const page = await newPage();

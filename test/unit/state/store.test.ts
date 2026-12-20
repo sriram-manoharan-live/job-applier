@@ -198,6 +198,12 @@ it('preserves only ATS routing parameters on stored apply URLs', async () => {
     const next = await store.create({ ...input, target: { ats, applyUrl, jobId } });
     expect(next.target.applyUrl).toBe(`https://jobs.example.test/jobs${query}`);
   }
+  // [R49] iCIMS opens its application only with its exact apply route; anything else is dropped.
+  for (const [index, [query, kept]] of ([['mode=apply&apply=yes&in_iframe=1&hashed=1', '?mode=apply&apply=yes'], ['mode=apply&apply=no', ''], ['mode=job', '']] as const).entries()) {
+    const jobId = `100${index}`;
+    const next = await store.create({ ...input, target: { ats: 'icims', applyUrl: `https://careers-acme.icims.com/jobs/${jobId}/x/job?${query}`, jobId } });
+    expect(next.target.applyUrl).toBe(`https://careers-acme.icims.com/jobs/${jobId}/x/job${kept}`);
+  }
   for (const [ats, query] of [['greenhouse', 'gh_jid=103'], ['jobvite', 'p=job/a/apply']] as const) {
     const applyUrl = `https://jobs.example.test/jobs?${query}`;
     await expect(store.create({ ...input, target: { ats, applyUrl, jobId: 'other' } }))

@@ -44,4 +44,8 @@ paths = [
   # Mirrors .pii-allowlist: each job board's own public sending addresses (no-reply, relay); the
   # board mail rules key on those domains.
   '''^test/fixtures/boards/mail\.json$''',
+  # Mirrors .pii-allowlist: the SRI-88 plan quotes SmartRecruiters' sender addresses, and its URL-rule
+  # test uses a user:pass@host URL as a negative case.
+  '''^\.sf/tickets/SRI-88\.md$''',
+  '''^test/unit/drivers/smartrecruiters\.test\.ts$''',
 ]

@@ -16,10 +16,12 @@ function setup(handler: CommandHandler = () => ({ kind: 'review', step: 'review'
   const err = { write: vi.fn() };
   const start = vi.fn(async () => undefined);
   const load = vi.fn(async () => profile);
+  // The onboarding commands (portal, import, setup) read the profile as stored, complete or not.
+  const inspect = vi.fn(async () => ({ complete: true as const, profile }));
   const invoke = vi.fn(handler);
   // Never the real home: without --profile the CLI would look for role profiles there.
   const source = vi.fn(async (): Promise<ProfileSource> => ({ kind: 'file', path: '/tmp/default-profile.json' }));
-  return { out, err, start, load, invoke, source, deps: { start, load, source, registry: { apply: invoke } } };
+  return { out, err, start, load, inspect, invoke, source, deps: { start, load, inspect, source, registry: { apply: invoke } } };
 }
 
 describe('CLI command registry', () => {

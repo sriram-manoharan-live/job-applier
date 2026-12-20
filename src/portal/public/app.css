@@ -242,6 +242,18 @@ button.link {
   border: 1px solid currentColor;
 }
 
+.badge-dry-run {
+  color: #555;
+}
+
+.badge-real {
+  color: #1a5fb4;
+}
+
+.mode-choice .choice {
+  margin: 0.25rem 0;
+}
+
 .badge-needs-input {
   color: #b35c00;
 }
@@ -349,3 +361,7 @@ td {
 .ai-answer .company { font-size: 0.85em; font-style: italic; margin-right: 0.5rem; }
 .ai-answer .quotes { font-size: 0.85em; color: #555; margin: 0.25rem 0; }
 .field.checkbox { display: flex; gap: 0.5rem; align-items: center; }
+
+/* First-run onboarding: where the profile stands, and why Apply waits. */
+.notice { border-left: 4px solid #b26b00; background: #fff6e5; color: #1a1a1a; padding: 0.5rem 0.75rem; margin: 0.5rem 0 1rem; }
+#new-role { border: 1px solid var(--border, #bbb); border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 1rem; }

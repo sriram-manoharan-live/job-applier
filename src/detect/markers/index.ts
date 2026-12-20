@@ -1,12 +1,19 @@
 import type { Frame, Page } from 'playwright';
 import type { DetectableAts } from '../../types.ts';
+import { adp } from './adp.ts';
 import { ashby } from './ashby.ts';
+import { dayforce } from './dayforce.ts';
 import { greenhouse } from './greenhouse.ts';
+import { icims } from './icims.ts';
 import { jobvite } from './jobvite.ts';
+import { lever } from './lever.ts';
+import { paylocity } from './paylocity.ts';
+import { smartrecruiters } from './smartrecruiters.ts';
 import type { Marker } from './types.ts';
+import { ukg } from './ukg.ts';
 import { workday } from './workday.ts';
 
-export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite };
+export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite, lever, smartrecruiters, icims, ukg, adp, paylocity, dayforce };
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.
 const frameGone = /Execution context was destroyed|Frame was detached|frame got detached/i;

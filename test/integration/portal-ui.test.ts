@@ -225,12 +225,13 @@ describe('the profile editor', () => {
     });
     const { page } = await openPortal({ profile: stored });
     const banner = page.locator('#dry-run');
-    await expect.poll(() => banner.textContent()).toBe('DRY-RUN: nothing will be submitted.');
+    // A real profile: no run has been chosen yet, so the page does not claim one.
+    expect(await banner.isHidden()).toBe(true);
     await openProfile(page);
     await page.getByRole('button', { name: 'Load dummy profile' }).click();
     await expect.poll(() => page.locator('#field-person-firstName').inputValue()).toBe('Dummy');
     // The banner follows the stored profile: a dummy only in the form changes nothing yet.
-    expect(await banner.textContent()).toBe('DRY-RUN: nothing will be submitted.');
+    expect(await banner.isHidden()).toBe(true);
     expect(await onDisk()).toEqual(stored);
     await page.getByRole('button', { name: 'Save profile' }).click();
     // SRI-124: every change is confirmed before it is written.

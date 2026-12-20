@@ -29,7 +29,11 @@ import { syntheticProfile } from '../unit/profile/fixture.ts';
 import type { MockAts, MockAtsServer } from './server.ts';
 
 /** Where each flow starts on the mock, and the posting it stands for. */
-export const flows: Record<MockAts, { path: string; target: Omit<AtsTarget, 'applyUrl'>; profile?: Record<string, unknown> }> = {
+export const flows: Record<MockAts, {
+  path: string; target: Omit<AtsTarget, 'applyUrl'>; profile?: Record<string, unknown>;
+  /** The candidate's own steps in the review window before `apply submit` (an e-signature). */
+  candidate?: (page: Page) => Promise<void>;
+}> = {
   greenhouse: { path: '/job/1001/greenhouse/hosted.html', target: { ats: 'greenhouse', boardToken: 'mockco', jobId: '1001' } },
   ashby: { path: '/job/a1b2c3/ashby/application.html', target: { ats: 'ashby', boardToken: 'mockco', jobId: 'a1b2c3' } },
   jobvite: {
@@ -37,12 +41,47 @@ export const flows: Record<MockAts, { path: string; target: Omit<AtsTarget, 'app
     // Sponsorship reveals the visa question, which the profile cannot answer.
     profile: { workAuthorization: { authorizedUS: true, requiresSponsorship: true } },
   },
+  lever: {
+    // `?ask=1` shows a required question the profile cannot answer, so the first run stops for it (the stored
+    // application drops the query, as with Workday). Lever has no candidate accounts: no account step.
+    path: '/job/11111111-2222-4333-8444-555555555555/lever/apply.html?ask=1',
+    target: { ats: 'lever', boardToken: 'mockco', jobId: '11111111-2222-4333-8444-555555555555' },
+  },
+  // The consent box is the candidate's call, so the first run stops to ask it (R49).
+  smartrecruiters: {
+    path: '/job/743999900001/smartrecruiters/oneclick-ui/multi.html',
+    target: { ats: 'smartrecruiters', boardToken: 'mockco', jobId: '743999900001' },
+  },
   workday: {
     // The stored application drops the query, so only the first run meets the account wall.
     path: '/job/R1001/workday/apply.html?step=account&verify=1',
     target: { ats: 'workday', tenant: 'mockco', jobId: 'R1001' },
   },
+  // R49. The account-based ones meet their account step on the first run only (the stored URL drops the query).
+  // Their tenants differ: on the one loopback host, the tenant is what keeps their saved passwords apart.
+  ukg: {
+    path: '/job/66666666-7777-8888-9999-000000000000/ukg/apply.html?screen=account',
+    target: { ats: 'ukg', tenant: 'mockukg', jobId: '66666666-7777-8888-9999-000000000000' },
+  },
+  adp: { path: '/job/9201150089656_1/adp/apply.html?login=1', target: { ats: 'adp', tenant: 'mockadp', jobId: '9201150089656_1' } },
+  paylocity: { path: '/job/4732101/paylocity/apply.html', target: { ats: 'paylocity', tenant: 'mockco', jobId: '4732101' } },
+  dayforce: {
+    path: '/job/239470/dayforce/apply.html?guest=0', target: { ats: 'dayforce', tenant: 'mockdayforce', boardToken: 'CANDIDATEPORTAL', jobId: '239470' },
+  },
+  icims: {
+    // A new candidate: the first run creates the account (code by mail); the resumed run signs in with it.
+    path: '/job/I1001/icims/apply.html?new=1',
+    target: { ats: 'icims', tenant: 'mockco', jobId: 'I1001' },
+    // R49: the e-signature is the candidate's, typed by them in the window.
+    async candidate(page) {
+      await page.locator('#esignature').fill('Mockingbird Quillfeather');
+      await page.locator('#esign_agree').check();
+    },
+  },
 };
+
+/** The flows that meet an account wall first: the candidate says yes to creating the account. */
+export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {
@@ -145,8 +184,8 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
   }
 
   try {
-    // 1. The first run stops for the questions the dummy profile cannot answer (Workday makes its account first).
-    const first = await cli([target.applyUrl], ats === 'workday' ? 'yes\n' : undefined);
+    // 1. The first run stops for the questions the dummy profile cannot answer (account-based ATSes make their account first).
+    const first = await cli([target.applyUrl], accountFlows.includes(ats) ? 'yes\n' : undefined);
     if (first.code !== 10) throw new Error(`${ats}: the first run ended ${first.result['status']}: ${first.stderr} ${JSON.stringify(first.result)}`);
     await first.held;
     const answers = path.join(home, 'answers.json');
@@ -171,6 +210,8 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
     if (!options.expectRefusal) {
       await vi.waitFor(() => access(socketPath(home, appId)), { timeout: 30_000, interval: 50 });
     }
+
+    await flow.candidate?.(page!);
 
     // 3. R17: the company name and job ID, retyped; the code comes from the mailbox.
     const company = flow.target.boardToken ?? flow.target.tenant!;

@@ -35,6 +35,8 @@ export const entrySchema = z.strictObject({
   status: statusSchema,
   /** The role profile the application was last filled with (R55); a slug, never a profile value. */
   role: roleSlug.optional(),
+  /** How the application was last run (SRI-127): a dry run or a real application. Absent for an entry made elsewhere. */
+  mode: z.enum(['live', 'dry-run']).optional(),
   createdAt: timestamp,
   updatedAt: timestamp,
   events: z.array(eventSchema),

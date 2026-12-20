@@ -97,7 +97,7 @@ describe('POST /api/apply [R55]', () => {
     const { session, spawn, child } = await open();
     const reply = await call(session, 'POST', '/api/apply', { url: 'https://boards.jobhost.test/acme/jobs/7', role: 'ic' });
     expect(reply.status).toBe(202);
-    expect(reply.json()['job']).toEqual({ appId: null, kind: 'apply', state: 'running' });
+    expect(reply.json()['job']).toEqual({ appId: null, kind: 'apply', mode: 'dry-run', state: 'running' });
     const argv = spawn.mock.calls[0]![1];
     expect(argv.slice(-4)).toEqual(['https://boards.jobhost.test/acme/jobs/7', '--json', '--role', 'ic']);
     expect(argv).not.toContain('submit');
@@ -119,11 +119,6 @@ describe('POST /api/apply [R55]', () => {
     await vi.waitFor(async () => expect((await call(session, 'GET', '/api/jobs/current')).json()['job']).toMatchObject({ appId: null, state: 'finished' }));
   });
 
-  it('passes --live only from a live portal', async () => {
-    const { session, spawn } = await open({ mode: 'live' });
-    await call(session, 'POST', '/api/apply', { url: 'http://jobs.jobhost.test/1', role: 'lead' });
-    expect(spawn.mock.calls[0]![1].slice(-5)).toEqual(['http://jobs.jobhost.test/1', '--json', '--role', 'lead', '--live']);
-  });
 
   it('refuses addresses that are not http(s) and roles that do not exist', async () => {
     const { session, spawn } = await open();
@@ -318,5 +313,87 @@ describe('a resume import per role [R45]', () => {
     expect((await json(layer('lead')))['skills']).toBeUndefined();
     expect((await json(layer('base')))['voluntary']).toEqual(syntheticProfile()['voluntary']);
     expect((await call(session, 'POST', '/api/import/resume', { role: 'nobody' })).status).toBe(400);
+  });
+});
+
+// SRI-127: the Apply page's Dry run / Real application choice, honoured only with a real profile.
+describe('POST /api/apply mode [SRI-127]', () => {
+  const url = 'https://boards.jobhost.test/acme/jobs/7';
+
+  /** Makes the role's own layer a dummy one: any dummy layer keeps the whole run dry. */
+  const makeDummy = async (role: string) => {
+    const file = layer(role);
+    await writeFile(file, JSON.stringify({ ...await json(file), dummy: true }), { mode: 0o600 });
+  };
+
+  it('is a dry run by default, with no --live', async () => {
+    const { session, spawn } = await open();
+    const reply = await call(session, 'POST', '/api/apply', { url, role: 'lead' });
+    expect(reply.json()['job']).toMatchObject({ kind: 'apply', mode: 'dry-run' });
+    expect(spawn.mock.calls[0]![1]).not.toContain('--live');
+  });
+
+  it('honours Real application with a real profile, even in a portal started in dry-run', async () => {
+    const { session, spawn } = await open({ mode: 'dry-run' });
+    const reply = await call(session, 'POST', '/api/apply', { url, role: 'lead', mode: 'live' });
+    expect(reply.status).toBe(202);
+    expect(reply.json()['job']).toMatchObject({ kind: 'apply', mode: 'live' });
+    expect(spawn.mock.calls[0]![1]).toContain('--live');
+  });
+
+  it('honours an explicit dry run even in a portal started live', async () => {
+    const { session, spawn } = await open({ mode: 'live' });
+    const reply = await call(session, 'POST', '/api/apply', { url, role: 'lead', mode: 'dry-run' });
+    expect(reply.json()['job']).toMatchObject({ mode: 'dry-run' });
+    expect(spawn.mock.calls[0]![1]).not.toContain('--live');
+  });
+
+  it('forces a dry run with a dummy profile, whatever the request says', async () => {
+    const { session, spawn } = await open({ mode: 'live' });
+    await makeDummy('ic');
+    const reply = await call(session, 'POST', '/api/apply', { url, role: 'ic', mode: 'live' });
+    expect(reply.status).toBe(202);
+    expect(reply.json()['job']).toMatchObject({ mode: 'dry-run' });
+    expect(spawn.mock.calls[0]![1]).not.toContain('--live');
+  });
+
+  it('refuses to run (even a dry run) when the profile cannot be read', async () => {
+    const { session, spawn } = await open();
+    await writeFile(layer('ic'), '{', { mode: 0o600 });
+    const reply = await call(session, 'POST', '/api/apply', { url, role: 'ic', mode: 'live' });
+    expect(reply.status).toBeGreaterThanOrEqual(400);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('refuses a mode that is neither dry-run nor live, and starts nothing', async () => {
+    const { session, spawn } = await open();
+    for (const mode of ['real', 'LIVE', 1, true, null]) {
+      const reply = await call(session, 'POST', '/api/apply', { url, role: 'lead', mode });
+      expect(reply.status, String(mode)).toBe(400);
+      expect(reply.json()['error']).toBe('mode must be dry-run or live');
+    }
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('reports whether a real application is possible for a role (GET /api/apply/mode)', async () => {
+    const { session } = await open();
+    expect((await call(session, 'GET', '/api/apply/mode?role=lead')).json()).toEqual({ realAllowed: true, reason: null });
+    expect((await call(session, 'GET', '/api/apply/mode')).json()).toEqual({ realAllowed: true, reason: null });
+    await makeDummy('ic');
+    expect((await call(session, 'GET', '/api/apply/mode?role=ic')).json()).toEqual({
+      realAllowed: false, reason: 'The dummy profile is loaded: only a dry run is possible.',
+    });
+    await writeFile(layer('lead'), '{', { mode: 0o600 });
+    expect((await call(session, 'GET', '/api/apply/mode?role=lead')).json()).toEqual({
+      realAllowed: false, reason: 'The profile could not be read, so only a dry run is possible.',
+    });
+    expect((await call(session, 'GET', '/api/apply/mode?role=ghost')).status).toBe(400);
+  });
+
+  it('says a dummy portal profile is dummy in the session, and resumes keep each application\'s own mode', async () => {
+    const { session } = await open();
+    expect((await call(session, 'GET', '/api/session')).json()['dummy']).toBe(false);
+    await makeDummy('lead');
+    expect((await call(session, 'GET', '/api/session')).json()['dummy']).toBe(true);
   });
 });

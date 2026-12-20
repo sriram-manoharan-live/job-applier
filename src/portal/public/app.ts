@@ -18,6 +18,8 @@ interface Session extends Lifecycle {
   csrf: string;
   mode: string;
   dryRun: boolean;
+  /** The portal's profile is a dummy one: every run is a dry run (SRI-127). */
+  dummy?: boolean;
   /** R56: live AI answers are on in config.json. */
   liveAnswers?: boolean;
 }
@@ -97,11 +99,27 @@ function el(tag: string, attributes: Record<string, string> = {}, ...children: (
   return element;
 }
 
+/** The mode of the run started or followed from this page (SRI-127); null until one has. */
+let runMode: string | null = null;
+
+/** The banner and the header say what the current run does; a dummy profile is always a dry run. */
 function showBanner(): void {
-  ui.banner.hidden = !(session.dryRun || dummyProfile);
+  const dry = dummyProfile || runMode === 'dry-run';
+  ui.banner.hidden = !dry;
   ui.banner.textContent = dummyProfile
     ? 'DRY-RUN: the dummy profile is loaded; nothing will be submitted.'
     : 'DRY-RUN: nothing will be submitted.';
+  ui.mode.textContent = dummyProfile ? 'DRY RUN: nothing will be submitted'
+    : runMode === 'live' ? 'This run: Real application. It stops at review; nothing is sent until you confirm.'
+      : runMode === 'dry-run' ? 'This run: Dry run. Nothing will be submitted.'
+        : 'Choose Dry run or Real application on the Apply page.';
+}
+
+/** Follows the running job, and shows the mode it runs in. */
+async function follow(): Promise<{ appId: string | null } | null> {
+  const job = await followJob(ui.jobStatus);
+  if (job?.mode) { runMode = job.mode as string; showBanner(); }
+  return job;
 }
 
 function showError(message: string): void {
@@ -396,12 +414,15 @@ async function start(): Promise<void> {
   editor = profileEditor(ui.profile, { onDummy: (dummy: boolean) => { dummyProfile = dummy; showBanner(); }, onSaved: () => void loadApplications() });
   bank = answersBank(ui.answers, { onOpen: (appId: string) => { location.hash = routeHref({ view: 'detail', appId }); } });
   // A run started from the Apply page is followed like any job; the board then shows the new application.
-  applier = applyPage(ui.apply, { dryRun: session.dryRun, liveAnswers: session.liveAnswers === true, onStarted: () => void followJob(ui.jobStatus).then(afterApply) });
+  applier = applyPage(ui.apply, {
+    liveAnswers: session.liveAnswers === true,
+    onStarted: (mode: string) => { runMode = mode; showBanner(); void follow().then(afterApply); },
+  });
+  dummyProfile = session.dummy === true;
   showBanner();
-  void followJob(ui.jobStatus); // a job started before this page was opened
+  void follow(); // a job started before this page was opened
   applications = loaded.applications;
   renderFilters();
-  ui.mode.textContent = session.dryRun ? 'DRY RUN: nothing will be submitted' : `Mode: ${session.mode}`;
   ui.statusFilters.addEventListener('change', readFilters);
   ui.ats.addEventListener('change', readFilters);
   ui.role.addEventListener('change', readFilters);
@@ -421,6 +442,18 @@ async function start(): Promise<void> {
   ui.board.addEventListener('keydown', onBoardKey);
   ui.viewerClose.addEventListener('click', () => ui.viewer.close());
   window.addEventListener('hashchange', render);
+  // First run (R55 onboarding): with no role yet, or a profile still missing sections, the Profile page comes first.
+  // A failure here leaves the page as it is: the Profile page reports its own errors.
+  let onboarding: { needsRole: boolean; complete: boolean } | undefined;
+  try {
+    onboarding = await api<{ needsRole: boolean; complete: boolean }>('/api/onboarding');
+  } catch {
+    onboarding = undefined;
+  }
+  if (onboarding && (onboarding.needsRole || !onboarding.complete) && (location.hash === '' || location.hash === '#/')) {
+    location.hash = '#profile';
+    return;
+  }
   render();
 }
 

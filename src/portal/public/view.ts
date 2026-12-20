@@ -11,6 +11,8 @@ export interface Summary {
   status: string;
   /** The role profile the application was filled with (R55), or null. */
   role?: string | null;
+  /** How it was last run: a dry run or a real application (SRI-127); null for an entry made elsewhere. */
+  mode?: string | null;
   /** Open and filled from an older profile (the portal marks it for a re-fill). */
   profileChanged?: boolean;
   createdAt: string;
@@ -63,7 +65,7 @@ export interface Column {
 }
 
 export interface Badge {
-  kind: 'needs-input' | 'blocked';
+  kind: 'needs-input' | 'blocked' | 'dry-run' | 'real';
   label: string;
 }
 
@@ -134,10 +136,13 @@ export const roleOptions = (applications: readonly Summary[]): string[] =>
   [...new Set(applications.flatMap(({ role }) => role ? [role] : []))].sort();
 
 /** What a card flags: the candidate has to answer something, or the run is stuck. */
-export function badgesFor(application: Pick<Summary, 'status'>): Badge[] {
-  if (application.status === 'needs-input') return [{ kind: 'needs-input', label: 'Needs input' }];
-  if (application.status === 'blocked') return [{ kind: 'blocked', label: 'Blocked' }];
-  return [];
+export function badgesFor(application: Pick<Summary, 'status' | 'mode'>): Badge[] {
+  const badges: Badge[] = [];
+  if (application.mode === 'dry-run') badges.push({ kind: 'dry-run', label: 'Dry run' });
+  if (application.mode === 'live') badges.push({ kind: 'real', label: 'Real' });
+  if (application.status === 'needs-input') badges.push({ kind: 'needs-input', label: 'Needs input' });
+  if (application.status === 'blocked') badges.push({ kind: 'blocked', label: 'Blocked' });
+  return badges;
 }
 
 /** The statuses the "mark" action offers. Withdrawing has its own action, so it is not among them. */

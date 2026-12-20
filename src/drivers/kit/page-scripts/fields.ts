@@ -1,5 +1,8 @@
 import type { Frame, Page } from 'playwright';
 
+/** Where a portal puts a question's text when the control has no label of its own (R49: Lever's `.application-label`). */
+export interface LabelFrom { container: string; label: string }
+
 /** The attribute each listed control is numbered with, so Node can find it again. */
 export const fieldAttribute = 'data-sf-field';
 
@@ -23,8 +26,8 @@ export interface FieldInfo {
  * each; custom widgets (ARIA comboboxes and listboxes, date pickers, editable regions) are listed so
  * they can be reported, never filled. Values are never read.
  */
-export function readFields(root: Page | Frame): Promise<FieldInfo[]> {
-  return root.evaluate((attribute) => {
+export function readFields(root: Page | Frame, labelFrom?: LabelFrom): Promise<FieldInfo[]> {
+  return root.evaluate(({ attribute, from }) => {
     interface Node {
       tagName: string;
       id: string;
@@ -38,6 +41,7 @@ export function readFields(root: Page | Frame): Promise<FieldInfo[]> {
       options?: ArrayLike<Node & { value: string }>;
       getAttribute(name: string): string | null;
       setAttribute(name: string, value: string): void;
+      removeAttribute(name: string): void;
       hasAttribute(name: string): boolean;
       closest(selector: string): Node | null;
       querySelector(selector: string): Node | null;
@@ -75,9 +79,14 @@ export function readFields(root: Page | Frame): Promise<FieldInfo[]> {
       const legend = group.tagName === 'FIELDSET' ? group.querySelector('legend') : null;
       return squash(legend?.textContent) || squash(group.getAttribute('aria-label')) || byIds(group.getAttribute('aria-labelledby'));
     };
-    const marked = (text: string) => /\*\s*$|\(required\)\s*$/i.test(text);
-    const clean = (text: string) => text.replace(/\s*(\*|\(required\))\s*$/i, '').trim();
+    // A required marker: "*", Lever's "✱" or "(required)".
+    const marked = (text: string) => /[*✱∗]\s*$|\(required\)\s*$/i.test(text);
+    const clean = (text: string) => text.replace(/\s*([*✱∗]|\(required\))\s*$/i, '').trim();
+    // A portal whose questions name their controls by a sibling element, not a <label> (`from`).
+    const nearbyLabel = (node: Node) => from ? squash(node.closest(from.container)?.querySelector(from.label)?.textContent) : '';
 
+    // Numbers from an earlier read (a step now hidden) would make two controls answer to one field.
+    for (const node of all(`[${attribute}]`)) node.removeAttribute(attribute);
     const fields: { index: number; label: string; kind: string; required: boolean; automationId?: string; options?: string[] }[] = [];
     const groups = new Map<string, number>();
     const skipTypes = ['hidden', 'submit', 'button', 'reset', 'image'];
@@ -107,7 +116,7 @@ export function readFields(root: Page | Frame): Promise<FieldInfo[]> {
           const field = fields[known]!;
           node.setAttribute(attribute, String(field.index));
           // Boxes that share a name are one question: the group's legend names it.
-          if (kind === 'checkbox' && field.kind === 'checkbox') field.label = clean(groupLabel(node));
+          if (kind === 'checkbox' && field.kind === 'checkbox') field.label = clean(groupLabel(node) || nearbyLabel(node));
           field.kind = kind === 'radio' ? 'radio' : 'checkboxes';
           field.required ||= required;
           field.options!.push(labelOf(node));
@@ -117,7 +126,7 @@ export function readFields(root: Page | Frame): Promise<FieldInfo[]> {
       }
       const grouped = kind === 'radio' || kind === 'checkbox';
       // A lone checkbox's own label is its question ("I agree…"); a group's is its legend.
-      const raw = kind === 'radio' ? groupLabel(node) : labelOf(node) || (grouped ? groupLabel(node) : '');
+      const raw = (kind === 'radio' ? groupLabel(node) : labelOf(node) || (grouped ? groupLabel(node) : '')) || nearbyLabel(node);
       const index = fields.length;
       node.setAttribute(attribute, String(index));
       const automationId = node.getAttribute('data-automation-id') ??
@@ -131,7 +140,7 @@ export function readFields(root: Page | Frame): Promise<FieldInfo[]> {
       });
     }
     return fields as FieldInfo[];
-  }, fieldAttribute);
+  }, { attribute: fieldAttribute, from: labelFrom });
 }
 
 /** Whether a frame holds an application form: enough labelled fields, one of them a way to reach the candidate. */

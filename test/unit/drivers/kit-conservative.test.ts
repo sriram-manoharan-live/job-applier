@@ -24,6 +24,29 @@ describe('[R48] planField', () => {
       .toMatchObject({ kind: 'ask' });
   });
 
+  // [R49] Paylocity's labels are not tied to their inputs: the spec maps them by automation id or selector.
+  it('fills an unlabelled field the spec maps, and asks for it by its id when the profile has nothing', () => {
+    const fields = { automationIds: { infoGithub: 'links.github', infoFirstName: 'person.firstName' } };
+    expect(planField(field({ label: '', automationId: 'infoFirstName' }), profile(), { fields })).toEqual({ kind: 'fill', value: 'Taylor' });
+    expect(planField(field({ label: '', automationId: 'infoGithub', required: true }), profile(), { fields }))
+      .toEqual({ kind: 'ask', question: { key: 'infoGithub', label: 'infoGithub', type: 'text', required: true } });
+    expect(planField(field({ label: '', kind: 'file' }), profile({ resume: 'resume.pdf' }), { selected: 'resume' }))
+      .toEqual({ kind: 'fill', value: expect.stringMatching(/resume\.pdf$/) });
+    // Two unlabelled fields share the empty label: a mapped one is still its own.
+    expect(planField(field({ label: '', automationId: 'infoFirstName' }), profile(), { fields, duplicate: true })).toMatchObject({ kind: 'fill' });
+    expect(planField(field({ label: '' }), profile())).toEqual({ kind: 'blank', reason: 'no label' });
+  });
+
+  it('[R49] uses the answer saved for a label whose mapped profile value is empty', () => {
+    const fields = { labels: { 'Current company': 'experience.0.company' } };
+    const asked = field({ label: 'Current company', required: true });
+    expect(planField(asked, profile(), { fields })).toMatchObject({ kind: 'ask' });
+    expect(planField(asked, profile({ answers: { 'current company': 'Initech Example' } }), { fields }))
+      .toEqual({ kind: 'fill', value: 'Initech Example' });
+    expect(planField(asked, profile({ experience: [{ title: 'Dev', company: 'Hooli Example', start: '2020-01' }] }), { fields }))
+      .toEqual({ kind: 'fill', value: 'Hooli Example' });
+  });
+
   it('reads yes/no, and leaves values it cannot type blank', () => {
     expect(planField(field({ label: 'Are you authorized to work in the United States?', kind: 'radio' }), profile()))
       .toEqual({ kind: 'fill', value: true });

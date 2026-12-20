@@ -11,6 +11,13 @@ const urls: Record<AtsName, string> = {
   greenhouse: 'https://job-boards.greenhouse.io/acme/jobs/123',
   ashby: 'https://jobs.ashbyhq.com/acme/11111111-2222-3333-4444-555555555555/application',
   jobvite: 'https://jobs.jobvite.com/acme/job/oAbc1/apply',
+  ukg: 'https://recruiting2.ultipro.com/ACM1000ACME/JobBoard/11111111-2222-3333-4444-555555555555/OpportunityDetail?opportunityId=66666666-7777-8888-9999-000000000000',
+  adp: 'https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=11111111-2222-3333-4444-555555555555&jobId=9201150089656_1',
+  paylocity: 'https://recruiting.paylocity.com/Recruiting/Jobs/Apply/4732101',
+  dayforce: 'https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL/jobs/239470/apply',
+  lever: 'https://jobs.lever.co/acme/58db3f8e-b108-47d1-9e6e-87a1712497cd/apply',
+  smartrecruiters: 'https://jobs.smartrecruiters.com/Acme/743999912345678-platform-engineer',
+  icims: 'https://careers-acme.icims.com/jobs/1001/robotics-technician/job?mode=apply&apply=yes',
 };
 const allAts = Object.keys(urls) as AtsName[];
 
@@ -46,6 +53,7 @@ describe('detect', () => {
   it.each([
     ['third-party-greenhouse', 'greenhouse'],
     ['third-party-jobvite', 'jobvite'],
+    ['third-party-lever', 'lever'],
     ['grnhse-embed', 'greenhouse'],
     ['nested-frame', 'jobvite'],
   ] as const)('detects the cross-origin frame in %s', async (fixture, ats) => {
@@ -106,6 +114,23 @@ describe('detect', () => {
 
     expect(await detect(page, { timeoutMs: 1500 })).toEqual({
       kind: 'mismatch', urlAts: 'greenhouse', domAts: ['ashby'], detail: expect.stringContaining('embedded frame'),
+    });
+  });
+
+  // R49: Lever's form is `form#application-form` too, as Greenhouse's is: the Lever marker needs its own question blocks.
+  it('[R49] tells Lever\'s form from Greenhouse\'s, both ways', async () => {
+    const lever = await openAs(urls.lever, 'lever');
+    expect(await confirmAts(lever, 'lever')).toBe(true);
+    expect(await confirmAts(lever, 'greenhouse')).toBe(false);
+    const greenhouse = await openAs(urls.greenhouse, 'greenhouse');
+    expect(await confirmAts(greenhouse, 'lever')).toBe(false);
+  });
+
+  it('[R49] stops when a Lever URL serves Greenhouse markers', async () => {
+    const page = await openAs(urls.lever, 'greenhouse');
+
+    expect(await detect(page, { timeoutMs: 5000 })).toEqual({
+      kind: 'mismatch', urlAts: 'lever', domAts: ['greenhouse'], detail: expect.stringMatching(/Lever job.*Greenhouse markers/),
     });
   });
 

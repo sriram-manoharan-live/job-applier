@@ -74,7 +74,8 @@ describe('[R48] the generic driver on unfamiliar forms', () => {
       'Primary skill': 'skipped: custom control',
       'Referral code': 'skipped: no answer',
       Resume: 'skipped: no answer',
-      'I need visa sponsorship': 'skipped: no answer',
+      // Sentence-style, it still maps to the profile's sponsorship answer (SRI-128).
+      'I need visa sponsorship': 'filled',
       'I agree to the example terms': 'skipped: no answer',
     });
     expect(await page.locator('#fname').inputValue()).toBe('Taylor');
@@ -83,6 +84,8 @@ describe('[R48] the generic driver on unfamiliar forms', () => {
     // Left blank, never guessed: nothing typed into what the kit cannot be sure of.
     expect(await page.locator('#ref').inputValue()).toBe('');
     expect(await page.locator('#terms').isChecked()).toBe(false);
+    // The page ticked it in advance; the profile needs no sponsorship, so it is cleared.
+    expect(await page.locator('#sponsor').isChecked()).toBe(false);
     expect(await clicks(page)).toEqual([]);
     expect(posts()).toEqual([]);
   });

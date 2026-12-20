@@ -1,9 +1,9 @@
 import type { AssistOffer } from '../../boards/index.ts';
-import type { LoadedProfile, ProfileSource, RoleSummary } from '../../profile/index.ts';
+import type { LoadedProfile, ProfileIssue, ProfileSource, RoleSummary } from '../../profile/index.ts';
 import type { ProfileCheck } from '../../profile/check.ts';
 import type { InboxItem, SyncReport } from '../../monitor/index.ts';
 import type { TrackerEntry } from '../../tracker/index.ts';
-import type { AtsName, BlockedReason, FieldStatus, Outcome, PendingQuestion, RunMode } from '../../types.ts';
+import type { AtsName, BlockedReason, FieldStatus, FillSummary, Outcome, PendingQuestion, RunMode } from '../../types.ts';
 
 export interface CommandContext {
   command: string;
@@ -14,11 +14,20 @@ export interface CommandContext {
   profileSource: ProfileSource;
   /** The role profile in use, or null for a single-file profile. */
   role: string | null;
+  /**
+   * The profile the command runs with. For an onboarding command (`portal`, `import`, `setup`) it can be unfinished,
+   * or empty when the role does not exist yet: `profileState` says so. Every other command gets a complete one.
+   */
   profile: LoadedProfile;
+  /** Absent when the profile is complete. */
+  profileState?: ProfileState;
   io: CommandIo;
   /** Adds values learned during the run to the ones hidden from the output. */
   protect: (values: string[]) => void;
 }
+
+/** How far along an onboarding command's profile is: only the missing paths, never a value. */
+export type ProfileState = { kind: 'complete' } | { kind: 'incomplete'; missing: ProfileIssue[] } | { kind: 'no-role' };
 
 export interface CommandIo {
   input: NodeJS.ReadableStream;
@@ -97,6 +106,8 @@ export interface CommandOutcome {
   appId?: string;
   step: string;
   pendingQuestions?: PendingQuestion[];
+  /** A run's report: filled, AI-answered, pending and left-empty counts (R12). */
+  fillSummary?: FillSummary;
   blocked?: { reason: BlockedReason; detail: string };
   /** R52: the posting is applied to inside a job board; assisted mode can help the candidate do it themselves. */
   assist?: AssistOffer;

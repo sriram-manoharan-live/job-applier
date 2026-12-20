@@ -2,7 +2,7 @@
 // schema as the CLI). Invalid fields are marked with the server's reason; no value is ever shown in a message.
 import { el, request, rolePicker, say, withRole } from './api.js';
 import { importPanel } from './import.js';
-import { changedFields, fromProfile, issueField, rowIndexes, SECTIONS, toProfile } from './profile-form.js';
+import { changedFields, fromProfile, issueField, onboardingNotice, rowIndexes, SECTIONS, toProfile } from './profile-form.js';
 
 const inputId = (name) => `field-${name.replace(/\./g, '-')}`;
 
@@ -19,6 +19,10 @@ function input(name, field, value) {
   if (field.type === 'checkbox') {
     control = el('input', { ...attributes, type: 'checkbox' });
     control.checked = value === true;
+  } else if (field.type === 'yesno') {
+    control = el('select', attributes,
+      el('option', { value: '', text: 'Choose…' }), el('option', { value: 'yes', text: 'Yes' }), el('option', { value: 'no', text: 'No' }));
+    control.value = value ?? '';
   } else if (field.type === 'textarea') {
     control = el('textarea', { ...attributes, rows: '3' });
     control.value = value ?? '';
@@ -32,7 +36,7 @@ function input(name, field, value) {
 
 /**
  * @param {HTMLElement} root
- * @param {{ onDummy: (dummy: boolean) => void, onSaved: () => void }} hooks
+ * @param {{ onDummy: (dummy: boolean) => void, onSaved: () => void, onProgress?: () => void }} hooks
  */
 export function profileEditor(root, hooks) {
   let base = {};
@@ -59,7 +63,39 @@ export function profileEditor(root, hooks) {
     text: 'Name, contact, address, links, work authorization, education and voluntary answers are shared by every role, unless this role overrides them.',
   });
   const imports = importPanel({ role: () => picker.value, onApplied: () => { hooks.onSaved(); return load(); } });
-  root.replaceChildren(imports.node, el('div', { class: 'toolbar' }, picker.node, dummy), shared, errors, form, status, confirm);
+  // First run (R55 onboarding): where the profile stands, and the first role when there is none yet.
+  const notice = el('p', { id: 'onboarding', class: 'notice', role: 'status', hidden: true });
+  const roleName = el('input', { id: 'new-role-name', type: 'text', autocomplete: 'off', 'aria-required': 'true' });
+  const makeDefault = el('input', { id: 'new-role-default', type: 'checkbox', checked: true });
+  const createStatus = el('p', { id: 'new-role-status', role: 'status' });
+  const create = el('form', { id: 'new-role', novalidate: true, hidden: true },
+    el('h2', { text: 'Create your first role' }),
+    el('div', { class: 'field' }, el('label', { for: 'new-role-name', text: 'Role name (for example: Software Engineer)' }), roleName),
+    el('div', { class: 'field check' }, makeDefault, el('label', { for: 'new-role-default', text: 'Use it as the default role' })),
+    el('button', { type: 'submit', id: 'create-role', text: 'Create role' }), createStatus);
+  const editor = el('div', { id: 'profile-editor' }, imports.node, el('div', { class: 'toolbar' }, picker.node, dummy), shared, errors, form, status, confirm);
+  root.replaceChildren(notice, create, editor);
+
+  create.addEventListener('submit', (event) => {
+    event.preventDefault();
+    say(createStatus, 'Creating…');
+    request('POST', '/api/roles', { name: roleName.value, makeDefault: makeDefault.checked }).then(() => {
+      roleName.value = '';
+      say(createStatus, '');
+      hooks.onProgress?.();
+      return load();
+    }, (error) => say(createStatus, error.message, true));
+  });
+
+  /** Shows where the profile stands; returns whether there is a role to edit. */
+  function showProgress(state) {
+    const text = onboardingNotice(state);
+    notice.hidden = !text;
+    notice.textContent = text ?? '';
+    create.hidden = !state.needsRole;
+    editor.hidden = state.needsRole === true;
+    return !state.needsRole;
+  }
 
   /** The form as entries, so a re-render (adding a row) keeps what was typed. */
   function collect() {
@@ -177,8 +213,12 @@ export function profileEditor(root, hooks) {
     const profile = toProfile(submitted, base);
     request('PUT', withRole('/api/profile', picker.value), { profile }).then((saved) => {
       show(saved.profile);
-      say(status, 'Profile saved. The previous version was kept as a backup.');
+      if (saved.complete !== undefined) showProgress(saved);
+      say(status, saved.complete === false
+        ? 'Saved. Your profile is not finished yet: see what is still missing above.'
+        : 'Profile saved. The previous version was kept as a backup.');
       hooks.onSaved();
+      hooks.onProgress?.();
     }, (error) => {
       if (error.issues?.length) showIssues(error.issues, submitted);
       say(status, error.message, true);
@@ -201,9 +241,11 @@ export function profileEditor(root, hooks) {
     try {
       const { layered } = await picker.load();
       shared.hidden = !layered;
-      const { profile } = await request('GET', withRole('/api/profile', picker.value));
+      if (!showProgress(await request('GET', withRole('/api/onboarding', picker.value)))) return;
+      const loaded = await request('GET', withRole('/api/profile', picker.value));
       clearIssues();
-      show(profile);
+      show(loaded.profile);
+      if (loaded.complete !== undefined) showProgress(loaded);
       say(status, '');
       await imports.load();
     } catch (error) {

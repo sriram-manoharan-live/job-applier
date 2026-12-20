@@ -147,14 +147,14 @@ describe('portal board', () => {
       expect(await column(page, status).locator('.count').textContent(), status).toBe(String(companies.length));
     }
     const card = column(page, 'needs-input').locator('.card');
-    expect(await card.locator('.badge').textContent()).toBe('Needs input');
+    expect(await card.locator('.badge-needs-input').textContent()).toBe('Needs input');
     expect(await card.locator('.title').textContent()).toBe('Platform Engineer');
     expect(await card.locator('.meta').textContent()).toBe('greenhouse · 2026-12-05 10:00');
     expect(await column(page, 'submitted').locator('.title').textContent()).toBe('Untitled role');
     // The hostile company is text, not markup.
     expect(await page.locator('#board img').count()).toBe(0);
     expect(await page.title()).toBe('Job Applier');
-    expect(await page.locator('#mode').textContent()).toBe('DRY RUN: nothing will be submitted');
+    expect(await page.locator('#mode').textContent()).toBe('Choose Dry run or Real application on the Apply page.');
   });
 
   it('filters by status, ATS and text, with counts, and shows the same rows as a table', async () => {
@@ -344,7 +344,7 @@ describe('portal board', () => {
 
     await page.getByLabel('Job URL').fill('https://boards.jobhost.test/acme/jobs/77');
     await page.getByRole('button', { name: 'Start dry run' }).click();
-    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started. Follow it above; it stops at review.');
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a dry run. Follow it above; it stops at review.');
     expect(spawn.mock.calls[0]![1].slice(-4)).toEqual(['https://boards.jobhost.test/acme/jobs/77', '--json', '--profile', board.seeded.profilePath]);
     await expect.poll(() => page.locator('#job-status').textContent()).toBe('Application run running for the new application…');
     // The run adds an application; once it ends the board shows it.
