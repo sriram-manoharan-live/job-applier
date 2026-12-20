@@ -1,5 +1,5 @@
 /**
- * The local mock ATS (R32). Serves Greenhouse-, Ashby-, Jobvite-, Workday-, SmartRecruiters-, iCIMS-, UKG-, ADP-, Paylocity- and
+ * The local mock ATS (R32). Serves Greenhouse-, Ashby-, Jobvite-, Workday-, Lever-, SmartRecruiters-, iCIMS-, UKG-, ADP-, Paylocity- and
  * Dayforce-style apply flows built from
  * the sanitized fixtures, with working Submit, Create Account, Sign In and verification-code endpoints.
  * It listens on 127.0.0.1 only, records what it receives in memory (field keys, never values) and mails
@@ -23,7 +23,7 @@ const MAX_TRIES = 3;
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
 };
-export const MOCK_ATSES = ['greenhouse', 'ashby', 'jobvite', 'workday', 'smartrecruiters', 'icims', 'ukg', 'adp', 'paylocity', 'dayforce'] as const;
+export const MOCK_ATSES = ['greenhouse', 'ashby', 'jobvite', 'workday', 'lever', 'smartrecruiters', 'icims', 'ukg', 'adp', 'paylocity', 'dayforce'] as const;
 export type MockAts = typeof MOCK_ATSES[number];
 type FlowKind = 'submit' | 'create-account';
 

@@ -120,7 +120,7 @@ export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<Driv
     await open(root, ctx.guard, spec, hooks.account?.actionMs ?? 5_000);
   }
   const options = {
-    fields: spec.fields, accountWall: spec.accountWall, widgets: hooks.widgets, override: hooks.override?.(ctx),
+    fields: spec.fields, labelFrom: spec.questions, accountWall: spec.accountWall, widgets: hooks.widgets, override: hooks.override?.(ctx),
     candidateOnly: spec.candidateOnly,
     ...(account && { account: async () => asPage(await accountStep(ctx, account, hooks.account)) }),
     ...(fillTimeoutMs !== undefined && { timeoutMs: fillTimeoutMs }),

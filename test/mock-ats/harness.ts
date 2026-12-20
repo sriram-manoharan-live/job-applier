@@ -41,6 +41,12 @@ export const flows: Record<MockAts, {
     // Sponsorship reveals the visa question, which the profile cannot answer.
     profile: { workAuthorization: { authorizedUS: true, requiresSponsorship: true } },
   },
+  lever: {
+    // `?ask=1` shows a required question the profile cannot answer, so the first run stops for it (the stored
+    // application drops the query, as with Workday). Lever has no candidate accounts: no account step.
+    path: '/job/11111111-2222-4333-8444-555555555555/lever/apply.html?ask=1',
+    target: { ats: 'lever', boardToken: 'mockco', jobId: '11111111-2222-4333-8444-555555555555' },
+  },
   // The consent box is the candidate's call, so the first run stops to ask it (R49).
   smartrecruiters: {
     path: '/job/743999900001/smartrecruiters/oneclick-ui/multi.html',

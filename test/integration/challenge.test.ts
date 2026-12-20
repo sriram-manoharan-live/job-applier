@@ -99,6 +99,32 @@ describe('challenge and injected responses in Chromium', () => {
     expect(await detectChallenge(page)).toBe('captcha');
   });
 
+  // R49: Lever's apply page carries an invisible hCaptcha; only one a person can see and use is a challenge (R18).
+  const hframe = (kind: string, style: string) =>
+    `<iframe title="Widget containing checkbox for hCaptcha security challenge" src="about:blank#https://newassets.hcaptcha.com/captcha/v1/static/hcaptcha.html#frame=${kind}" style="${style}"></iframe>`;
+
+  it.each([
+    ['an empty h-captcha container', '<div class="h-captcha" data-sitekey="k"></div>'],
+    ['an invisible h-captcha container', '<div class="h-captcha" data-size="invisible" style="height:80px"></div>'],
+    ['an invisible checkbox frame', hframe('checkbox-invisible', 'width:300px;height:80px')],
+    ['an idle challenge frame hidden by its wrapper', `<div style="visibility:hidden">${hframe('challenge', 'width:400px;height:580px')}</div>`],
+    ['a zero-size hCaptcha frame', hframe('checkbox', 'width:0;height:0;border:0')],
+  ])('[R49] does not flag %s (hCaptcha)', async (_name, body) => {
+    const page = await newPage();
+    await page.setContent(`<main><form><input></form>${body}</main>`);
+    expect(await detectChallenge(page)).toBeUndefined();
+  });
+
+  it.each([
+    ['a visible checkbox frame', `<div class="h-captcha">${hframe('checkbox', 'width:303px;height:78px')}</div>`],
+    ['a visible challenge popup', hframe('challenge', 'position:fixed;top:20px;left:20px;width:400px;height:580px')],
+    ['a sized h-captcha container', '<div class="h-captcha" style="width:303px;height:78px"></div>'],
+  ])('[R49] still flags %s as a captcha (hCaptcha)', async (_name, body) => {
+    const page = await newPage();
+    await page.setContent(`<main><form><input></form>${body}</main>`);
+    expect(await detectChallenge(page)).toBe('captcha');
+  });
+
   it('ignores subresource and iframe HTTP 429 responses', async () => {
     server().inject('/resource-limit', { status: 429 });
     server().inject('/document', {

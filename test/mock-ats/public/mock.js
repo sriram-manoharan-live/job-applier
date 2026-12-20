@@ -16,6 +16,7 @@
     adp: '[data-next]',
     paylocity: '[data-automation-id="btnNext"]',
     dayforce: '[data-next]',
+    lever: 'form#application-form #btn-submit',
     icims: '#iCIMS_SubmitApplication',
   };
   /** Footer buttons that only send on the last step, by their words. */
