@@ -488,7 +488,7 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
     ...(current.resume && { resume: current.resume }),
     // Accounts are for a live run with the real profile only (R20); a dry run has no way to reach them.
     ...((mock || (options.mode === 'live' && !isDryRun(options.profile))) && {
-      account: createAccountServices({ driver, logger, emailClient: current.deps.emailClient, io: options.io, ...(mock && { mock }) }),
+      account: createAccountServices({ driver, postingHost: new URL(target.applyUrl).hostname, logger, emailClient: current.deps.emailClient, io: options.io, ...(mock && { mock }) }),
     }),
   };
   current.filling = { driver, context };

@@ -115,7 +115,7 @@ describe('the mock ATS server', () => {
   it('records sign-ins and refuses malformed requests', async () => {
     expect((await post('/__mock/sign-in', { ats: 'workday' })).status).toBe(200);
     expect(mock.accounts.map(({ kind }) => kind)).toEqual(['sign-in']);
-    expect((await post('/__mock/sign-in', { ats: 'taleo' })).status).toBe(400);
+    expect((await post('/__mock/sign-in', { ats: 'unknown-portal' })).status).toBe(400);
     expect((await post('/__mock/flow', { ats: 'greenhouse', kind: 'delete', jobId: '1' })).status).toBe(400);
     expect((await post('/__mock/flow', { ats: 'greenhouse', kind: 'submit', jobId: '' })).status).toBe(400);
     expect((await post('/__mock/flow', '[1]')).status).toBe(400);

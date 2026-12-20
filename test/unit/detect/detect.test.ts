@@ -1,4 +1,5 @@
 import type { Frame, Page } from 'playwright';
+import type { readMarkers } from '../../../src/detect/page-scripts/markers.ts';
 import { describe, expect, it } from 'vitest';
 import { atsFromUrl, confirmAts, detect, markers, urlMatches } from '../../../src/detect/index.ts';
 import type { Clock } from '../../../src/net/clock.ts';
@@ -31,6 +32,12 @@ function fakeFrame({ url = careersUrl, dom = () => [], error, detached = false, 
     url: () => url,
     isDetached: () => detached,
     page: () => ({ isClosed: () => closed }),
+    evaluate: async (_read: typeof readMarkers, rules: Parameters<typeof readMarkers>[0]) => {
+      if (error) throw error;
+      const shown = dom();
+      return rules.map(rule => rule.selectors.some(selector => shown.includes(selector)) ? 'app'
+        : rule.embed?.some(selector => shown.includes(selector)) ? 'embed' : null);
+    },
     locator: (query: string) => ({
       count: async () => {
         if (error) throw error;
@@ -69,6 +76,14 @@ describe('URL rule', () => {
 });
 
 describe('detect verdicts', () => {
+  it('[R49] checks the Oracle application and competing embed slots in a single frame snapshot', async () => {
+    let reads = 0;
+    const main = fakeFrame({ dom: () => { reads++; return [app('fusion'), slot]; } });
+    expect(await run(fakePage(careersUrl, main), { ats: 'generic', jobId: '1', applyUrl: careersUrl }))
+      .toMatchObject({ kind: 'detected', ats: 'fusion' });
+    expect(reads).toBe(1);
+  });
+
   it('falls back to the resolved target when the page URL matches no rule', async () => {
     const page = fakePage(careersUrl, fakeFrame({ dom: () => [app('ashby')] }));
 
@@ -80,7 +95,7 @@ describe('detect verdicts', () => {
 
   it('waits for the expected root when another ATS renders first', async () => {
     let scans = 0;
-    const main = fakeFrame({ dom: () => (++scans > 10 ? [app('ashby'), app('greenhouse')] : [app('ashby')]) });
+    const main = fakeFrame({ dom: () => (++scans > 1 ? [app('ashby'), app('greenhouse')] : [app('ashby')]) });
 
     expect(await run(fakePage(greenhouseUrl, main))).toEqual({ kind: 'detected', ats: 'greenhouse', via: 'page', frame: main });
   });
@@ -204,7 +219,8 @@ describe('detect verdicts', () => {
   });
 
   it('does not wait forever on a frame whose query never settles', async () => {
-    const stuck = { ...fakeFrame({}), locator: () => ({ count: () => new Promise(() => {}) }) } as unknown as Frame;
+    const stall = () => new Promise(() => {});
+    const stuck = { ...fakeFrame({}), evaluate: stall, locator: () => ({ count: stall }) } as unknown as Frame;
     const main = fakeFrame({ dom: () => [app('greenhouse')] });
 
     const started = Date.now();

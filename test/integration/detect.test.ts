@@ -14,6 +14,8 @@ const urls: Record<AtsName, string> = {
   ukg: 'https://recruiting2.ultipro.com/ACM1000ACME/JobBoard/11111111-2222-3333-4444-555555555555/OpportunityDetail?opportunityId=66666666-7777-8888-9999-000000000000',
   adp: 'https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=11111111-2222-3333-4444-555555555555&jobId=9201150089656_1',
   paylocity: 'https://recruiting.paylocity.com/Recruiting/Jobs/Apply/4732101',
+  taleo: 'https://acme.taleo.net/careersection/2/jobdetail.ftl?job=123',
+  fusion: 'https://acme.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/456/apply/email',
   dayforce: 'https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL/jobs/239470/apply',
   lever: 'https://jobs.lever.co/acme/58db3f8e-b108-47d1-9e6e-87a1712497cd/apply',
   smartrecruiters: 'https://jobs.smartrecruiters.com/Acme/743999912345678-platform-engineer',

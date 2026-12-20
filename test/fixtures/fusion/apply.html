@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Example Jobs</title></head>
+<body data-ats="fusion" data-start="personal">
+<main class="apply-flow">
+<!-- Reduced public entry controls from December 2026 captures. Private screens are synthetic. -->
+
+<section data-screen="login">
+  <h1>Candidate information</h1>
+  <label>Email Address<input id="primary-email-0" name="primary-email" class="input-row__control" type="email"></label>
+  <button class="button apply-flow-pagination__button theme-color-1 focused-tooltip" id="oracle-create">Next</button>
+</section>
+<div data-indicator></div>
+<section data-screen="personal" data-step hidden>
+  <h2>Personal Information</h2>
+  <label for="given">Given Name</label><input id="given" required data-reject="Check given name">
+  <label for="family">Family Name</label><input id="family" required>
+</section>
+<section data-screen="questions" data-step hidden>
+  <h2>Questions</h2>
+  <label for="years">How many years of banking experience do you have? *</label><input id="years" required>
+  <label for="signature" hidden>Electronic Signature</label><input id="signature" hidden>
+</section>
+<section data-screen="review" data-step class="apply-flow-review" hidden>
+  <h2>Review</h2>
+</section>
+<button type="button" data-next data-next-name="Next" data-final-name="Submit Application" hidden>Next</button>
+</main>
+<script src="../generic/shims/pack.js"></script>
+</body></html>

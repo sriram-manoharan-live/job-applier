@@ -28,6 +28,31 @@ function terminal(lines: string, isTTY = true) {
 
 beforeEach(() => vi.clearAllMocks());
 
+it('[R49] confines Oracle mail to the configured host and asks for PIN permission without promising a password', async () => {
+  const senders = ['mail@acme.example'];
+  const codePattern = /^One-time PIN (\d{6})$/;
+  vi.stubEnv('SF_VERIFICATION_EMAIL_POLICIES', JSON.stringify({
+    'fusion:acme.oraclecloud.com': { senders, codePattern: codePattern.source },
+  }));
+  try {
+    const io = terminal('yes\n');
+    const options = { driver: driver({ ats: 'fusion' }), io, logger, emailClient };
+    const since = new Date();
+    const services = createAccountServices({ ...options, postingHost: 'acme.oraclecloud.com' });
+    expect(await services.confirmCreate('acme.oraclecloud.com', 'candidate@example.com')).toBe(true);
+    expect(io.output.write).toHaveBeenCalledWith(expect.stringContaining('one-time PIN'));
+    await services.verificationEmail(since);
+    expect(mocks.read).toHaveBeenCalledWith({ senders, codePattern }, since, { client: mailProvider });
+    const other = createAccountServices({ ...options, postingHost: 'other.oraclecloud.com' });
+    expect(await other.verificationEmail(since)).toEqual({ kind: 'ask-candidate' });
+    const taleo = createAccountServices({ ...options, driver: driver({ ats: 'taleo' }), postingHost: 'acme.taleo.net' });
+    expect(await taleo.verificationEmail(since)).toEqual({ kind: 'ask-candidate' });
+    expect(mocks.read).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 describe('the account services of a live run', () => {
   it('opens the Keychain only when asked, once, with the run logger', () => {
     mocks.keychain.mockReturnValue({ marker: 'keychain' });

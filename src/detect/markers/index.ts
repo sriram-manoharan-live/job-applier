@@ -1,7 +1,10 @@
 import type { Frame, Page } from 'playwright';
+import { readMarkers } from '../page-scripts/markers.ts';
 import type { DetectableAts } from '../../types.ts';
 import { adp } from './adp.ts';
 import { ashby } from './ashby.ts';
+import { taleoSpec, fusionSpec } from '../../drivers/oracle/spec.ts';
+import { specMarker } from '../../drivers/kit/spec.ts';
 import { dayforce } from './dayforce.ts';
 import { greenhouse } from './greenhouse.ts';
 import { icims } from './icims.ts';
@@ -13,17 +16,19 @@ import type { Marker } from './types.ts';
 import { ukg } from './ukg.ts';
 import { workday } from './workday.ts';
 
-export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite, lever, smartrecruiters, icims, ukg, adp, paylocity, dayforce };
+export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite, lever, smartrecruiters, icims, ukg, adp, paylocity, dayforce,
+  taleo: specMarker(taleoSpec), fusion: specMarker(fusionSpec),
+};
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.
 const frameGone = /Execution context was destroyed|Frame was detached|frame got detached/i;
 
-async function present(frame: Frame, selectors: readonly string[]): Promise<boolean> {
+async function whileAttached<T>(frame: Frame, query: () => Promise<T>): Promise<T | undefined> {
   try {
-    return (await frame.locator(selectors.join(', ')).count()) > 0;
+    return await query();
   } catch (error) {
     // A frame that went away mid-check has no marker. A closed page is a real failure.
-    if (!frame.page().isClosed() && (frame.isDetached() || frameGone.test(String(error)))) return false;
+    if (!frame.page().isClosed() && (frame.isDetached() || frameGone.test(String(error)))) return;
     throw error;
   }
 }
@@ -39,9 +44,10 @@ export async function within<T>(query: Promise<T>, ms: number): Promise<T | unde
   }
 }
 
-export async function frameMarker(frame: Frame, marker: Marker): Promise<'app' | 'embed' | undefined> {
-  if (await present(frame, marker.selectors)) return 'app';
-  if (marker.embed && (await present(frame, marker.embed))) return 'embed';
+const rules = Object.values(markers);
+
+export function frameMarkers(frame: Frame) {
+  return whileAttached(frame, () => frame.evaluate(readMarkers, rules));
 }
 
 /**
@@ -55,6 +61,7 @@ export function confirmAts(page: Page, ats: DetectableAts, timeoutMs = 1_000): P
 
 /** Whether any frame shows one of `selectors` now: a spec driver's `confirm()` (R48). */
 export async function confirmSelectors(page: Page, selectors: readonly string[], timeoutMs = 1_000): Promise<boolean> {
-  const found = await Promise.all(page.frames().map((frame) => within(present(frame, selectors), timeoutMs)));
-  return found.includes(true);
+  const found = await Promise.all(page.frames().map(frame =>
+    within(whileAttached(frame, () => frame.locator(selectors.join(', ')).count()), timeoutMs)));
+  return found.some(Boolean);
 }
