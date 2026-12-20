@@ -22,7 +22,8 @@ test/unit/scaffold/new-driver.test.ts:profile-value
 test/integration/driver-kit.test.ts:street-address
 # R52: each job board's own sending addresses (Indeed, LinkedIn, ...): the board rules key on their domains.
 test/fixtures/boards/mail.json:email
-
+# SRI-82: the payroll-suite tests' dummy profile address.
+test/support/pack.ts:street-address
 # SRI-88: SmartRecruiters plan quotes its sender addresses; the URL-rule test uses a user:pass@host URL as a negative case.
 .sf/tickets/SRI-88.md:email
 test/unit/drivers/smartrecruiters.test.ts:email

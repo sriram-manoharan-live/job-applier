@@ -6,9 +6,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGmailProvider, createOrcaGmailClient } from '../../src/email/index.ts';
-import { fakeMail, runFlow, type FlowReport } from '../mock-ats/harness.ts';
+import { accountFlows, fakeMail, runFlow, type FlowReport } from '../mock-ats/harness.ts';
 import { MOCK_ATSES, startMockAts, type MockAtsServer } from '../mock-ats/server.ts';
 
 const FAKE_ORCA = path.resolve('test/fixtures/orca/fake-orca-mail');
@@ -46,11 +46,17 @@ describe.skipIf(gmail)('the mock ATS, offline (fake orca mail)', () => {
   beforeAll(async () => {
     mailDir = await mkdtemp(path.join(tmpdir(), 'ja-mail-'));
     process.env['FAKE_ORCA_DIR'] = mailDir;
+  });
+  // A mock of its own per flow: the loopback host keeps every account's password in one place, and Workday's and
+  // iCIMS's keys are that host alone, so one flow's account would be the next one's saved sign-in.
+  beforeEach(async () => {
     mock = await startMockAts({ orca: FAKE_ORCA, mailbox: 'candidate@mock-mail.example' });
   });
-  afterEach(() => vi.unstubAllEnvs());
-  afterAll(async () => {
+  afterEach(async () => {
+    vi.unstubAllEnvs();
     await mock.close();
+  });
+  afterAll(async () => {
     delete process.env['FAKE_ORCA_DIR'];
     await rm(mailDir, { recursive: true, force: true });
     await writeReport('offline', reports);
@@ -60,7 +66,10 @@ describe.skipIf(gmail)('the mock ATS, offline (fake orca mail)', () => {
     const report = await runFlow(mock, ats, { emailClient: fakeMail(FAKE_ORCA), reportDir: REPORT_DIR });
     reports.push(report);
     expectSubmitted(mock, report);
-    if (ats === 'workday') expect(mock.accounts.map(({ kind }) => kind)).toEqual(['created']);
+    // Account-based ATSes (Workday, iCIMS, and R49's UKG, ADP and Dayforce) create the account once, with its own code.
+    if (accountFlows.includes(ats)) {
+      expect(mock.accounts.filter((entry) => entry.ats === ats && entry.kind === 'created')).toHaveLength(1);
+    }
   });
 });
 

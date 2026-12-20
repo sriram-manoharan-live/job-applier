@@ -1,9 +1,13 @@
+import { adpSpec } from "../drivers/adp/spec.ts";
+import { dayforceSpec } from "../drivers/dayforce/spec.ts";
 import { greenhouseSpec } from "../drivers/greenhouse/spec.ts";
 import { guestSpecs } from "../drivers/guest/specs.ts";
 import { leverSpec } from "../drivers/lever/spec.ts";
 import { icimsSpec } from "../drivers/icims/spec.ts";
+import { specTarget, type AtsSpec } from "../drivers/kit/spec.ts";
+import { paylocitySpec } from "../drivers/paylocity/spec.ts";
 import { smartrecruitersSpec } from "../drivers/smartrecruiters/spec.ts";
-import { specTarget } from "../drivers/kit/spec.ts";
+import { ukgSpec } from "../drivers/ukg/spec.ts";
 import type { KnownTarget } from "../types.ts";
 
 const segment = /^[\w-]+$/;
@@ -40,24 +44,19 @@ export function parseWorkdayPosting(hostname: string, path: string) {
   return { tenant: host[1]!, site: posting[1]!, jobPath, jobId, hasApplySuffix: apply !== null };
 }
 
+/** The ATSes whose URL rules are their driver specs (R48, R49). */
+export const urlSpecs: readonly (AtsSpec & { urls: NonNullable<AtsSpec['urls']> })[] = [greenhouseSpec, leverSpec, smartrecruitersSpec, icimsSpec, ukgSpec, adpSpec, paylocitySpec, dayforceSpec, ...guestSpecs];
+
 /** Pure URL matching for the resolver and ATS detector. */
 export function parseAtsUrl(input: string | URL): KnownTarget | undefined {
   const url = publicUrl(input);
   if (!url) return;
   const { hostname, pathname } = url;
   const path = pathname.replace(/\/$/, "");
-  const greenhouse = specTarget(greenhouseSpec, hostname, path);
-  if (greenhouse) return greenhouse;
-  for (const spec of guestSpecs) {
-    const target = specTarget(spec, hostname, path);
+  for (const spec of urlSpecs) {
+    const target = specTarget(spec, hostname, path, url.searchParams);
     if (target) return target;
   }
-  const lever = specTarget(leverSpec, hostname, path);
-  if (lever) return lever;
-  const smartrecruiters = specTarget(smartrecruitersSpec, hostname, path);
-  if (smartrecruiters) return smartrecruiters;
-  const icims = specTarget(icimsSpec, hostname, path);
-  if (icims) return icims;
   if (hostname === "jobs.jobvite.com") {
     const match = /^\/([\w-]+)\/job\/([\w-]+)\/apply$/.exec(path);
     if (match) return jobviteTarget(match[1]!, match[2]!);

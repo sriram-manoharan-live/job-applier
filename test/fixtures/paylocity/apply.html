@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Paylocity Recruiting application (/Recruiting/Jobs/Apply/<id>), from a sanitized capture of a live posting
+       (December 2026): its ids, automation ids, unassociated labels and three steps; values cleared, scripts
+       replaced by ../generic/shims/pack.js. The employer is a placeholder. -->
+  <title>Application - Quillfeather Dairy Careers (Paylocity fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; } .modal { position: fixed; inset: 0; background: #fff; }</style>
+</head>
+<body data-ats="paylocity">
+  <div aria-hidden="false" class="modal" id="forceUploadResumeModal" role="dialog" hidden>
+    <h2>Apply with resume</h2>
+    <p>Upload your resume and we'll automatically fill out your application</p>
+    <input accept=".doc,.docx,.pdf" id="btn-forceResume" type="file" style="display: none;">
+    <button class="button" data-automation-id="btn-forceResume" type="button" onclick="document.getElementById('btn-forceResume').click()">Upload Resume</button>
+  </div>
+  <div class="container body-content" id="applicant-tracking">
+    <div id="app" class="pcty-content-area pcty-wr-container">
+      <h2 id="LayoutLogoName" style="display: none;">Quillfeather Dairy Careers</h2>
+      <p class="progress-header"><span class="type-bold" data-indicator>Step 1 of 3</span></p>
+
+      <section data-screen="information" data-step>
+        <div class="col-xs-12 section-wrapper">
+          <div class="col-sm-6"><input accept=".doc,.docx,.pdf" id="btn-resume" type="file"><button class="button" data-automation-id="btn-resume" type="button">Select Resume to Upload</button></div>
+          <div class="col-sm-6"><input id="useAttachedResumeToFillOutApplication" type="checkbox"><label for="useAttachedResumeToFillOutApplication">Fill out application with my resume</label></div>
+        </div>
+        <div class="col-xs-12 section-wrapper" id="pcty-wr-apply-info">
+          <h2 class="section-heading">Information</h2>
+          <div class="form-group form-required"><label>First Name<span><em> (required)</em></span></label><input data-automation-id="infoFirstName" data-for="First Name" id="info.firstName" type="text" required></div>
+          <div class="form-group form-required"><label>Last Name<span><em> (required)</em></span></label><input data-automation-id="infoLastName" data-for="Last Name" id="info.lastName" type="text" required></div>
+          <div class="form-group"><label>Middle Name</label><input data-automation-id="infoMiddleName" data-for="Middle Name" id="info.middleName" type="text"></div>
+          <div class="form-group"><label>Preferred First Name</label><input data-automation-id="infoPreferredName" data-for="Preferred First Name" id="info.preferredName" type="text"></div>
+          <div class="form-group form-required"><label>Email<span><em> (required)</em></span></label><input data-automation-id="infoEmail" data-for="Email" id="info.email" type="text" required></div>
+          <div class="form-group form-required"><label>Cell Phone<span><em> (required)</em></span></label><input data-automation-id="infoCellPhone" data-for="Cell Phone" id="info.cellPhone" type="text" required data-reject="Please enter a valid phone number"></div>
+          <div data-automation-id="public-site-address">
+            <label for="public-site-address-country"><span>Country</span>
+              <div class="pcty-input-select-full-container" data-automation-id="public-site-address-country-input-base" aria-haspopup="listbox" data-options="United States,Canada,Mexico">
+                <div class="input-select-input-single-value">United States</div>
+                <input aria-autocomplete="list" id="public-site-address-country" type="text" required>
+              </div>
+            </label>
+            <label for="public-site-address-address-1"><span>Address Line 1</span><input data-automation-id="public-site-address-address-1" id="public-site-address-address-1" type="text" aria-autocomplete="list" required></label>
+            <label for="public-site-address-address-2"><span>Address Line 2 (optional)</span><input data-automation-id="public-site-address-address-2" id="public-site-address-address-2" type="text"></label>
+            <label for="public-site-address-city"><span>City</span><input data-automation-id="public-site-address-city" id="public-site-address-city" type="text" required></label>
+            <label for="public-site-address-us-state"><span>State</span>
+              <div class="pcty-input-select-full-container" data-automation-id="public-site-address-us-state-input-base" aria-haspopup="listbox" data-options="AL,AZ,CA,CO,MO,NY,OH,OK,OR,TX,WA">
+                <div class="input-select-input-single-value">Select a state</div>
+                <input aria-autocomplete="list" id="public-site-address-us-state" type="text">
+              </div>
+            </label>
+            <label for="public-site-address-zip"><span>Zip Code</span><input data-automation-id="public-site-address-zip" id="public-site-address-zip" type="text" required></label>
+          </div>
+          <div class="form-group"><label>LinkedIn Profile</label><input data-automation-id="infoLinkedIn" id="info.linkedIn" type="text"></div>
+          <fieldset data-automation-id="info.howDidYouHearAboutUs-wrapper">
+            <legend>How did you hear about us?</legend>
+            <label><input type="radio" name="howDidYouHearAboutUs" value="career"> Company Career Website</label>
+            <label><input type="radio" name="howDidYouHearAboutUs" value="indeed"> Indeed / Glassdoor</label>
+          </fieldset>
+        </div>
+      </section>
+
+      <section data-screen="questions" data-step hidden>
+        <h2 class="section-heading">Application Questions</h2>
+        <fieldset role="radiogroup">
+          <legend>Are you legally authorized to work in the United States? *</legend>
+          <label><input type="radio" name="authorized" value="yes" required> Yes</label>
+          <label><input type="radio" name="authorized" value="no"> No</label>
+        </fieldset>
+        <fieldset role="radiogroup">
+          <legend>Will you now or in the future require sponsorship? *</legend>
+          <label><input type="radio" name="sponsorship" value="yes" required> Yes</label>
+          <label><input type="radio" name="sponsorship" value="no"> No</label>
+        </fieldset>
+        <div class="form-group form-required"><label for="question.shift">Which shift are you available for? *</label><input id="question.shift" type="text" required></div>
+      </section>
+
+      <section data-screen="acknowledgements" data-step hidden>
+        <h2 class="section-heading">Acknowledgements</h2>
+        <p id="acknowledgements.introductionText">I certify that the information in this application is true and complete.</p>
+        <div class="form-group form-required">
+          <label for="acknowledgements.signature">Electronic Signature *</label>
+          <input id="acknowledgements.signature" type="text" required>
+        </div>
+      </section>
+
+      <div id="appFooterDiv">
+        <button class="button form-button" data-automation-id="btnNext" id="btn-submit" type="button" data-next data-next-name="Next Step" data-final-name="Submit Application">Next Step</button>
+      </div>
+    </div>
+  </div>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

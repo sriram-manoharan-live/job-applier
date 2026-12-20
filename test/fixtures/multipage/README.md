@@ -10,6 +10,7 @@ local mock ATS (SRI-63) can serve them as flows as they are. Nothing here holds 
 | `greenhouse.html` | Greenhouse with an extra questions page: details, questions, [sponsorship details when sponsorship is Yes], voluntary with Submit; one load per page (`?page=`) | — |
 | `../workday/apply.html` | Workday's 7 steps from the account wall: `?step=account&guest=1&conditional=1` shows Self Identify only for the United States; `expire=<step>` ends the session there | see `../workday/shims/workday.js` |
 | `signin.html` | Where an expired session lands | — |
+| `../{ukg,adp,paylocity,dayforce}/apply.html` | The payroll suites (R49), each from a live capture: Paylocity's 3 steps, UKG's and ADP's application behind their account steps, Dayforce's Candidate Info, Questionnaire and Submit after its flow selection | `screen=<name>`, `reject=<step>` (an error after Next, fixed by a refill), `guest=0`, `force=1`, ADP `login=1` (see `../generic/shims/pack.js`) |
 
 Final buttons (Submit, Absenden, Send Application) record a click and post to `/multipage/submitted`;
 the tests assert neither ever happens.

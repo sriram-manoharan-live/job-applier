@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- UKG Pro Recruiting. The sign-in and sign-up screens are from a sanitized capture of the live sign-in host a
+       public posting's OpportunityApply leads to (December 2026): its primary form, ids and buttons. The
+       application screens behind the sign-in are synthetic (no account was created to see them), in UKG's
+       markup conventions (`ukg-*` elements, `data-automation`). Values cleared; scripts replaced by
+       ../generic/shims/pack.js. The employer is a placeholder. -->
+  <title>Quillfeather Electric - Apply (UKG fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="ukg" data-start="contact">
+  <section data-screen="account">
+    <h1>Welcome</h1>
+    <p>Log in to Quillfeather Electric to continue to Candidate Portal.</p>
+    <!-- A single-page form, as the mock ATS needs it: the live one posts natively, which the guard refuses in every mode. -->
+    <form data-form-primary="true" method="POST" novalidate onsubmit="return false">
+      <label id="username-label" for="username">Email address*</label>
+      <input id="username" type="text" inputmode="email" name="username" aria-labelledby="username-label" aria-required="true" required autocomplete="email">
+      <label id="password-label" for="password">Password*</label>
+      <input id="password" type="password" name="password" aria-labelledby="password-label" aria-required="true" required autocomplete="current-password">
+      <button type="button" value="default" name="action" data-action-button-primary="true" id="sign-in">Sign in</button>
+    </form>
+    <p>Don't have an account? <a href="/u/signup" data-show="signup">Sign up</a></p>
+  </section>
+
+  <section data-screen="signup" hidden>
+    <h1>Create Your Account</h1>
+    <form data-form-primary="true" method="POST" novalidate onsubmit="return false">
+      <label id="email-label" for="email">Email address*</label>
+      <input id="email" type="text" inputmode="email" name="email" aria-labelledby="email-label" aria-required="true" required autocomplete="email">
+      <label for="signup-password">Password*</label>
+      <input id="signup-password" type="password" name="password" required autocomplete="new-password">
+      <button type="button" value="default" name="action" data-action-button-primary="true" id="sign-up">Continue</button>
+    </form>
+  </section>
+
+  <div data-automation="opportunity-apply-flow">
+    <ukg-nav-header></ukg-nav-header>
+    <h2 data-automation="opportunity-title">Field Engineer</h2>
+    <p data-indicator="Step {n} of {total}"></p>
+
+    <section data-screen="contact" data-step hidden>
+      <h3>Contact Information</h3>
+      <label for="FirstName">First Name *</label><input id="FirstName" required>
+      <label for="LastName">Last Name *</label><input id="LastName" required>
+      <label for="EmailAddress">Email *</label><input id="EmailAddress" type="email" required>
+      <label for="PhoneNumber">Phone Number *</label><input id="PhoneNumber" type="tel" required data-reject="Enter a phone number with its area code">
+      <label for="AddressLine1">Address Line 1 *</label><input id="AddressLine1" required>
+      <label for="City">City *</label><input id="City" required>
+      <label for="PostalCode">ZIP Code *</label><input id="PostalCode" required>
+    </section>
+
+    <section data-screen="questions" data-step hidden>
+      <h3>Questions</h3>
+      <fieldset role="radiogroup">
+        <legend>Are you legally authorized to work in the United States? *</legend>
+        <label><input type="radio" name="authorized" value="yes"> Yes</label>
+        <label><input type="radio" name="authorized" value="no"> No</label>
+      </fieldset>
+      <fieldset role="radiogroup">
+        <legend>Will you now or in the future require sponsorship? *</legend>
+        <label><input type="radio" name="sponsorship" value="yes"> Yes</label>
+        <label><input type="radio" name="sponsorship" value="no"> No</label>
+      </fieldset>
+      <label for="Referral">How did you hear about this position? *</label><input id="Referral" required>
+    </section>
+
+    <section data-screen="review" data-step hidden>
+      <h3>Review and Submit</h3>
+      <div data-automation="application-review">Check your application, then submit it.</div>
+      <div data-automation="electronic-signature">
+        <label for="Signature">Type your full name as your electronic signature *</label><input id="Signature" required>
+      </div>
+    </section>
+
+    <footer>
+      <button type="button" data-next data-automation="next-button" data-next-name="Next" data-final-name="Submit Application" hidden>Next</button>
+    </footer>
+  </div>
+  <script>
+    // The app shows only once signed in: the account screens stand alone, as on UKG's sign-in host.
+    const flow = document.querySelector('[data-automation="opportunity-apply-flow"]');
+    const sync = () => { const hide = !document.querySelector('[data-step]:not([hidden])'); if (flow.hidden !== hide) flow.hidden = hide; };
+    new MutationObserver(sync).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    addEventListener('DOMContentLoaded', sync);
+    // `?plain=1`: the sign-in button reads Continue, so the page does not read as a login wall to the generic check.
+    if (new URLSearchParams(location.search).get('plain') === '1') document.getElementById('sign-in').textContent = 'Continue';
+    // Signed in (the mock ATS checks the account for real), the application starts.
+    document.getElementById('sign-in').addEventListener('click', () => location.assign(location.pathname));
+  </script>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

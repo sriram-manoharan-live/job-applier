@@ -89,6 +89,7 @@ describe('apply with a fake driver', () => {
     expect(run.code).toBe(0);
     expect(run.result).toEqual({
       appId, status: 'review', mode: 'dry-run', step: 'review', exitCode: 0, screenshotDir: appFile('screenshots'),
+      fillSummary: { filled: 2, aiAnswered: 0, pending: 0, leftEmpty: 1, leftEmptyLabels: ['summary'] },
     });
     expect(await screenshots()).toEqual(['01-contact.png', '02-details.png', '03-review.png']);
     const stored = await state();
@@ -97,7 +98,11 @@ describe('apply with a fake driver', () => {
       session: { pid: process.pid },
     });
     expect((stored['session'] as { reviewReachedAt: string }).reviewReachedAt).toMatch(/^\d{4}-/);
-    expect(run.stderr).toBe('Ready for review. Fields:\n  Full name: filled\n  Country: filled\n  summary: skipped\n');
+    expect(run.stderr).toBe([
+      'Ready for review: filled 2, AI-answered 0, pending 0, left empty (optional) 1.',
+      'Left empty (optional): summary',
+      'Fields:', '  Full name: filled', '  Country: filled', '  summary: skipped', '',
+    ].join('\n'));
     for (const step of ['start', 'contact', 'details', 'review']) expect(await log()).toContain(`"step":"${step}"`);
     expect(release).toHaveBeenCalledOnce();
     expect(deps.acquireLock).toHaveBeenCalledWith('127.0.0.1', 'dry-run');
@@ -160,6 +165,7 @@ describe('apply with a fake driver', () => {
       pendingQuestions: [{
         key: 'notice period', label: 'Notice period', type: 'select', options: ['Two weeks', 'One month'], required: true,
       }],
+      fillSummary: { filled: 1, aiAnswered: 0, pending: 1, leftEmpty: 0, leftEmptyLabels: [] },
     }],
     ['error', 1, { status: 'error', step: 'contact' }],
     ['unfinished', 1, { status: 'error', step: 'contact' }],
@@ -602,3 +608,53 @@ describe('account tools for the driver (R20)', () => {
     expect((await seen(args, profile)).account).toBeUndefined();
   });
 });
+
+// [R49] An account-based ATS that opens on its own sign-in page (UKG): the driver's account step takes the page,
+// not detection nor the generic login check. A dry run fills it and stops at account-required, nothing sent.
+describe('[R49] an ATS\'s own sign-in page', () => {
+  const ukgUrl = () => `${inject('fixtureOrigin')}/ukg/apply.html?screen=account`;
+  const ukgTarget = (): AtsTarget => ({ ats: 'ukg', tenant: 'acme', jobId: '66666666-7777-8888-9999-000000000000', applyUrl: ukgUrl() });
+  const realUkg = (): Partial<EngineDeps> => ({
+    resolve: vi.fn<EngineDeps['resolve']>(async () => ukgTarget()), loadDriver: (ats) => loadDriver(ats),
+  });
+
+  it('goes to the driver, which stops a dry run at account-required with the form filled', async () => {
+    const { deps } = fakeDeps(realUkg());
+    const run = await cli(deps, [ukgUrl()]);
+    expect(run.code).toBe(20);
+    expect(run.result).toMatchObject({ status: 'blocked', step: 'account', blocked: { reason: 'account-required' } });
+    expect(await readFile(path.join(home, 'applications', applicationId(ukgTarget()), 'steps.log'), 'utf8'))
+      .toMatch(/"step":"account","fieldKey":"account.email","status":"filled"/);
+  });
+
+  it('is reported by detect as the ATS\'s sign-in page', async () => {
+    const run = await cli(fakeDeps(realUkg()).deps, ['detect', ukgUrl()]);
+    expect(run.result).toMatchObject({ status: 'review', step: 'detect' });
+    expect(run.stdout + run.stderr).toContain('Detected ukg (its sign-in page)');
+  });
+
+  it('goes to the driver when detection knows no ATS on its sign-in page', async () => {
+    const { deps } = fakeDeps({
+      ...realUkg(),
+      resolve: vi.fn<EngineDeps['resolve']>(async () => ({ ...ukgTarget(), applyUrl: `${ukgUrl()}&plain=1` })),
+      detect: vi.fn<EngineDeps['detect']>(async () => ({ kind: 'unsupported', detail: 'None.' })),
+    });
+    // Without its sign-in button the page reads as no login wall: detection runs first, then the driver claims it.
+    const run = await cli(deps, ['detect', `${ukgUrl()}&plain=1`]);
+    expect(deps.detect).toHaveBeenCalled();
+    expect(run.stdout + run.stderr).toContain('Detected ukg (its sign-in page)');
+  });
+
+  it('is not taken for the account step when the page shows the application', async () => {
+    const { deps } = fakeDeps({
+      ...realUkg(),
+      resolve: vi.fn<EngineDeps['resolve']>(async () => ({ ...ukgTarget(), applyUrl: `${inject('fixtureOrigin')}/ukg/apply.html` })),
+      detect: vi.fn<EngineDeps['detect']>(async () => ({ kind: 'unsupported', detail: 'None.' })),
+    });
+    const run = await cli(deps, ['detect', `${inject('fixtureOrigin')}/ukg/apply.html`]);
+    // The application form is the generic driver's to fill, not an account step.
+    expect(run.stdout + run.stderr).not.toContain('its sign-in page');
+    expect(run.stdout + run.stderr).toContain('generic driver');
+  });
+});
+
