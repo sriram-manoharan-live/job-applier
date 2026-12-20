@@ -31,9 +31,11 @@ it.each([
 it('[R49] custom Teamtailor domains need a career site marker', async () => {
   const url = 'https://careers.example.org/jobs/42-designer';
   const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response('<body><form></form></body>'))
     .mockResolvedValueOnce(new Response('<body data-controller="other">'))
     .mockResolvedValueOnce(new Response('<body data-controller="careersite--ready">'));
   const client = createHttpClient({ fetch });
+  expect(await resolve(url, client)).toEqual({ kind: 'unsupported' });
   expect(await resolve(url, client)).toEqual({ kind: 'unsupported' });
   expect(await resolve(url, client)).toMatchObject({ ats: 'teamtailor', jobId: '42', applyUrl: url + '/applications/new' });
 });
