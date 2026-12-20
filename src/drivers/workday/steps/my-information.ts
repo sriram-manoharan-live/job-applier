@@ -83,7 +83,7 @@ async function fillField(context: StepContext, field: Field): Promise<FieldStatu
   return { ...status, label };
 }
 
-const isQuestion = (outcome: FieldStatus | PendingQuestion): outcome is PendingQuestion => 'required' in outcome;
+const isQuestion = (outcome: FieldStatus | PendingQuestion): outcome is PendingQuestion => 'type' in outcome;
 
 const selectors: Record<string, Selector> = Object.fromEntries(fields.map((field) => [field.key, byId(field.id)]));
 

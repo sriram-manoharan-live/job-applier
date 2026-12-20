@@ -25,7 +25,7 @@ import {
   acquireApplicationLock, applicationId, ApplicationLockBusy, ApplicationStore, resumePoint,
   type ApplicationState, type ReleaseLock,
 } from '../state/index.ts';
-import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, JobHints, RunContext, RunMode, StepResult, PendingQuestion } from '../types.ts';
+import type { AtsDriver, AtsName, AtsTarget, BlockedReason, FieldStatus, FillSummary, JobHints, RunContext, RunMode, StepResult, PendingQuestion } from '../types.ts';
 import { openChannel, socketPath } from '../submission/channel.ts';
 import { createSubmissionAuthority, expectedCompany, pidAlive, type SubmissionAuthority } from '../submission/gate.ts';
 import type { LiveAnswerer } from '../ai/live.ts';
@@ -476,7 +476,7 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
     if (result.kind === 'blocked') return stopBlocked(current, page, result.reason, result.detail);
     // A walker names pages from their headings, which can hold a profile value: never stored as is.
     current.step = current.app!.redact(result.step);
-    if (result.kind === 'review') return reachReview(current, page);
+    if (result.kind === 'review') return toReview(current, page);
     if (result.kind === 'needs-input') return await answerLive(current, page, result) ?? needsInput(current, page, result);
     await saveStep(current, page, result);
     const challenged = await stopOnChallenge(current, page);
@@ -515,8 +515,12 @@ async function saveStep(current: Run, page: Page, result: Extract<StepResult, { 
   await highlight(current, page, highlighted);
   await screenshot(current, page, step);
   // Only these keys are kept: a driver cannot smuggle a value into state through an extra one.
-  const fields: FieldStatus[] = result.fields.map(({ key, label, status }) =>
-    ({ key: redact(key), step, status, ...(label ? { label: redact(label) } : {}), ...(ai(key, label, status) && { ai: true as const }) }));
+  const fields: FieldStatus[] = result.fields.map(({ key, label, status, required, reason }) => ({
+    key: redact(key), step, status, ...(label ? { label: redact(label) } : {}), ...(typeof required === 'boolean' && { required }),
+    // Only whether an answer was missing is kept: the reason itself stays out of the state.
+    ...(status === 'skipped' && reason === noAnswer && { unanswered: true as const }),
+    ...(ai(key, label, status) && { ai: true as const }),
+  }));
   // The walker's pages go with the step, so a resumed run knows which pages it has walked (R47).
   const walker = result.page ? { walker: { pages: result.page.pages.map(redact) } } : {};
   if (app.state.completedSteps.includes(step)) {
@@ -596,8 +600,9 @@ async function needsInput(
     ...(!app.state.completedSteps.includes(step) && { currentStep: step }),
     pendingQuestions: questions, lastResult: { status: 'needs-input', step },
   });
-  app.logger.warn({ step, status: 'blocked', msg: 'needs input' });
-  return { kind: 'needs-input', step, pendingQuestions: questions };
+  const fillSummary = summarize(app.state.fields, questions.length);
+  app.logger.warn({ step, status: 'blocked', msg: `needs input; ${countsLine(fillSummary)}` });
+  return { kind: 'needs-input', step, pendingQuestions: questions, fillSummary };
 }
 
 /** Screenshots, records and logs a run that cannot go on. */
@@ -626,6 +631,50 @@ async function stopUnsupported(current: Run, page: Page, detail: string): Promis
   return { kind: 'unsupported', step: current.step, message: detail };
 }
 
+/** The reason every driver gives for a field it had no answer for. */
+const noAnswer = 'no answer';
+
+/** A field as the report names it: the page's label, else the driver's key. */
+const nameOf = ({ key, label }: FieldStatus): string => label ?? key;
+
+/** What a run did with the fields, by count; labels of the optional ones left empty, never values (R12). */
+function summarize(fields: readonly FieldStatus[], pending: number): FillSummary {
+  const filled = fields.filter(({ status }) => status === 'filled');
+  const empty = fields.filter(({ status, required }) => status === 'skipped' && required !== true);
+  return {
+    filled: filled.filter(({ ai }) => !ai).length,
+    aiAnswered: filled.filter(({ ai }) => ai).length,
+    pending,
+    leftEmpty: empty.length,
+    leftEmptyLabels: empty.map(nameOf),
+  };
+}
+
+const countsLine = ({ filled, aiAnswered, pending, leftEmpty }: FillSummary): string =>
+  `filled ${filled}, AI-answered ${aiAnswered}, pending ${pending}, left empty (optional) ${leftEmpty}`;
+
+/**
+ * R12: review is never reached with a required field nothing answered. A driver that left a required field
+ * `skipped` for want of an answer gets it asked here, as any other question: answered live first when that is on
+ * (R56), else the run stops for the candidate (exit 10). The question is keyed by the page's label, which is how
+ * every driver looks a saved answer up. A field the driver had an answer for but could not fill (no option fits,
+ * the picker did not commit) is not asked again: a new answer would not change what the profile gives it, so it
+ * stands out at review, as before.
+ */
+async function toReview(current: Run, page: Page): Promise<CommandOutcome> {
+  const app = current.app!;
+  const left = app.state.fields.filter(({ required, unanswered }) => required === true && unanswered === true);
+  const [first] = left;
+  if (first === undefined) return reachReview(current, page);
+  current.step = first.step;
+  app.logger.warn({ step: first.step, status: 'blocked', msg: `${left.length} required field(s) left empty: asking instead of reaching review` });
+  const result: Extract<StepResult, { kind: 'needs-input' }> = {
+    kind: 'needs-input', step: first.step,
+    questions: left.map((field) => ({ key: normalizeQuestionKey(nameOf(field)), label: nameOf(field), type: 'text', required: true })),
+  };
+  return await answerLive(current, page, result) ?? needsInput(current, page, result);
+}
+
 /** R16: a full-page screenshot and a summary of labels and statuses, never values. */
 async function reachReview(current: Run, page: Page): Promise<CommandOutcome> {
   const { options } = current;
@@ -642,13 +691,16 @@ async function reachReview(current: Run, page: Page): Promise<CommandOutcome> {
       session: { ...app.state.session, reviewReachedAt: new Date().toISOString() },
     }),
   });
-  app.logger.info({ step, status: 'done' });
   const summary = app.state.fields.map((field) => `  ${field.label ?? field.key}: ${field.status}${field.ai ? ' (AI answer, not reviewed yet)' : ''}`);
   const unreviewed = app.state.fields.filter(({ ai }) => ai).length;
+  const fillSummary = summarize(app.state.fields, 0);
+  app.logger.info({ step, status: 'done', msg: countsLine(fillSummary) });
   return {
-    kind: 'review', step,
+    kind: 'review', step, fillSummary,
     message: [
-      'Ready for review. Fields:', ...summary,
+      `Ready for review: ${countsLine(fillSummary)}.`,
+      ...(fillSummary.leftEmpty ? [`Left empty (optional): ${fillSummary.leftEmptyLabels.join('; ')}`] : []),
+      'Fields:', ...summary,
       ...(unreviewed ? [`${unreviewed} field(s) hold AI answers you have not reviewed: they are outlined in the screenshots, and a real submit waits until you accept or edit them.`] : []),
     ].join('\n'),
   };
@@ -660,7 +712,7 @@ async function reachReview(current: Run, page: Page): Promise<CommandOutcome> {
  */
 async function failed(current: Run, page: Page, error: unknown): Promise<CommandOutcome> {
   const { app, step } = current;
-  if (error instanceof GuardStop && error.actionClass === 'submit') return reachReview(current, page);
+  if (error instanceof GuardStop && error.actionClass === 'submit') return toReview(current, page);
   const message = messageOf(error);
   app?.logger.error({ step, status: 'failed', msg: message });
   // Recording the failure is best effort: the original error is the one to report.

@@ -145,7 +145,7 @@ export async function conservativeFill(
     const control = root.locator(`[${fieldAttribute}="${field.index}"]`);
     const widget = field.kind === 'custom' || field.kind === 'checkboxes' ? await widgetFor(root, field, options.widgets ?? []) : undefined;
     const plan = planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget });
-    const label = field.label ? { label: field.label } : {};
+    const label = { ...(field.label && { label: field.label }), required: field.required && field.kind !== 'file' };
     if (plan.kind === 'fill') statuses.push({ ...await fillField(ctx, control, field, plan.value, widget), ...label });
     else if (plan.kind === 'ask') questions.push(plan.question);
     else {

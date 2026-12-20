@@ -194,6 +194,7 @@ function resultFor(outcome: CommandOutcome, mode: CommandContext['mode']): CliRe
     screenshotDir: outcome.screenshotDir ?? null,
   };
   if (outcome.pendingQuestions !== undefined) result.pendingQuestions = outcome.pendingQuestions;
+  if (outcome.fillSummary !== undefined) result.fillSummary = outcome.fillSummary;
   if (outcome.blocked !== undefined) result.blocked = outcome.blocked;
   if (outcome.assist !== undefined) result.assist = outcome.assist;
   if (outcome.applications !== undefined) result.applications = outcome.applications;

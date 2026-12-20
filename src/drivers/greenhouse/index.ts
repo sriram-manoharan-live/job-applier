@@ -26,7 +26,7 @@ async function fillAll(
   for (const block of blocks) {
     const filled = await fillBlock(fillContext, block, ctx.profile as Profile);
     if ('pending' in filled) pending.push(filled.pending);
-    else fields.push(filled.status);
+    else fields.push({ ...filled.status, required: block.required && block.control !== 'file' });
   }
   return fields;
 }

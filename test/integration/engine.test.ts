@@ -89,6 +89,7 @@ describe('apply with a fake driver', () => {
     expect(run.code).toBe(0);
     expect(run.result).toEqual({
       appId, status: 'review', mode: 'dry-run', step: 'review', exitCode: 0, screenshotDir: appFile('screenshots'),
+      fillSummary: { filled: 2, aiAnswered: 0, pending: 0, leftEmpty: 1, leftEmptyLabels: ['summary'] },
     });
     expect(await screenshots()).toEqual(['01-contact.png', '02-details.png', '03-review.png']);
     const stored = await state();
@@ -97,7 +98,11 @@ describe('apply with a fake driver', () => {
       session: { pid: process.pid },
     });
     expect((stored['session'] as { reviewReachedAt: string }).reviewReachedAt).toMatch(/^\d{4}-/);
-    expect(run.stderr).toBe('Ready for review. Fields:\n  Full name: filled\n  Country: filled\n  summary: skipped\n');
+    expect(run.stderr).toBe([
+      'Ready for review: filled 2, AI-answered 0, pending 0, left empty (optional) 1.',
+      'Left empty (optional): summary',
+      'Fields:', '  Full name: filled', '  Country: filled', '  summary: skipped', '',
+    ].join('\n'));
     for (const step of ['start', 'contact', 'details', 'review']) expect(await log()).toContain(`"step":"${step}"`);
     expect(release).toHaveBeenCalledOnce();
     expect(deps.acquireLock).toHaveBeenCalledWith('127.0.0.1', 'dry-run');
@@ -160,6 +165,7 @@ describe('apply with a fake driver', () => {
       pendingQuestions: [{
         key: 'notice period', label: 'Notice period', type: 'select', options: ['Two weeks', 'One month'], required: true,
       }],
+      fillSummary: { filled: 1, aiAnswered: 0, pending: 1, leftEmpty: 0, leftEmptyLabels: [] },
     }],
     ['error', 1, { status: 'error', step: 'contact' }],
     ['unfinished', 1, { status: 'error', step: 'contact' }],

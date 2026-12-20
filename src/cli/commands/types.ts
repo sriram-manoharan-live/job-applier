@@ -3,7 +3,7 @@ import type { LoadedProfile, ProfileSource, RoleSummary } from '../../profile/in
 import type { ProfileCheck } from '../../profile/check.ts';
 import type { InboxItem, SyncReport } from '../../monitor/index.ts';
 import type { TrackerEntry } from '../../tracker/index.ts';
-import type { AtsName, BlockedReason, FieldStatus, Outcome, PendingQuestion, RunMode } from '../../types.ts';
+import type { AtsName, BlockedReason, FieldStatus, FillSummary, Outcome, PendingQuestion, RunMode } from '../../types.ts';
 
 export interface CommandContext {
   command: string;
@@ -97,6 +97,8 @@ export interface CommandOutcome {
   appId?: string;
   step: string;
   pendingQuestions?: PendingQuestion[];
+  /** A run's report: filled, AI-answered, pending and left-empty counts (R12). */
+  fillSummary?: FillSummary;
   blocked?: { reason: BlockedReason; detail: string };
   /** R52: the posting is applied to inside a job board; assisted mode can help the candidate do it themselves. */
   assist?: AssistOffer;

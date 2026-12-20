@@ -59,7 +59,7 @@ async function fillAll(ctx: RunContext, planned: Planned[]): Promise<FieldStatus
       ? skipped(fill, field.key, 'no answer')
       : await fillField(fill, field, answer, settings);
     if (status.status === 'skipped' && saved !== undefined) status = await fillField(fill, field, saved);
-    statuses.push({ ...status, label: field.label });
+    statuses.push({ ...status, label: field.label, required: field.required && field.kind !== 'file' });
   }
   return statuses;
 }
