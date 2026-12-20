@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Example Engineer @ Fixture Co (Ashby application fixture, sentence-style questions)</title>
+  <style>
+    [class*=" _required"]::after { content: " *"; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <!-- SRI-128: custom questions worded as sentences, as on the live posting that went to review with only
+       resume, name and email filled. Required titles carry a CSS-module class, as the live page's do.
+       All values are synthetic. -->
+  <div id="root"></div>
+  <script>
+    window.__requiredClass = '_required_101oc_91';
+    window.__appData = {
+      organization: { name: 'Fixture Co' },
+      posting: { id: '00000000-0000-4000-8000-000000000002', title: 'Example Engineer' },
+      form: {
+        fields: [
+          { path: '_systemfield_name', title: 'Name', type: 'String', required: true },
+          { path: '_systemfield_email', title: 'Email', type: 'Email', required: true },
+          { path: '_systemfield_resume', title: 'Resume', type: 'File', required: true },
+          { path: '_systemfield_location', title: 'Where are you currently located?', type: 'Location', required: false },
+          { path: 'phone', title: 'Please provide your phone number', type: 'Phone', required: true },
+          { path: 'linkedin', title: 'Please provide your LinkedIn profile', type: 'String', required: true },
+          { path: 'authorized', title: 'Are you legally authorized to work in the U.S.?', type: 'Boolean', required: true },
+          { path: 'sponsorship', title: 'Will you now or in the future require visa sponsorship to work in the United States?', type: 'ValueSelect', required: true, options: ['Yes, I will require sponsorship', 'No, I will not require sponsorship'] },
+          { path: 'commute', title: 'This role requires being in the office 3-4 days a week. Are you able to commute to this location?', type: 'ValueSelect', required: true, options: ['Yes', 'No'] },
+          { path: 'github', title: 'What is your GitHub? (optional)', type: 'String', required: false },
+        ],
+        eeo: [],
+      },
+    };
+  </script>
+  <script src="shims/app.js"></script>
+</body>
+</html>

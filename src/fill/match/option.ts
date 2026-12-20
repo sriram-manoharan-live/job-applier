@@ -37,5 +37,14 @@ export function matchOption(
   // In a domain, a code that is also a word (NO) can't settle between "No" and "Norway": keep both.
   const isWordToo = holding.some((c) => !kinds.includes(c.kind) && (c.kind === 'boolean' || c.kind === 'gender'));
   const exact = pick((k) => k === key || (isWordToo && folded(k)));
-  return exact.kind === 'none' ? pick(folded) : exact;
+  if (exact.kind !== 'none') return exact;
+  const byClass = pick(folded);
+  if (byClass.kind !== 'none' || domain || !classes.some((c) => c.kind === 'boolean')) return byClass;
+  // Sentence-style yes/no options ("Yes, I am authorized to work…", "No, I will not require sponsorship") lead
+  // with their answer: the one option that opens with the answer's own word is it.
+  // Only the words themselves: "N/A" does not open with "no".
+  return pick((k) => {
+    const first = k.split(' ')[0]!;
+    return (first === 'yes' || first === 'no') && folded(first);
+  });
 }

@@ -134,7 +134,11 @@ const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/
  * and any value by what the option begins with. One hit or none: a choice is never guessed.
  */
 export function chooseOption(value: string, options: readonly string[]): string {
-  if (matchOption(value, options).kind !== 'none') return value;
+  const direct = matchOption(value, options);
+  // A sentence-style option that opens with the answer ("Yes, I have …") is named by its own text; any other match
+  // keeps the value, which the fill matches the same way.
+  if (direct.kind === 'option' && normalize(direct.option).toLowerCase().startsWith(`${value.trim().toLowerCase()},`)) return direct.option;
+  if (direct.kind !== 'none') return value;
   const only = (accept: (option: string) => boolean): string | undefined => {
     const hits = options.filter(accept);
     return hits.length === 1 ? hits[0] : undefined;
@@ -241,7 +245,7 @@ export async function fillOne(context: StepContext, spec: FieldSpec): Promise<Fi
   return { ...status, label };
 }
 
-const isQuestion = (outcome: FieldStatus | PendingQuestion): outcome is PendingQuestion => 'required' in outcome;
+const isQuestion = (outcome: FieldStatus | PendingQuestion): outcome is PendingQuestion => 'type' in outcome;
 
 const settle = (
   outcomes: readonly (FieldStatus | PendingQuestion)[],

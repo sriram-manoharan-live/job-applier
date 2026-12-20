@@ -1,4 +1,4 @@
-import type { BlockedReason, ExitCode, Outcome, PendingQuestion, RunMode } from '../types.ts';
+import type { BlockedReason, ExitCode, FillSummary, Outcome, PendingQuestion, RunMode } from '../types.ts';
 import type { ProfileCheck } from '../profile/check.ts';
 import type { ApplicationDetail, ApplicationReport, ApplicationSummary, DraftSummary, ImportSummary } from './commands/types.ts';
 import type { TrackerEntry } from '../tracker/index.ts';
@@ -13,6 +13,8 @@ export interface CliResult {
   step: string;
   exitCode: ExitCode;
   pendingQuestions?: PendingQuestion[];
+  /** A run's report: filled, AI-answered, pending and left-empty counts, with labels only (R12). */
+  fillSummary?: FillSummary;
   blocked?: { reason: BlockedReason; detail: string };
   /** R52: assisted mode is available (blocked) or was started (step `assisted`) for this job board posting. */
   assist?: AssistOffer;
