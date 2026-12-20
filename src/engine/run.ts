@@ -409,10 +409,29 @@ function isOtherPosting(address: string, target: AtsTarget): boolean {
 async function visit(current: Run, page: Page): Promise<CommandOutcome> {
   const { deps, target, options } = current;
   current.step = 'open';
-  const challenged = await stopOnChallenge(current, page, await page.goto(target.applyUrl));
-  if (challenged) return challenged;
+  const response = await page.goto(target.applyUrl);
+  // R20: an account-based ATS (UKG) can open on its own sign-in page. That is the driver's account step, not a login
+  // wall to stop at nor a posting to detect. Only the target's own driver can say so, and it is loaded only then: when
+  // the page reads as a login wall, or detection finds no known ATS.
+  const ownWall = async (): Promise<AtsDriver | undefined> => {
+    if (target.ats === 'generic') return undefined;
+    const own = await deps.loadDriver(target.ats);
+    return own?.accountWall && await own.accountWall(page, target) ? own : undefined;
+  };
+  const accountStart = (own: AtsDriver): Promise<CommandOutcome> | CommandOutcome => options.until === 'detect'
+    ? { kind: 'review', step: 'detect', message: `Detected ${target.ats} (its sign-in page)` }
+    : fill(current, page, own);
+  const challenge = await detectChallenge(page, response);
+  if (challenge) {
+    const own = challenge === 'login-required' ? await ownWall() : undefined;
+    return own ? accountStart(own) : stopBlocked(current, page, challenge, 'The site asked for something only you can do.');
+  }
   current.step = 'detect';
   const found = await deps.detect(page, { expected: target });
+  if (found.kind !== 'detected') {
+    const own = await ownWall();
+    if (own) return accountStart(own);
+  }
   // No known ATS, but maybe an application form: the conservative generic driver (R48). A mismatch is a contradiction, not an unknown portal.
   if (found.kind === 'unsupported') return generic(current, page, found.detail);
   if (found.kind !== 'detected') return stopUnsupported(current, page, found.detail);
@@ -480,7 +499,7 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
     if (result.kind === 'review') return toReview(current, page);
     if (result.kind === 'needs-input') return await answerLive(current, page, result) ?? needsInput(current, page, result);
     await saveStep(current, page, result);
-    const challenged = await stopOnChallenge(current, page);
+    const challenged = await stopOnChallenge(current, page, undefined, driver);
     if (challenged) return challenged;
   }
   throw new Error('The driver stopped before reaching review');
@@ -622,8 +641,10 @@ async function stopBlocked(current: Run, page: Page, reason: BlockedReason, deta
   return blocked(current.step, reason, detail);
 }
 
-async function stopOnChallenge(current: Run, page: Page, response?: Response | null): Promise<CommandOutcome | undefined> {
+async function stopOnChallenge(current: Run, page: Page, response?: Response | null, driver?: AtsDriver): Promise<CommandOutcome | undefined> {
   const challenge = await detectChallenge(page, response);
+  // R20: a sign-in form that is the driver's own account step is the driver's to finish (or stop at), not a wall.
+  if (challenge === 'login-required' && driver?.accountWall && await driver.accountWall(page, current.target)) return undefined;
   return challenge && stopBlocked(current, page, challenge, 'The site asked for something only you can do.');
 }
 

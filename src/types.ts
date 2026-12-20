@@ -7,15 +7,15 @@ import type { EmailCodeResult } from './email/index.ts';
 import type { TenantKeychain } from './secrets/index.ts';
 
 /** The ATSes with markers of their own. */
-export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite' | 'lever' | 'smartrecruiters' | 'icims';
+export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite' | 'lever' | 'smartrecruiters' | 'icims' | 'ukg' | 'adp' | 'paylocity' | 'dayforce';
 /** `generic` is the conservative driver for a portal no driver recognises (R48): it is never detected. */
 export type AtsName = DetectableAts | 'generic';
 
 export interface AtsTarget {
   ats: AtsName;
-  /** Workday tenant, or Jobvite careersite. */
+  /** Workday tenant, Jobvite careersite, UKG or Dayforce tenant, or ADP client id (`cid`). */
   tenant?: string;
-  /** Greenhouse board token or Ashby org. */
+  /** Greenhouse board token, Ashby org, UKG job board or Dayforce career site. */
   boardToken?: string;
   jobId: string;
   applyUrl: string;
@@ -207,6 +207,12 @@ export interface AtsDriver {
    * only by the submission gate; `steps` must never submit. Without it, the candidate submits in the window.
    */
   submitApplication?(ctx: SubmitContext): Promise<SubmitResult>;
+  /**
+   * Whether the page is this ATS's own account wall: its sign-in host, or its sign-in step on its own host
+   * or the target's. The engine then hands the page to the driver as it is (R20): a sign-in page is not a
+   * posting, so detection would not know it, and the generic login check would end the run as login-required.
+   */
+  accountWall?(page: Page, target: AtsTarget): Promise<boolean>;
 }
 
 export type Outcome = 'review' | 'needs-input' | 'blocked' | 'unsupported' | 'error';

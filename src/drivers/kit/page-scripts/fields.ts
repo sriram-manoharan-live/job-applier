@@ -41,6 +41,7 @@ export function readFields(root: Page | Frame, labelFrom?: LabelFrom): Promise<F
       options?: ArrayLike<Node & { value: string }>;
       getAttribute(name: string): string | null;
       setAttribute(name: string, value: string): void;
+      removeAttribute(name: string): void;
       hasAttribute(name: string): boolean;
       closest(selector: string): Node | null;
       querySelector(selector: string): Node | null;
@@ -84,6 +85,8 @@ export function readFields(root: Page | Frame, labelFrom?: LabelFrom): Promise<F
     // A portal whose questions name their controls by a sibling element, not a <label> (`from`).
     const nearbyLabel = (node: Node) => from ? squash(node.closest(from.container)?.querySelector(from.label)?.textContent) : '';
 
+    // Numbers from an earlier read (a step now hidden) would make two controls answer to one field.
+    for (const node of all(`[${attribute}]`)) node.removeAttribute(attribute);
     const fields: { index: number; label: string; kind: string; required: boolean; automationId?: string; options?: string[] }[] = [];
     const groups = new Map<string, number>();
     const skipTypes = ['hidden', 'submit', 'button', 'reset', 'image'];

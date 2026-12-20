@@ -22,7 +22,8 @@ import { specField, type AtsSpec } from './spec.ts';
 /** A driver's code for one custom widget: the controls inside `selector` are filled by `fill`. */
 export interface WidgetHook {
   selector: string;
-  fill(ctx: FillContext, control: Locator, value: string | boolean, field: FieldInfo): Promise<FieldStatus>;
+  /** `key`: the field's state key, which the status the hook returns is to carry. */
+  fill(ctx: FillContext, control: Locator, value: string | boolean, field: FieldInfo, key: string): Promise<FieldStatus>;
 }
 
 export interface KitFillOptions {
@@ -30,7 +31,10 @@ export interface KitFillOptions {
   labelFrom?: LabelFrom;
   accountWall?: readonly string[];
   widgets?: readonly WidgetHook[];
+  /** Fields only the candidate fills (an e-signature, a consent): never touched (R49). */
   candidateOnly?: AtsSpec['candidateOnly'];
+  /** The ATS's own account step, for a wall met mid-flow; without it a wall stops the run. */
+  account?: () => Promise<PageFill>;
   timeoutMs?: number;
   /** A driver's own plan for a field the kit would otherwise guess at (a consent box); undefined leaves it to the kit. */
   override?: (field: FieldInfo) => FieldPlan | undefined;
@@ -56,9 +60,9 @@ function usable(value: unknown): Found {
 }
 
 /** What the profile says for a field: the spec's mapping, the answer saved for this label, or one exact match. */
-function valueOf(field: FieldInfo, profile: Profile, fields: AtsSpec['fields'], tables?: MatchTables): Found {
-  const mapped = specField({ fields }, field);
-  if (mapped) {
+function valueOf(field: FieldInfo, profile: Profile, fields: AtsSpec['fields'], tables?: MatchTables, selected?: string): Found {
+  const mapped = selected ?? specField({ fields }, field);
+  if (mapped && field.kind !== 'file') {
     // A mapped path the profile leaves empty (no employer yet) is no answer, except the one the candidate saved for this label.
     const found = usable(getProfileValue(profile, mapped));
     return found.kind === 'value' ? found : usable(profile.answers[normalizeQuestionKey(field.label)]);
@@ -66,8 +70,9 @@ function valueOf(field: FieldInfo, profile: Profile, fields: AtsSpec['fields'], 
   const key = normalizeQuestionKey(field.label);
   if (field.kind === 'file') {
     const file = (profile as Profile & { resumePath?: string }).resumePath ?? (profile.resume && path.resolve(profile.resume));
-    return resumeLabel.test(key) && file ? { kind: 'value', value: file } : { kind: 'none' };
+    return (mapped === 'resume' || resumeLabel.test(key)) && file ? { kind: 'value', value: file } : { kind: 'none' };
   }
+  if (mapped) return usable(getProfileValue(profile, mapped));
   const saved = usable(profile.answers[key]);
   if (saved.kind === 'value') return saved;
   const match = matchQuestion(field.label, profile, tables);
@@ -87,18 +92,22 @@ const questionTypes: Record<FieldInfo['kind'], PendingQuestion['type']> = {
  */
 export function planField(
   field: FieldInfo, profile: Profile,
-  { fields, duplicate = false, widget = false, tables }: { fields?: AtsSpec['fields']; duplicate?: boolean; widget?: boolean; tables?: MatchTables } = {},
+  { fields, duplicate = false, widget = false, tables, selected }:
+  { fields?: AtsSpec['fields']; duplicate?: boolean; widget?: boolean; tables?: MatchTables; selected?: string } = {},
 ): FieldPlan {
   const unsure = (reason: string): FieldPlan => field.required ? { kind: 'stop', reason: `${reason}: fill it yourself` } : { kind: 'blank', reason };
   if (field.kind === 'password') return unsure('password field');
-  if (!field.label) return unsure('no label');
-  if (duplicate) return unsure('label used by more than one field');
+  // A field the spec maps (by id or selector) needs no label of its own.
+  const mapped = selected !== undefined || (field.automationId !== undefined && fields?.automationIds?.[field.automationId] !== undefined);
+  if (!field.label && !mapped) return unsure('no label');
+  if (duplicate && !mapped) return unsure('label used by more than one field');
   if ((field.kind === 'custom' || field.kind === 'checkboxes') && !widget) return unsure('custom control');
-  const found = valueOf(field, profile, fields, tables);
+  const found = valueOf(field, profile, fields, tables, selected);
   if (found.kind === 'ambiguous') return unsure('more than one profile value fits');
   if (found.kind === 'none') {
     if (!field.required) return { kind: 'blank', reason: 'no answer' };
-    const { label, options } = field;
+    const { options } = field;
+    const label = field.label || field.automationId!;
     return { kind: 'ask', question: { key: label, label, type: questionTypes[field.kind], required: true, ...(options?.length && { options }) } };
   }
   // A lone checkbox is ticked or cleared only for a yes or no.
@@ -106,12 +115,13 @@ export function planField(
   return { kind: 'fill', value: found.value };
 }
 
-/** The hook whose selector holds the field's control (the control itself, or one inside it). */
+/** Whether `selector` holds the field's control (the control itself, or one inside it). */
+const holds = async (root: Page | Frame, selector: string, field: FieldInfo): Promise<boolean> =>
+  await root.locator(`:is(${selector}, ${selector} *)[${fieldAttribute}="${field.index}"]`).count() > 0;
+
+/** The hook whose selector holds the field's control. */
 async function widgetFor(root: Page | Frame, field: FieldInfo, widgets: readonly WidgetHook[]): Promise<WidgetHook | undefined> {
-  const own = `[${fieldAttribute}="${field.index}"]`;
-  for (const hook of widgets) {
-    if (await root.locator(`:is(${hook.selector}, ${hook.selector} *)${own}`).count() > 0) return hook;
-  }
+  for (const hook of widgets) if (await holds(root, hook.selector, field)) return hook;
   return undefined;
 }
 
@@ -119,16 +129,20 @@ async function widgetFor(root: Page | Frame, field: FieldInfo, widgets: readonly
 async function candidateOnly(root: Page | Frame, field: FieldInfo, rule: KitFillOptions['candidateOnly']): Promise<boolean> {
   if (!rule) return false;
   if (rule.labels?.test(field.label)) return true;
-  const own = `[${fieldAttribute}="${field.index}"]`;
-  for (const selector of rule.selectors ?? []) {
-    if (await root.locator(`:is(${selector}, ${selector} *)${own}`).count() > 0) return true;
-  }
+  for (const selector of rule.selectors ?? []) if (await holds(root, selector, field)) return true;
   return false;
 }
 
-async function fillField(ctx: FillContext, control: Locator, field: FieldInfo, value: string | boolean, widget?: WidgetHook): Promise<FieldStatus> {
-  const key = normalizeQuestionKey(field.label);
-  if (widget) return await widget.fill(ctx, control, value, field);
+/** The profile path a spec's selector map gives the field's control. */
+async function selectedPath(root: Page | Frame, field: FieldInfo, selectors: Readonly<Record<string, string>>): Promise<string | undefined> {
+  for (const [selector, path] of Object.entries(selectors)) if (await holds(root, selector, field)) return path;
+  return undefined;
+}
+
+export const candidateOnlyReason = 'only you can sign or agree to this: do it yourself';
+
+async function fillField(ctx: FillContext, control: Locator, field: FieldInfo, key: string, value: string | boolean, widget?: WidgetHook): Promise<FieldStatus> {
+  if (widget) return await widget.fill(ctx, control, value, field, key);
   switch (field.kind) {
     case 'select': return await fillSelect(ctx, { key, select: control, value });
     case 'radio': return await fillRadio(ctx, { key, radios: control, value });
@@ -150,6 +164,7 @@ export async function conservativeFill(
   root: Page | Frame, guard: FillContext['guard'], profile: Profile, step: string, options: KitFillOptions = {},
 ): Promise<PageFill> {
   if (await wallSignals(root, options.accountWall ?? [])) {
+    if (options.account) return await options.account();
     return { kind: 'stop', steps: [], result: { kind: 'blocked', reason: 'account-required', detail: accountWallDetail } };
   }
   const ctx: FillContext = { guard, step, ...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }) };
@@ -160,19 +175,22 @@ export async function conservativeFill(
   const questions: PendingQuestion[] = [];
   let stopped = false;
   for (const field of fields) {
-    const key = field.label ? normalizeQuestionKey(field.label) : `field-${field.index + 1}`;
+    const key = field.label ? normalizeQuestionKey(field.label) : field.automationId ?? `field-${field.index + 1}`;
     const control = root.locator(`[${fieldAttribute}="${field.index}"]`);
-    const widget = field.kind === 'custom' || field.kind === 'checkboxes' ? await widgetFor(root, field, options.widgets ?? []) : undefined;
-    const plan = options.override?.(field) ??
-      planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget });
     const label = { ...(field.label && { label: field.label }), required: field.required && field.kind !== 'file' };
     if (await candidateOnly(root, field, options.candidateOnly)) {
-      // Signed or agreed to by the candidate in the window, never by the run (R49).
-      stopped ||= field.required;
-      statuses.push({ key, step, status: field.required ? 'mismatch' : 'skipped', reason: 'only you can sign or agree to this: do it yourself', ...label });
+      // Signed or agreed to by the candidate in the window, never by the run (R49). A required one stops the walk at
+      // review; so does any one a spec lists `always`, since pages mark a consent required only in ways no field reads.
+      const stop = field.required || !!options.candidateOnly?.always;
+      stopped ||= stop;
+      statuses.push({ key, step, status: stop ? 'mismatch' : 'skipped', reason: candidateOnlyReason, ...label });
       continue;
     }
-    if (plan.kind === 'fill') statuses.push({ ...await fillField(ctx, control, field, plan.value, widget), ...label });
+    const widget = field.kind === 'custom' || field.kind === 'checkboxes' ? await widgetFor(root, field, options.widgets ?? []) : undefined;
+    const selected = await selectedPath(root, field, options.fields?.selectors ?? {});
+    const plan = options.override?.(field) ??
+      planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget, ...(selected && { selected }) });
+    if (plan.kind === 'fill') statuses.push({ ...await fillField(ctx, control, field, key, plan.value, widget), ...label });
     else if (plan.kind === 'ask') questions.push(plan.question);
     else {
       stopped ||= plan.kind === 'stop';
