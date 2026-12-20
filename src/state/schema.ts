@@ -30,6 +30,8 @@ const field = z.object({
   step: text,
   label: text.optional(),
   status: z.enum(['filled', 'mismatch', 'skipped']),
+  required: z.boolean().optional(),
+  unanswered: z.literal(true).optional(),
   ai: z.literal(true).optional(),
 }) satisfies z.ZodType<FieldStatus>;
 const question = z.object({

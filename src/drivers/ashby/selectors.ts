@@ -5,8 +5,14 @@ export const selectors = {
   /** The entry of one question; the first visible one is the driver's render signal. */
   entry: '.ashby-application-form-field-entry',
   title: '.ashby-application-form-question-title',
-  /** The title of a required question carries this class. */
-  requiredTitle: '.ashby-application-form-question-title._required',
+  /**
+   * The title of a required question carries a `_required` class. The live page's classes are CSS-module names
+   * (`_required_<hash>`), the fixture's the bare word: any class starting with it counts (the title's own class
+   * comes first, so such a class always follows a space).
+   */
+  requiredTitle: '.ashby-application-form-question-title[class*=" _required"]',
+  /** A control that says it is required itself, whatever its title shows. */
+  requiredControl: '[required], [aria-required="true"]',
   /** The yes/no pair: two buttons, the chosen one has `aria-pressed="true"`. */
   yesNo,
   yesNoButton: `${yesNo} button`,

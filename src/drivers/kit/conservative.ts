@@ -177,7 +177,7 @@ export async function conservativeFill(
   for (const field of fields) {
     const key = field.label ? normalizeQuestionKey(field.label) : field.automationId ?? `field-${field.index + 1}`;
     const control = root.locator(`[${fieldAttribute}="${field.index}"]`);
-    const label = field.label ? { label: field.label } : {};
+    const label = { ...(field.label && { label: field.label }), required: field.required && field.kind !== 'file' };
     if (await candidateOnly(root, field, options.candidateOnly)) {
       // Signed or agreed to by the candidate in the window, never by the run (R49). A required one stops the walk at
       // review; so does any one a spec lists `always`, since pages mark a consent required only in ways no field reads.

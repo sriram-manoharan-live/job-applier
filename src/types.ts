@@ -52,10 +52,31 @@ export interface FieldStatus {
   /** The page's own label for the field, for the review summary. Never a value. */
   label?: string;
   status: 'filled' | 'mismatch' | 'skipped';
+  /**
+   * Whether the page marks the field required, when the driver can tell. A required field must never be left
+   * `skipped` at review: the engine asks for it (or has it answered live) instead (R12). Uploads are not flagged:
+   * a typed answer cannot attach a file, so a missing one is shown at review.
+   */
+  required?: boolean;
   /** Filled with an AI answer the candidate has not reviewed yet (R56): highlighted in the report. */
   ai?: true;
+  /** Stored by the engine for a field skipped for want of an answer (`reason: 'no answer'`); reasons are not stored. */
+  unanswered?: true;
   /** Why a field was skipped or mismatched. Never contains the field value. */
   reason?: string;
+}
+
+/** What a run did with the form's fields, by count, for its report (R12). Labels only, never values. */
+export interface FillSummary {
+  filled: number;
+  /** Filled with an AI answer the candidate has not reviewed yet (R56). */
+  aiAnswered: number;
+  /** Questions the run stopped to ask the candidate. */
+  pending: number;
+  /** Optional fields nothing in the profile or the saved answers covers. */
+  leftEmpty: number;
+  /** The page's labels of the optional fields left empty. */
+  leftEmptyLabels: string[];
 }
 
 export interface PendingQuestion {

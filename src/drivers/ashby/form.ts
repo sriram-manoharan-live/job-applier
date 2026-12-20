@@ -113,7 +113,7 @@ export async function scan(root: Root, profile: Profile): Promise<Entry[]> {
     if (await title.count() === 0) continue;
     const label = normalize(await title.first().innerText());
     const kind = await kindOf(node);
-    const required = await node.locator(selectors.requiredTitle).count() > 0;
+    const required = await node.locator(selectors.requiredTitle).count() > 0 || await node.locator(selectors.requiredControl).count() > 0;
     const options = await optionsOf(node, kind);
     const answer = await answerFor(label, kind, profile);
     if (required && choiceKinds.has(kind) && answer.value !== undefined && !fitsOptions(kind, options, answer.value)) {

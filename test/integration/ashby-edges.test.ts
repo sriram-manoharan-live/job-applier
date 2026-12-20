@@ -150,8 +150,8 @@ describe('filling the awkward questions', () => {
     const { page, statuses } = await fill(entry('Anything else', '<input>') + entry('Hobbies', '<input>'),
       { answers: { hobbies: ['chess', 'go'] } });
     expect(statuses).toEqual([
-      { key: 'anything else', step: 'application', status: 'skipped', reason: 'no answer', label: 'Anything else' },
-      { key: 'hobbies', step: 'application', status: 'filled', label: 'Hobbies' },
+      { key: 'anything else', step: 'application', status: 'skipped', reason: 'no answer', label: 'Anything else', required: false },
+      { key: 'hobbies', step: 'application', status: 'filled', label: 'Hobbies', required: false },
     ]);
     expect(await page.locator('input').nth(1).inputValue()).toBe('chess, go');
   });
