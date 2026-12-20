@@ -8,6 +8,7 @@ import { commandRegistry } from '../../src/cli/commands/index.ts';
 import { createRunCommand } from '../../src/cli/commands/run.ts';
 import { main } from '../../src/cli/main.ts';
 import { loadDriver } from '../../src/drivers/registry.ts';
+import { fillText } from '../../src/fill/primitives/index.ts';
 import type { EngineDeps, Stage } from '../../src/engine/run.ts';
 import { applicationId, ApplicationLockBusy, ApplicationStore } from '../../src/state/index.ts';
 import { ensureHome } from '../../src/home/layout.ts';
@@ -315,6 +316,29 @@ describe('apply with a fake driver', () => {
     const later = await cli(fakeDeps(using(driver)).deps);
     expect(later.code).toBe(20);
     expect(later.result).toMatchObject({ step: 'contact', blocked: { reason: 'captcha' } });
+  });
+
+  it('marks a field the page keeps rewriting as a mismatch, logging the key and never a value (SRI-124)', async () => {
+    const driver: AtsDriver = {
+      ...fakeDriver('review'),
+      steps: async function* ({ page, guard }) {
+        const status = await fillText({ guard, step: 'contact' }, { key: 'fullName', input: page.locator('#fullName'), value: 'Zebulon Quillfeather' });
+        // From now on the page overwrites the field on every input, the way a stubborn autofill would.
+        await page.locator('#fullName').evaluate((input: { value: string; addEventListener(type: string, listener: () => void): void }) => {
+          input.value = 'Someone Else';
+          input.addEventListener('input', () => { input.value = 'Someone Else'; });
+        });
+        yield { kind: 'filled', step: 'contact', fields: [{ ...status, label: 'Full name' }] };
+        yield done;
+      },
+    };
+    const run = await cli(fakeDeps(using(driver)).deps);
+    expect(run.code).toBe(0);
+    expect(run.stderr).toContain('Full name: mismatch');
+    expect(await state()).toMatchObject({ fields: [{ key: 'fullName', status: 'mismatch' }] });
+    const events = (await log()).split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(events).toContainEqual(expect.objectContaining({ fieldKey: 'fullName', status: 'mismatch', msg: 'changed by the page again after the refill' }));
+    expect(await log() + run.stderr).not.toContain('Someone Else');
   });
 
   it('starts over on a rerun, repeats a step idempotently and continues screenshot numbering', async () => {

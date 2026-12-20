@@ -54,6 +54,8 @@ export interface FieldStatus {
   status: 'filled' | 'mismatch' | 'skipped';
   /** Filled with an AI answer the candidate has not reviewed yet (R56): highlighted in the report. */
   ai?: true;
+  /** SRI-124: the page (browser or ATS autofill) changed it after it was filled; it was filled again from the profile. */
+  corrected?: true;
   /** Why a field was skipped or mismatched. Never contains the field value. */
   reason?: string;
 }

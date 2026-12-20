@@ -86,6 +86,8 @@ describe('the profile editor', () => {
     await page.locator('#field-experience-0-start').fill('2020-01');
     await page.locator('#field-skills').fill('Go\nRust');
     await page.getByRole('button', { name: 'Save profile' }).click();
+    // SRI-124: every change is confirmed before it is written.
+    await page.getByRole('button', { name: 'Save these changes' }).click();
     await page.getByText('Profile saved.').waitFor();
     expect(await onDisk()).toEqual({
       ...syntheticProfile(), pronouns: 'they/them', skills: ['Go', 'Rust'], education: [],
@@ -100,6 +102,8 @@ describe('the profile editor', () => {
     // Removing the row and saving drops it.
     await page.getByRole('button', { name: 'Remove experience' }).click();
     await page.getByRole('button', { name: 'Save profile' }).click();
+    // SRI-124: every change is confirmed before it is written.
+    await page.getByRole('button', { name: 'Save these changes' }).click();
     await page.getByText('Profile saved.').waitFor();
     expect((await onDisk())['experience']).toEqual([]);
     expect(errors).toEqual([]);
@@ -112,6 +116,8 @@ describe('the profile editor', () => {
     await page.locator('#field-contact-email').fill('not-an-email-SECRET');
     await page.locator('#field-person-lastName').fill('');
     await page.getByRole('button', { name: 'Save profile' }).click();
+    // SRI-124: every change is confirmed before it is written.
+    await page.getByRole('button', { name: 'Save these changes' }).click();
     const alert = page.locator('#profile-errors');
     await alert.getByText('contact.email: expected an email address').waitFor();
     await alert.getByText('person.lastName: required').waitFor();
@@ -125,9 +131,76 @@ describe('the profile editor', () => {
     await page.locator('#field-contact-email').fill('taylor@example.org');
     await page.locator('#field-person-lastName').fill('Example');
     await page.getByRole('button', { name: 'Save profile' }).click();
+    // SRI-124: every change is confirmed before it is written.
+    await page.getByRole('button', { name: 'Save these changes' }).click();
     await page.getByText('Profile saved.').waitFor();
     expect(await page.locator('.field-error').count()).toBe(0);
     expect((await onDisk())['contact']['email']).toBe('taylor@example.org');
+  });
+
+  it('lists every change before saving, so a value changed behind the candidate (autofill) is caught (SRI-124)', async () => {
+    const { page, errors } = await openPortal();
+    await openProfile(page);
+    await expect.poll(() => page.locator('#field-contact-email').inputValue()).toBe('taylor@example.com');
+    // What browser autofill does: a script writes the field; the candidate only changes the pronouns.
+    await page.locator('#field-contact-email').evaluate((input: { value: string }) => { input.value = 'autofilled@example.net'; });
+    await page.locator('#field-pronouns').fill('they/them');
+    await page.locator('#field-description').fill('A summary long enough that only its two ends are shown in the list');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    const dialog = page.locator('#profile-confirm');
+    await dialog.waitFor();
+    expect(await dialog.locator('li').allTextContents()).toEqual([
+      'Pronouns (pronouns): (empty) -> they/them',
+      'Summary (description): (empty) -> A summary long e…the list (66 characters)',
+      'Email (contact.email): taylor@example.com -> autofilled@example.net',
+    ]);
+    // Cancel writes nothing.
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => page.locator('#profile-status').textContent()).toBe('Not saved. Nothing was written.');
+    expect(await dialog.isVisible()).toBe(false);
+    expect(await onDisk()).toEqual(syntheticProfile());
+    // Escape is a cancel too.
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await dialog.waitFor();
+    await page.keyboard.press('Escape');
+    await expect.poll(() => dialog.isVisible()).toBe(false);
+    expect(await onDisk()).toEqual(syntheticProfile());
+    // The candidate puts the email back; only their own change is listed and saved.
+    await page.locator('#field-contact-email').fill('taylor@example.com');
+    await page.locator('#field-description').fill('');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    expect(await dialog.locator('li').allTextContents()).toEqual(['Pronouns (pronouns): (empty) -> they/them']);
+    await page.getByRole('button', { name: 'Save these changes' }).click();
+    await page.getByText('Profile saved.').waitFor();
+    expect(await onDisk()).toEqual({ ...syntheticProfile(), pronouns: 'they/them', experience: [], education: [], skills: [] });
+    // With nothing changed there is nothing to confirm or write.
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect.poll(() => page.locator('#profile-status').textContent()).toBe('Nothing changed: there is nothing to save.');
+    expect(await dialog.isVisible()).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  it('gives the browser no autofill hook on the Profile, Answers and Apply pages (SRI-124)', async () => {
+    const { page } = await openPortal();
+    const controls = (section: string) => page.locator(`${section} :is(form, input, textarea, select)`).evaluateAll((nodes) =>
+      nodes.map((node) => ({ tag: node.tagName, autocomplete: node.getAttribute('autocomplete'), name: node.getAttribute('name') })));
+    await openProfile(page);
+    const profile = await controls('#view-profile');
+    expect(profile.length).toBeGreaterThan(20);
+    for (const control of profile) expect(control).toMatchObject({ autocomplete: 'off' });
+    expect(profile.filter(({ name }) => name !== null)).toEqual([]);
+    expect(await page.locator('#field-contact-email').getAttribute('type')).toBe('text');
+    expect(await page.locator('#field-contact-email').getAttribute('inputmode')).toBe('email');
+    expect(await page.locator('#field-contact-email').getAttribute('data-path')).toBe('contact.email');
+    await page.getByRole('link', { name: 'Answers' }).click();
+    await page.locator('#answers-search').waitFor();
+    await page.getByRole('link', { name: 'Apply' }).click();
+    await page.locator('#apply-url').waitFor();
+    for (const section of ['#view-answers', '#view-apply', '#controls']) {
+      const found = await controls(section);
+      expect(found.length).toBeGreaterThan(0);
+      for (const control of found) expect(control, `${section} ${control.tag}`).toMatchObject({ autocomplete: 'off' });
+    }
   });
 
   it('marks the form row a server error belongs to when an earlier row was removed', async () => {
@@ -138,6 +211,8 @@ describe('the profile editor', () => {
     await page.locator('#field-experience-1-title').fill('Lead');
     await page.locator('#field-experience-1-start').fill('2021');
     await page.getByRole('button', { name: 'Save profile' }).click();
+    // SRI-124: every change is confirmed before it is written.
+    await page.getByRole('button', { name: 'Save these changes' }).click();
     // Row 0 is blank and left out, so the server's experience[0] is the form's row 1.
     await page.locator('#profile-errors').getByText('experience[0].company: required').waitFor();
     expect(await page.locator('#field-experience-1-company').getAttribute('aria-invalid')).toBe('true');
@@ -158,6 +233,8 @@ describe('the profile editor', () => {
     expect(await banner.textContent()).toBe('DRY-RUN: nothing will be submitted.');
     expect(await onDisk()).toEqual(stored);
     await page.getByRole('button', { name: 'Save profile' }).click();
+    // SRI-124: every change is confirmed before it is written.
+    await page.getByRole('button', { name: 'Save these changes' }).click();
     await page.getByText('Profile saved.').waitFor();
     await expect.poll(() => banner.textContent()).toBe('DRY-RUN: the dummy profile is loaded; nothing will be submitted.');
     // What the form does not show (the résumé path, other countries' work authorization) is kept.

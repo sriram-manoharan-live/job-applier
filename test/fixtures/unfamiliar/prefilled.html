@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Careers at Example Widgets: apply (prefilled fixture, SRI-124)</title>
+  <style>.field { margin: 0.5em 0; }</style>
+</head>
+<body>
+  <main>
+    <h1>Apply: Data Engineer</h1>
+    <!-- The site prefills the email and a referral code; once the phone is typed, "autofill" rewrites the email. -->
+    <form id="apply" onsubmit="return false">
+      <div class="field"><label for="fname">First name *</label> <input id="fname" name="fname" type="text"></div>
+      <div class="field"><label for="lname">Last name *</label> <input id="lname" name="lname" type="text"></div>
+      <div class="field"><label for="mail">Email</label> <input id="mail" name="mail" type="email" value="site-prefill@example.net"></div>
+      <div class="field"><label for="tel">Phone number</label> <input id="tel" name="tel" type="tel"></div>
+      <div class="field"><label for="ref">Referral code</label> <input id="ref" name="ref" type="text" value="SITECODE-1234"></div>
+      <div class="field"><label for="notes">Anything else</label> <textarea id="notes" name="notes"></textarea></div>
+      <input type="hidden" name="token" value="hidden-token">
+      <button type="button" id="send" data-final>Submit application</button>
+    </form>
+  </main>
+  <script src="shims/clicks.js"></script>
+  <script>
+    (() => {
+      let done = false;
+      document.getElementById('tel').addEventListener('change', () => {
+        if (done) return;
+        done = true;
+        const mail = document.getElementById('mail');
+        mail.value = 'autofill@example.net';
+        mail.dispatchEvent(new Event('input', { bubbles: true }));
+        mail.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -518,6 +518,8 @@ describe('portal board', () => {
     await page.getByRole('link', { name: 'Profile' }).click();
     await page.getByRole('button', { name: 'Load dummy profile' }).click();
     await page.getByRole('button', { name: 'Save profile' }).click();
+    // SRI-124: every change is confirmed before it is written.
+    await page.getByRole('button', { name: 'Save these changes' }).click();
     await page.getByText(/Profile saved/).waitFor();
     expect(await page.locator('#dry-run').textContent()).toMatch(/dummy profile is loaded/);
   });

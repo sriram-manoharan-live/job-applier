@@ -31,9 +31,13 @@ export async function loadSession() {
   return session;
 }
 
-/** A new element with text (never HTML) and attributes. */
+/** Controls the portal fills from the profile: the browser's own autofill must never write into them (SRI-124). */
+const NO_AUTOFILL = new Set(['form', 'input', 'textarea', 'select']);
+
+/** A new element with text (never HTML) and attributes. Forms and controls get `autocomplete="off"` unless given one. */
 export function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
+  if (NO_AUTOFILL.has(tag)) node.setAttribute('autocomplete', 'off');
   for (const [name, value] of Object.entries(attributes)) {
     if (value === false || value === undefined) continue;
     if (name === 'text') node.textContent = value;

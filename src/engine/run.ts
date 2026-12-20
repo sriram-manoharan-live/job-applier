@@ -31,6 +31,7 @@ import { createSubmissionAuthority, expectedCompany, pidAlive, type SubmissionAu
 import type { LiveAnswerer } from '../ai/live.ts';
 import { stateScope } from '../ai/gate.ts';
 import { outlineField } from './page-scripts/highlight.ts';
+import { attachLedger, ledgerOf, prefilledBySite, verifyFilled, type Verification } from '../fill/ledger.ts';
 import { aiRecords } from '../draft/provenance.ts';
 import type { ProfileSource } from '../profile/source.ts';
 import { confirmationWatch } from '../drivers/submit.ts';
@@ -455,6 +456,8 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
     mode: options.mode, logger, dangerousActions: driver.dangerousActions, consumeAuthorization: current.authority.consume,
     ...(current.mock && { mockAts: current.mock }),
   });
+  // SRI-124: every text field filled through this guard is read back after each page and before review.
+  attachLedger(guard);
   const { mock } = current;
   current.step = 'fill';
   // Answers the model wrote that the candidate has not reviewed (the setup wizard's, or an earlier run's) are flagged when filled.
@@ -478,7 +481,9 @@ async function fill(current: Run, page: Page, driver: AtsDriver, frame?: Frame):
     current.step = current.app!.redact(result.step);
     if (result.kind === 'review') return reachReview(current, page);
     if (result.kind === 'needs-input') return await answerLive(current, page, result) ?? needsInput(current, page, result);
-    await saveStep(current, page, result);
+    const check = await recheck(current);
+    await saveStep(current, page, { ...result, fields: marked(result.fields, check, (key) => key) });
+    await markState(current, check);
     const challenged = await stopOnChallenge(current, page);
     if (challenged) return challenged;
   }
@@ -515,8 +520,10 @@ async function saveStep(current: Run, page: Page, result: Extract<StepResult, { 
   await highlight(current, page, highlighted);
   await screenshot(current, page, step);
   // Only these keys are kept: a driver cannot smuggle a value into state through an extra one.
-  const fields: FieldStatus[] = result.fields.map(({ key, label, status }) =>
-    ({ key: redact(key), step, status, ...(label ? { label: redact(label) } : {}), ...(ai(key, label, status) && { ai: true as const }) }));
+  const fields: FieldStatus[] = result.fields.map(({ key, label, status, corrected }) => ({
+    key: redact(key), step, status, ...(label ? { label: redact(label) } : {}), ...(ai(key, label, status) && { ai: true as const }),
+    ...(corrected && { corrected }),
+  }));
   // The walker's pages go with the step, so a resumed run knows which pages it has walked (R47).
   const walker = result.page ? { walker: { pages: result.page.pages.map(redact) } } : {};
   if (app.state.completedSteps.includes(step)) {
@@ -577,6 +584,36 @@ async function answerLive(current: Run, page: Page, result: Extract<StepResult, 
   return visit(current, page);
 }
 
+/**
+ * SRI-124: reads back every field the tool filled that is still on the page and fills again, from the profile,
+ * the ones the page changed (browser autofill, an ATS's "autofill from resume"). Logs keys only, never values.
+ */
+async function recheck(current: Run): Promise<Verification> {
+  // Reached only while filling: `fill` set the driver's context and bound a ledger to its guard.
+  const check = await verifyFilled(ledgerOf(current.filling!.context.guard)!);
+  const { logger, redact } = current.app!;
+  for (const key of new Set(check.corrected)) logger.info({ step: current.step, fieldKey: redact(key), status: 'corrected' });
+  for (const key of new Set(check.failed)) logger.warn({ step: current.step, fieldKey: redact(key), status: 'mismatch', msg: 'changed by the page again after the refill' });
+  return check;
+}
+
+/** Fields with the outcome of a recheck: corrected, or a mismatch when the page kept changing them. */
+function marked(fields: FieldStatus[], { corrected, failed }: Verification, keyOf: (key: string) => string): FieldStatus[] {
+  const fixed = new Set(corrected.map(keyOf));
+  const broken = new Set(failed.map(keyOf));
+  return fields.map((field) => {
+    if (broken.has(field.key)) return { ...field, status: 'mismatch' as const };
+    return fixed.has(field.key) ? { ...field, corrected: true as const } : field;
+  });
+}
+
+/** Records a recheck's outcome on the stored fields of every step (a field of an earlier step can still be on the page). */
+async function markState(current: Run, check: Verification): Promise<void> {
+  if (!check.corrected.length && !check.failed.length) return;
+  const app = current.app!;
+  await record(current, { fields: marked(app.state.fields, check, app.redact) });
+}
+
 /** Outlines the fields holding unreviewed AI answers for the screenshot that follows. Best effort: a field the label does not find is left as is. */
 async function highlight(current: Run, page: Page, labels: readonly string[]): Promise<void> {
   const where = current.filling?.context.frame ?? page;
@@ -632,26 +669,40 @@ async function reachReview(current: Run, page: Page): Promise<CommandOutcome> {
   // Reached only from filling, which always has an application record.
   const app = current.app!;
   const step = options.until === 'fill' ? 'fill' : 'review';
+  // SRI-124: the last read-back before the candidate looks; a site's late "autofill from resume" is caught here.
+  await markState(current, await recheck(current));
+  const prefilled = await sitePrefilled(current, page);
   await highlight(current, page, app.state.fields.flatMap(({ ai, label }) => ai && label ? [label] : []));
   await screenshot(current, page, step, true);
   await record(current, {
     // A driver step may share the name; a completed step cannot be current again.
     ...(!app.state.completedSteps.includes(step) && { currentStep: step }),
     lastResult: { status: 'review', step },
+    prefilled: prefilled.length ? prefilled : undefined,
     ...(step === 'review' && app.state.session && {
       session: { ...app.state.session, reviewReachedAt: new Date().toISOString() },
     }),
   });
   app.logger.info({ step, status: 'done' });
-  const summary = app.state.fields.map((field) => `  ${field.label ?? field.key}: ${field.status}${field.ai ? ' (AI answer, not reviewed yet)' : ''}`);
+  const summary = app.state.fields.map((field) => `  ${field.label ?? field.key}: ${field.status}${field.ai ? ' (AI answer, not reviewed yet)' : ''}` +
+    (field.corrected ? ' (changed by the page, filled again from your profile)' : ''));
   const unreviewed = app.state.fields.filter(({ ai }) => ai).length;
   return {
     kind: 'review', step,
     message: [
       'Ready for review. Fields:', ...summary,
       ...(unreviewed ? [`${unreviewed} field(s) hold AI answers you have not reviewed: they are outlined in the screenshots, and a real submit waits until you accept or edit them.`] : []),
+      ...(prefilled.length ? ['Prefilled by the site, not from your profile (check these):', ...prefilled.map((label) => `  ${label}`)] : []),
     ].join('\n'),
   };
+}
+
+/** SRI-124: labels of fields the site filled that the profile did not; best effort, never values. */
+async function sitePrefilled(current: Run, page: Page): Promise<string[]> {
+  // Review is reached only while filling.
+  const { context } = current.filling!;
+  const labels = await prefilledBySite(context.frame ?? page, ledgerOf(context.guard));
+  return [...new Set(labels.map(current.app!.redact))].slice(0, 500);
 }
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 // The browser module, run in Node: it is plain JavaScript with no DOM.
 // @ts-expect-error -- a browser ES module without type declarations
-import { fromProfile, issueField, rowIndexes, SECTIONS, toProfile } from '../../../src/portal/public/profile-form.js';
+import { changedFields, fromProfile, issueField, maskValue, MASK_AFTER, rowIndexes, SECTIONS, toProfile } from '../../../src/portal/public/profile-form.js';
 import { DUMMY_PROFILE, parseProfile, ProfileError } from '../../../src/profile/index.ts';
 import { syntheticProfile } from '../profile/fixture.ts';
 
@@ -130,5 +130,51 @@ describe('profile form mapping', () => {
     expect((SECTIONS as { id: string }[]).map(({ id }) => id)).toEqual([
       'person', 'contact', 'address', 'links', 'work-authorization', 'experience', 'education', 'skills', 'voluntary',
     ]);
+  });
+});
+
+type Change = { path: string; label: string; from: string; to: string };
+const changes = changedFields as (before: Entries, after: Entries) => Change[];
+const mask = maskValue as (value: unknown) => string;
+
+describe('the save confirmation (SRI-124)', () => {
+  it('lists nothing when the form holds the stored profile, whitespace aside', () => {
+    const before = form(full);
+    expect(changes(before, { ...before, 'person.firstName': ` ${String(before['person.firstName'])} ` })).toEqual([]);
+  });
+
+  it('lists each changed field by label and path, in form order, with masked values', () => {
+    const before = form(full);
+    const after = {
+      ...before, 'contact.email': 'autofilled@example.net', 'workAuthorization.authorizedUS': false,
+      'experience.1.title': 'Principal', description: '', 'experience.2.title': 'Founder', 'experience.2.current': false,
+    };
+    delete (after as Entries)['education.0.gpa'];
+    expect(changes(before, after)).toEqual([
+      { path: 'description', label: 'Summary', from: 'Builds things.', to: '(empty)' },
+      { path: 'contact.email', label: 'Email', from: 'taylor@example.com', to: 'autofilled@example.net' },
+      { path: 'workAuthorization.authorizedUS', label: 'Authorized to work in the US', from: 'yes', to: 'no' },
+      { path: 'experience.1.title', label: 'Experience 2: Title', from: 'Lead', to: 'Principal' },
+      { path: 'experience.2.title', label: 'Experience 3: Title', from: '(empty)', to: 'Founder' },
+      { path: 'education.0.gpa', label: 'Education 1: GPA', from: '3.9', to: '(empty)' },
+    ]);
+  });
+
+  it('names an entry no section knows by its path', () => {
+    expect(changes({}, { 'other.x': 'y', 'experience.0.nope': 'z' })).toEqual([
+      { path: 'other.x', label: 'other.x', from: '(empty)', to: 'y' },
+      { path: 'experience.0.nope', label: 'experience.0.nope', from: '(empty)', to: 'z' },
+    ]);
+  });
+
+  it('masks long values by their ends and length, and shows short ones as they are', () => {
+    expect(mask(true)).toBe('yes');
+    expect(mask(false)).toBe('no');
+    expect(mask('')).toBe('(empty)');
+    expect(mask(undefined)).toBe('(empty)');
+    expect(mask('  a\n b ')).toBe('a b');
+    expect(mask('x'.repeat(MASK_AFTER as number))).toBe('x'.repeat(40));
+    const long = `${'a'.repeat(16)}${'m'.repeat(30)}${'z'.repeat(8)}`;
+    expect(mask(long)).toBe(`${'a'.repeat(16)}…${'z'.repeat(8)} (54 characters)`);
   });
 });
