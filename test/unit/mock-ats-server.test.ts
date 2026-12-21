@@ -89,6 +89,16 @@ describe('the mock ATS server', () => {
     expect(mock.leaks('{"steps":[{"status":"review"}],"screenshots":["1-review.png"]}')).toBe(false);
   });
 
+  it.each(['bamboohr', 'recruitee', 'teamtailor', 'rippling'])('[R49] %s mock account requires its mailed code', async ats => {
+    const started = await post('/__mock/flow', { ats, kind: 'create-account', jobId: 'guest' });
+    expect(started.status).toBe(200);
+    const flow = started.body!['flow'];
+    expect(mock.accounts).toEqual([]);
+    expect((await post('/__mock/verify', { flow, code: (await lastCode()).code })).status).toBe(200);
+    expect(mock.accounts).toEqual([{ ats, kind: 'created', at: expect.any(String) }]);
+    expect(mock.submissions).toEqual([]);
+  });
+
   it('gives each flow its own code and drops a flow after three wrong ones', async () => {
     const first = await post('/__mock/flow', { ats: 'workday', kind: 'create-account', jobId: 'R1' });
     const one = (await lastCode()).code;

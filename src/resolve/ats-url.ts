@@ -5,6 +5,7 @@ import { comeetSpec } from "../drivers/comeet/spec.ts";
 import { dayforceSpec } from "../drivers/dayforce/spec.ts";
 import { freshteamSpec } from "../drivers/freshteam/spec.ts";
 import { greenhouseSpec } from "../drivers/greenhouse/spec.ts";
+import { guestSpecs } from "../drivers/guest/specs.ts";
 import { leverSpec } from "../drivers/lever/spec.ts";
 import { icimsSpec } from "../drivers/icims/spec.ts";
 import { manatalSpec } from "../drivers/manatal/spec.ts";
@@ -13,6 +14,7 @@ import { paycorSpec } from "../drivers/paycor/spec.ts";
 import { specTarget, type AtsSpec } from "../drivers/kit/spec.ts";
 import { paylocitySpec } from "../drivers/paylocity/spec.ts";
 import { smartrecruitersSpec } from "../drivers/smartrecruiters/spec.ts";
+import { successfactorsSpec } from "../drivers/successfactors/spec.ts";
 import { ukgSpec } from "../drivers/ukg/spec.ts";
 import { zohorecruitSpec } from "../drivers/zohorecruit/spec.ts";
 import type { KnownTarget } from "../types.ts";
@@ -30,7 +32,7 @@ export function publicUrl(input: string | URL, base?: URL): URL | null {
 }
 
 export function greenhouseTarget(host: string, boardToken: string, jobId: string): KnownTarget {
-  return greenhouseSpec.urls.target(host, [boardToken, jobId]);
+  return greenhouseSpec.urls.target(host, [boardToken, jobId])!;
 }
 
 export function jobviteTarget(tenant: string, jobId: string): KnownTarget {
@@ -53,7 +55,7 @@ export function parseWorkdayPosting(hostname: string, path: string) {
 
 /** The ATSes whose URL rules are their driver specs (R48, R49, R54). Bullhorn and CEIPAL live on agencies' own domains: no URL rule. */
 export const urlSpecs: readonly (AtsSpec & { urls: NonNullable<AtsSpec['urls']> })[] = [
-  greenhouseSpec, leverSpec, smartrecruitersSpec, icimsSpec, ukgSpec, adpSpec, paylocitySpec, dayforceSpec,
+  greenhouseSpec, leverSpec, smartrecruitersSpec, icimsSpec, ukgSpec, adpSpec, paylocitySpec, dayforceSpec, successfactorsSpec, ...guestSpecs,
   zohorecruitSpec, manatalSpec, comeetSpec, freshteamSpec, paycomSpec, paycorSpec, clearcompanySpec, applicantproSpec,
 ];
 

@@ -16,7 +16,7 @@ export async function detectChallenge(
   }
   if (await hasVisibleRecaptcha(page)) return 'captcha';
   if (await page.locator('[data-interstitial]').count() || await page.getByRole('heading', {
-    name: /^(?:verify (?:that )?you are human|checking your browser|just a moment\.{0,3}|access denied)[.!]?$/i,
+    name: /^(?:verify (?:that )?you are human|checking your browser|performing security verification|just a moment\.{0,3}|access denied)[.!]?$/i,
   }).count()) {
     return 'challenge';
   }

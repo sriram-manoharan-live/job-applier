@@ -6,34 +6,39 @@ import { dayforce } from './dayforce.ts';
 import { greenhouse } from './greenhouse.ts';
 import { icims } from './icims.ts';
 import { jobvite } from './jobvite.ts';
+import { specMarker } from '../../drivers/kit/spec.ts';
+import { bamboohr, rippling, recruitee, teamtailor } from '../../drivers/guest/specs.ts';
 import { lever } from './lever.ts';
 import { paylocity } from './paylocity.ts';
 import { smartrecruiters } from './smartrecruiters.ts';
 import { applicantpro, bullhorn, ceipal, clearcompany, comeet, freshteam, manatal, paycom, paycor, zohorecruit } from './smb.ts';
+import { successfactors } from './successfactors.ts';
 import type { Marker } from './types.ts';
-import { matchMarkers, type MarkerQuery } from '../page-scripts/markers.ts';
 import { ukg } from './ukg.ts';
 import { workday } from './workday.ts';
 
-export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite, lever, smartrecruiters, icims, ukg, adp, paylocity, dayforce,
+export const markers: Record<DetectableAts, Marker> = {
+  workday, greenhouse, ashby, jobvite, lever, smartrecruiters, icims, ukg, adp, paylocity, dayforce,
+  bamboohr: specMarker(bamboohr),
+  rippling: specMarker(rippling),
+  recruitee: specMarker(recruitee),
+  teamtailor: specMarker(teamtailor),
+  successfactors,
   zohorecruit, manatal, comeet, freshteam, paycom, paycor, clearcompany, applicantpro, bullhorn, ceipal,
 };
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.
 const frameGone = /Execution context was destroyed|Frame was detached|frame got detached/i;
 
-/** `query`'s answer, or `none` when the frame went away mid-check: it has no marker. A closed page is a real failure. */
-async function unlessGone<T>(frame: Frame, query: Promise<T>, none: T): Promise<T> {
+async function present(frame: Frame, selectors: readonly string[]): Promise<boolean> {
   try {
-    return await query;
+    return (await frame.locator(selectors.join(', ')).count()) > 0;
   } catch (error) {
-    if (!frame.page().isClosed() && (frame.isDetached() || frameGone.test(String(error)))) return none;
+    // A frame that went away mid-check has no marker. A closed page is a real failure.
+    if (!frame.page().isClosed() && (frame.isDetached() || frameGone.test(String(error)))) return false;
     throw error;
   }
 }
-
-const present = (frame: Frame, selectors: readonly string[]): Promise<boolean> =>
-  unlessGone(frame, frame.locator(selectors.join(', ')).count().then((count) => count > 0), false);
 
 /** Playwright's `count()` has no timeout, so a stalled frame counts as showing nothing. */
 export async function within<T>(query: Promise<T>, ms: number): Promise<T | undefined> {
@@ -46,12 +51,21 @@ export async function within<T>(query: Promise<T>, ms: number): Promise<T | unde
   }
 }
 
-/** Every ATS's markers in one frame, in one round trip: its application ('app'), or only its embed slot ('embed'). */
-export function frameMarkers(frame: Frame, names: readonly DetectableAts[]): Promise<Partial<Record<DetectableAts, 'app' | 'embed'>>> {
-  const queries: MarkerQuery[] = names.map((ats) => ({
-    ats, selectors: markers[ats].selectors.join(', '), ...(markers[ats].embed && { embed: markers[ats].embed!.join(', ') }),
+/** One browser round trip per frame, including open shadow roots. */
+export async function frameMarkers(frame: Frame, names: readonly DetectableAts[]) {
+  const rules = names.map(ats => ({
+    ats, form: markers[ats].selectors.join(', '), slot: markers[ats].embed?.join(', '),
   }));
-  return unlessGone(frame, matchMarkers(frame, queries), {});
+  const query = rules.flatMap(({ form, slot }) => slot ? [form, slot] : [form]).join(', ');
+  try {
+    return await frame.locator(query).evaluateAll((nodes, rules) => rules.map(({ ats, form, slot }) => ({
+      ats, strength: nodes.some(node => node.matches(form)) ? 'app'
+        : slot && nodes.some(node => node.matches(slot)) ? 'embed' : undefined,
+    })), rules);
+  } catch (error) {
+    if (!frame.page().isClosed() && (frame.isDetached() || frameGone.test(String(error)))) return [];
+    throw error;
+  }
 }
 
 /**

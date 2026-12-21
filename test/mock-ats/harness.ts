@@ -41,6 +41,10 @@ export const flows: Record<MockAts, {
     // Sponsorship reveals the visa question, which the profile cannot answer.
     profile: { workAuthorization: { authorizedUS: true, requiresSponsorship: true } },
   },
+  bamboohr: { path: '/job/101/bamboohr/apply.html?ask=1', target: { ats: 'bamboohr', boardToken: 'mockco', jobId: '101' } },
+  rippling: { path: '/job/102/rippling/apply.html?ask=1', target: { ats: 'rippling', boardToken: 'mockco', jobId: '102' } },
+  recruitee: { path: '/job/103/recruitee/apply.html?ask=1', target: { ats: 'recruitee', boardToken: 'mockco', jobId: '103' } },
+  teamtailor: { path: '/job/104/teamtailor/apply.html?ask=1', target: { ats: 'teamtailor', boardToken: 'mockco', jobId: '104' } },
   lever: {
     // `?ask=1` shows a required question the profile cannot answer, so the first run stops for it (the stored
     // application drops the query, as with Workday). Lever has no candidate accounts: no account step.
@@ -67,6 +71,11 @@ export const flows: Record<MockAts, {
   paylocity: { path: '/job/4732101/paylocity/apply.html', target: { ats: 'paylocity', tenant: 'mockco', jobId: '4732101' } },
   dayforce: {
     path: '/job/239470/dayforce/apply.html?guest=0', target: { ats: 'dayforce', tenant: 'mockdayforce', boardToken: 'CANDIDATEPORTAL', jobId: '239470' },
+  },
+  // R49: the first run creates the account (the data privacy statement accepted in its dialog, a code by mail) and
+  // stops to ask the application's statement; the resumed run signs in with the saved password and accepts it.
+  successfactors: {
+    path: '/job/108309/successfactors/apply.html', target: { ats: 'successfactors', tenant: 'mocksf', jobId: '108309' },
   },
   // R54. Each asks which shift the candidate can work, which the dummy profile cannot answer. Paycom and ApplicantPro
   // create their account (with a mailed code) on the first run; the others need none. The candidate settles what only
@@ -118,7 +127,7 @@ export const flows: Record<MockAts, {
 };
 
 /** The flows that meet an account wall first: the candidate says yes to creating the account. */
-export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce', 'paycom', 'applicantpro'];
+export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce', 'successfactors', 'paycom', 'applicantpro'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {
@@ -179,8 +188,11 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
     getJobHints: async () => ({ open: 'unknown', expectedQuestions: [] }),
     // The fixtures render their forms after load: detection waits for the ATS's own marker.
     detect: async (opened) => {
-      // Attached, not visible: some markers are page metadata (Manatal's) or a closed dialog's.
-      await opened.locator(markers[ats].selectors.join(', ')).first().waitFor({ state: 'attached', timeout: 15_000 });
+      // Attached, not visible: some markers are page metadata (Manatal's) or a closed dialog's. SuccessFactors' first one is
+      // a hidden field of its form, so its wait is for a marker on show.
+      const marker = opened.locator(markers[ats].selectors.join(', '));
+      await (ats === 'successfactors' ? marker.filter({ visible: true }) : marker).first()
+        .waitFor({ state: ats === 'successfactors' ? 'visible' : 'attached', timeout: 15_000 });
       return { kind: 'detected', ats, via: 'page', frame: opened.mainFrame() };
     },
     loadDriver,

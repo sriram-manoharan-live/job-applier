@@ -44,10 +44,9 @@ const otherJob = (own: AtsTarget, rule: AtsTarget | undefined) => rule?.ats === 
 
 async function scan(page: Page, rule: AtsTarget | undefined, budgetMs: number): Promise<Scan> {
   const main = page.mainFrame();
-  // One round trip per frame for every ATS (R54: twenty ATSes); a frame that stalls shows nothing.
-  const found = (await Promise.all(page.frames().map(async (frame) => {
-    const shown = await within(frameMarkers(frame, atsNames), budgetMs) ?? {};
-    return atsNames.map((ats) => ({ frame, ats, strength: shown[ats] }));
+  const found = (await Promise.all(page.frames().map(async frame => {
+    const hits = await within(frameMarkers(frame, atsNames), budgetMs);
+    return (hits ?? []).map(hit => ({ frame, ...hit }));
   }))).flat();
   const apps = new Map<AtsName, Frame[]>();
   let conflict: Scan['conflict'];
@@ -151,9 +150,9 @@ export async function detect(page: Page, options: DetectOptions = {}): Promise<D
   const expected = options.expected?.ats === 'generic' ? undefined : options.expected as KnownTarget | undefined;
   const end = clock.now() + timeoutMs;
   await loaded(page, timeoutMs);
-  // Embed slots seen on this URL so far: the last scan before the deadline is short, and with many ATSes to check a
-  // slot it saw before can miss it then. A slot never makes a verdict, it only explains one.
-  let slots = { url: '', seen: new Set<AtsName>() };
+  // An embed slot is diagnostic only. A slow final scan can lose it, but a
+  // previously seen form must never authorize filling a later document.
+  let lastSlot: { url: string; slots: AtsName[] } | undefined;
   for (;;) {
     const url = page.url();
     // The URL rule: the page's own URL, else the resolver's target.
@@ -174,9 +173,9 @@ export async function detect(page: Page, options: DetectOptions = {}): Promise<D
     const used = [page.mainFrame(), ...[...found.apps.values()].flat()];
     const stale = page.url() !== url || used.some((frame) => navigated.has(frame) || frame.isDetached());
     if (!stale) {
-      if (slots.url !== url) slots = { url, seen: new Set() };
-      for (const ats of found.slots) slots.seen.add(ats);
-      const result = judge(page, url, expected, { ...found, slots: [...slots.seen].filter((ats) => !found.apps.has(ats)) }, deadline);
+      if (found.slots.length) lastSlot = { url, slots: found.slots };
+      else if (lastSlot?.url === url) found.slots = lastSlot.slots;
+      const result = judge(page, url, expected, found, deadline);
       if (result) return result;
     } else if (deadline) {
       return { kind: 'unsupported', detail: 'The page kept navigating, so no application system could be confirmed.' };

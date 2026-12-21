@@ -33,3 +33,9 @@ it('retries when a candidate is missing character classes', () => {
     random.mockRestore();
   }
 });
+
+it('[R49] makes a shorter password for an ATS that caps the length, never under 12', () => {
+  expect(generateTenantPassword(18)).toMatch(/^[A-Za-z0-9!#$&*+\-=?_]{18}$/);
+  expect(() => generateTenantPassword(11)).toThrow(RangeError);
+  expect(() => generateTenantPassword(12.5)).toThrow(RangeError);
+});

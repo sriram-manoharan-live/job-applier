@@ -18,12 +18,18 @@
     dayforce: '[data-next]',
     lever: 'form#application-form #btn-submit',
     icims: '#iCIMS_SubmitApplication',
+    // SuccessFactors (R49): the application's footer button reads Apply on the last step.
+    successfactors: '[data-next]',
+    bamboohr: 'button[form="job-application-form"][type=submit]',
+    teamtailor: '#job-application-form input[name=commit]',
+    recruitee: '#offer-application-form button[type=submit]',
+    rippling: 'form:has(input[type=file]) button[type=submit]',
   };
   // The SMB and staffing pack (R54): the shared shim's footer button, which sends only once it is the final one.
   const pack = ['zohorecruit', 'manatal', 'comeet', 'freshteam', 'paycom', 'paycor', 'clearcompany', 'applicantpro', 'bullhorn', 'ceipal'];
   for (const name of pack) submitControls[name] = '[data-next][data-final]';
   /** Footer buttons that only send on the last step, by their words. */
-  const sendsByName = ['workday', 'ukg', 'adp', 'paylocity', 'dayforce'];
+  const sendsByName = ['workday', 'ukg', 'adp', 'paylocity', 'dayforce', 'successfactors'];
 
   const post = async (path, body) => {
     const response = await fetch(path, {
@@ -76,7 +82,7 @@
   document.addEventListener('click', (event) => {
     const control = event.target instanceof Element && event.target.closest(submitControls[ats]);
     if (!control) return;
-    if (sendsByName.includes(ats) && !/\bsubmit\b/i.test(control.textContent)) return;
+    if (sendsByName.includes(ats) && !/\bsubmit\b|^\s*apply\s*$/i.test(control.textContent)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     void submitFlow();
@@ -117,6 +123,13 @@
         '<input id="df-code" autocomplete="one-time-code"></div><button type="button" test-id="verification-code-submit">Verify</button>',
       verify: '[test-id="verification-code-submit"]', after: '?screen=candidate-info',
     },
+    // SuccessFactors' Sign In and Create Account post the page's form natively: the mock keeps the page.
+    successfactors: {
+      create: '#fbclc_createAccountButton', signIn: '.extLoginFormContent .button_row button',
+      code: '<div id="otpContainer"><label for="sf-otp">Verification code</label>' +
+        '<input id="sf-otp" autocomplete="one-time-code"><button type="button">Verify</button></div>',
+      verify: 'button', after: '?screen=application',
+    },
   };
   const account = accounts[ats];
   if (account) {
@@ -128,6 +141,7 @@
       }
       const create = target?.closest(account.create);
       if (!create) return;
+      event.preventDefault();
       event.stopImmediatePropagation();
       const started = await post('/__mock/flow', { ats, kind: 'create-account', jobId, fields: ['email'] });
       const form = create.closest('section') ?? document.body;

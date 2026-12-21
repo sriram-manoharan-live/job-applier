@@ -1,7 +1,7 @@
 /**
  * The local mock ATS (R32). Serves Greenhouse-, Ashby-, Jobvite-, Workday-, Lever-, SmartRecruiters-, iCIMS-, UKG-, ADP-, Paylocity- and
- * Dayforce-style apply flows, and the SMB and staffing pack's (R54: Zoho Recruit, Manatal, Comeet, Freshteam, Paycom, Paycor,
- * ClearCompany, ApplicantPro, Bullhorn, CEIPAL), built from
+ * Dayforce- and SuccessFactors-style apply flows, and the SMB and staffing pack's (R54: Zoho Recruit, Manatal, Comeet, Freshteam,
+ * Paycom, Paycor, ClearCompany, ApplicantPro, Bullhorn, CEIPAL), built from
  * the sanitized fixtures, with working Submit, Create Account, Sign In and verification-code endpoints.
  * It listens on 127.0.0.1 only, records what it receives in memory (field keys, never values) and mails
  * each verification code to the candidate's own mailbox through `orca gmail`.
@@ -24,7 +24,7 @@ const MAX_TRIES = 3;
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
 };
-export const MOCK_ATSES = ['greenhouse', 'ashby', 'jobvite', 'workday', 'lever', 'smartrecruiters', 'icims', 'ukg', 'adp', 'paylocity', 'dayforce',
+export const MOCK_ATSES = ['greenhouse', 'ashby', 'jobvite', 'workday', 'lever', 'smartrecruiters', 'icims', 'bamboohr', 'rippling', 'recruitee', 'teamtailor', 'ukg', 'adp', 'paylocity', 'dayforce', 'successfactors',
   'zohorecruit', 'manatal', 'comeet', 'freshteam', 'paycom', 'paycor', 'clearcompany', 'applicantpro', 'bullhorn', 'ceipal'] as const;
 export type MockAts = typeof MOCK_ATSES[number];
 type FlowKind = 'submit' | 'create-account';
