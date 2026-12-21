@@ -12,6 +12,7 @@ import { applyPage } from './apply.js';
 import { loadSession } from './api.js';
 import { followJob, questionsForm, refill } from './pending.js';
 import { profileEditor } from './profile.js';
+import { runningPanel, sayError } from './running.js';
 import type { Filters, Lifecycle, Question, Route, Screenshot, Summary, TimelineEvent } from './view.ts';
 
 interface Session extends Lifecycle {
@@ -61,6 +62,7 @@ const ui = {
   apply: byId('view-apply'),
   profile: byId('view-profile'),
   answers: byId('view-answers'),
+  running: byId('running-now'),
 };
 
 /** The views beside the board, by the page's hash. */
@@ -69,6 +71,8 @@ let dummyProfile = false;
 let editor: { load: () => Promise<void> };
 let bank: { load: () => Promise<void> };
 let applier: { load: () => Promise<void> };
+/** "Running now" (SRI-126): on the Apply and Applications pages. */
+let running: { show: (visible: boolean) => void; refresh: () => Promise<void> };
 
 let session: Session;
 let applications: Summary[] = [];
@@ -76,7 +80,14 @@ let filters: Filters = NO_FILTERS;
 /** Bumped on every render, so a slow detail load never draws over a newer view. */
 let generation = 0;
 
-class ApiError extends Error {}
+/** A refusal; one because of runs going names them (SRI-126). */
+class ApiError extends Error {
+  runs: unknown[];
+  constructor(message: string, runs: unknown) {
+    super(message);
+    this.runs = Array.isArray(runs) ? runs : [];
+  }
+}
 
 async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const init: RequestInit = { method, credentials: 'same-origin' };
@@ -85,8 +96,8 @@ async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> 
     init.body = JSON.stringify(body ?? {});
   }
   const response = await fetch(path, init);
-  const data = await response.json().catch(() => ({})) as { error?: unknown };
-  if (!response.ok) throw new ApiError(typeof data.error === 'string' ? data.error : `Request failed (${response.status})`);
+  const data = await response.json().catch(() => ({})) as { error?: unknown; runs?: unknown };
+  if (!response.ok) throw new ApiError(typeof data.error === 'string' ? data.error : `Request failed (${response.status})`, data.runs);
   return data as T;
 }
 
@@ -115,9 +126,12 @@ function showBanner(): void {
         : 'Choose Dry run or Real application on the Apply page.';
 }
 
-/** Follows the running job, and shows the mode it runs in. */
-async function follow(): Promise<{ appId: string | null } | null> {
-  const job = await followJob(ui.jobStatus);
+interface Job { id: string; appId: string | null; mode?: string }
+
+/** Follows a run (by default the one asked for last), and shows the mode it runs in. */
+async function follow(started?: Job): Promise<Job | null> {
+  void running?.refresh();
+  const job = await followJob(ui.jobStatus, started) as Job | null;
   if (job?.mode) { runMode = job.mode as string; showBanner(); }
   return job;
 }
@@ -225,7 +239,10 @@ async function act(appId: string, done: string, action: () => Promise<unknown>):
     if (mine === generation) ui.actionStatus.textContent = done;
   } catch (error) {
     const { message } = error as Error;
-    if (mine === generation) ui.actionStatus.textContent = acted ? `${done}, but the page could not refresh: ${message}` : message;
+    if (mine !== generation) return;
+    // A refusal because of runs going names them, with Cancel there (SRI-126).
+    if (acted) ui.actionStatus.textContent = `${done}, but the page could not refresh: ${message}`;
+    else sayError(ui.actionStatus, error, () => void running.refresh());
   } finally {
     busy(false);
   }
@@ -238,9 +255,9 @@ const mark = (appId: string, status: string, note: string) =>
  * Starts the one background job (resume or re-fill). Its status follows live in the page; when it ends, the list and
  * the application's detail are drawn again, unless the user has moved on.
  */
-async function runJob(appId: string, begin: () => Promise<unknown>): Promise<void> {
-  await begin();
-  void followJob(ui.jobStatus).then(() => refreshAfterJob(appId));
+async function runJob(appId: string, begin: () => Promise<{ job: Job }>): Promise<void> {
+  const { job } = await begin();
+  void follow(job).then(() => refreshAfterJob(appId));
 }
 
 async function refreshAfterJob(appId: string): Promise<void> {
@@ -253,7 +270,7 @@ async function refreshAfterJob(appId: string): Promise<void> {
   }
 }
 
-const resumeJob = (appId: string) => runJob(appId, () => api(`/api/applications/${appId}/resume`, 'POST'));
+const resumeJob = (appId: string) => runJob(appId, () => api<{ job: Job }>(`/api/applications/${appId}/resume`, 'POST'));
 
 function actions(detail: Detail): HTMLElement {
   const { application, progress } = detail;
@@ -362,6 +379,7 @@ function render(): void {
   for (const view of ['applications', ...OTHER_VIEWS]) {
     byId(`nav-${view}`).setAttribute('aria-current', (view === 'applications' ? !other : view === other) ? 'page' : 'false');
   }
+  running.show(other === 'apply' || (!other && route.view !== 'detail'));
   if (other) {
     ui.controls.hidden = ui.summary.hidden = ui.board.hidden = ui.table.hidden = ui.detail.hidden = true;
     void { apply: applier, profile: editor, answers: bank }[other].load();
@@ -416,8 +434,9 @@ async function start(): Promise<void> {
   // A run started from the Apply page is followed like any job; the board then shows the new application.
   applier = applyPage(ui.apply, {
     liveAnswers: session.liveAnswers === true,
-    onStarted: (mode: string) => { runMode = mode; showBanner(); void follow().then(afterApply); },
+    onStarted: (job: Job) => { runMode = job.mode ?? null; showBanner(); void follow(job).then(afterApply); },
   });
+  running = runningPanel(ui.running);
   dummyProfile = session.dummy === true;
   showBanner();
   void follow(); // a job started before this page was opened

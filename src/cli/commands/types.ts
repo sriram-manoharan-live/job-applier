@@ -45,6 +45,8 @@ export interface ApplicationSummary {
   lastResult?: { status: string; step: string } | null;
   finished?: boolean;
   updatedAt?: string;
+  /** Its run is going now (SRI-126): filling, or with its window open at review. */
+  running?: true;
   invalid?: true;
 }
 

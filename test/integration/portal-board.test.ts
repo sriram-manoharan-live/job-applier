@@ -138,7 +138,7 @@ describe('portal board', () => {
   it('shows every application in its status column, with counts, badges and every column present', async () => {
     const { page } = await openBoard();
     await expect.poll(() => page.locator('#summary').textContent()).toBe('5 tracked applications');
-    expect(await page.locator('section.column').count()).toBe(12);
+    expect(await page.locator('section.column').count()).toBe(14);
     expect(await page.locator('section.column h2').first().textContent()).toBe('Draft 1 applications'); // "applications" is for screen readers only
     for (const [status, companies] of Object.entries({
       'needs-input': ['Acme Robotics'], 'at-review': ['Globex'], submitted: ['Initech'], rejected: ['Umbrella'], draft: [HOSTILE], offer: [],
@@ -344,7 +344,7 @@ describe('portal board', () => {
 
     await page.getByLabel('Job URL').fill('https://boards.jobhost.test/acme/jobs/77');
     await page.getByRole('button', { name: 'Start dry run' }).click();
-    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a dry run. Follow it above; it stops at review.');
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a dry run. Follow it in Running now; it stops at review.');
     expect(spawn.mock.calls[0]![1].slice(-4)).toEqual(['https://boards.jobhost.test/acme/jobs/77', '--json', '--profile', board.seeded.profilePath]);
     await expect.poll(() => page.locator('#job-status').textContent()).toBe('Application run running for the new application…');
     // The run adds an application; once it ends the board shows it.
@@ -473,8 +473,12 @@ describe('portal board', () => {
     expect(spawn).toHaveBeenCalledTimes(1);
     expect(spawn.mock.calls[0]![1]).toEqual(expect.arrayContaining(['resume', board.ready, '--json']));
     await page.getByRole('button', { name: 'Resume application' }).click();
-    await expect.poll(() => page.locator('#action-status').textContent()).toBe('Another application is already running');
-    child.finish(0, '{"status":"review","step":"review"}\n');
+    // SRI-126: the refusal names the run going, with Cancel right there.
+    await expect.poll(() => page.locator('#action-status').textContent()).toMatch(/^This application is already running or queued/);
+    // Cancel there stops it.
+    await page.locator('#action-status .run-cancel').click();
+    await expect.poll(() => page.locator('#action-status .run-result').textContent()).toBe('Cancelled: nothing was submitted. You can resume it later.');
+    expect(child.child.kill).toHaveBeenCalledWith('SIGTERM');
   });
 
   it('re-fills an application filled from an older profile, with the job status live and the detail redrawn at its end', async () => {
