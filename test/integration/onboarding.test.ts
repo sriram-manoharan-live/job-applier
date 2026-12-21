@@ -144,7 +144,8 @@ it('starts on an empty home, onboards the first role from the resume and the Pro
   await page.locator('#accept-resume').click();
   await page.locator('#resume-result').getByText(/Applied \d+ change\(s\)\./).waitFor();
   await notice.getByText('Still missing: Work authorization, Voluntary self-identification.').waitFor();
-  expect(await page.locator('#field-person-firstName').inputValue()).toBe('Avery');
+  // The import notice updates before the asynchronous profile reload renders the fields.
+  await vi.waitFor(async () => expect(await page.locator('#field-person-firstName').inputValue()).toBe('Avery'), { timeout: 15_000 });
   expect(await page.locator('#field-contact-email').inputValue()).toBe('avery.example@example.test');
   // Never guessed: work authorization waits for the candidate's own Yes or No.
   expect(await page.locator('#field-workAuthorization-authorizedUS').inputValue()).toBe('');

@@ -41,6 +41,10 @@ export const flows: Record<MockAts, {
     // Sponsorship reveals the visa question, which the profile cannot answer.
     profile: { workAuthorization: { authorizedUS: true, requiresSponsorship: true } },
   },
+  workable: {
+    path: '/job/ABC1234567/workable/apply.html?account=1',
+    target: { ats: 'workable', boardToken: 'mockco', jobId: 'ABC1234567' },
+  },
   lever: {
     // `?ask=1` shows a required question the profile cannot answer, so the first run stops for it (the stored
     // application drops the query, as with Workday). Lever has no candidate accounts: no account step.
@@ -81,7 +85,7 @@ export const flows: Record<MockAts, {
 };
 
 /** The flows that meet an account wall first: the candidate says yes to creating the account. */
-export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce'];
+export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce', 'workable'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {

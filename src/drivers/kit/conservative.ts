@@ -27,6 +27,7 @@ export interface WidgetHook {
 }
 
 export interface KitFillOptions {
+  resumeFirst?: boolean;
   fields?: AtsSpec['fields'];
   labelFrom?: LabelFrom;
   accountWall?: readonly string[];
@@ -72,7 +73,6 @@ function valueOf(field: FieldInfo, profile: Profile, fields: AtsSpec['fields'], 
     const file = (profile as Profile & { resumePath?: string }).resumePath ?? (profile.resume && path.resolve(profile.resume));
     return (mapped === 'resume' || resumeLabel.test(key)) && file ? { kind: 'value', value: file } : { kind: 'none' };
   }
-  if (mapped) return usable(getProfileValue(profile, mapped));
   const saved = usable(profile.answers[key]);
   if (saved.kind === 'value') return saved;
   const match = matchQuestion(field.label, profile, tables);
@@ -168,10 +168,30 @@ export async function conservativeFill(
     return { kind: 'stop', steps: [], result: { kind: 'blocked', reason: 'account-required', detail: accountWallDetail } };
   }
   const ctx: FillContext = { guard, step, ...(options.timeoutMs !== undefined && { timeoutMs: options.timeoutMs }) };
-  const fields = await readFields(root, options.labelFrom);
+  let fields = await readFields(root, options.labelFrom);
+  const statuses: FieldStatus[] = [];
+  // A parser may replace or prefill the contact controls after upload. Discover them again
+  // and fill from the profile, without attaching the same document twice.
+  if (options.resumeFirst) {
+    const selectors = options.fields!.selectors!;
+    for (const field of fields) {
+      if (field.kind !== 'file' || await selectedPath(root, field, selectors) !== 'resume') continue;
+      const plan = planField(field, profile, { selected: 'resume' });
+      if (plan.kind !== 'fill') break;
+      const input = root.locator(`[${fieldAttribute}="${field.index}"]`);
+      const status = await fillField(ctx, input, field, 'resume', plan.value);
+      statuses.push({ ...status, label: 'Resume' });
+      if (status.status === 'filled') {
+        await root.waitForTimeout(750);
+        await root.locator('[aria-busy="true"]:visible').first().waitFor({ state: 'hidden', timeout: 10_000 });
+      }
+      fields = await readFields(root, options.labelFrom);
+      break;
+    }
+  }
+  const uploaded = statuses.length > 0;
   const uses = new Map<string, number>();
   for (const { label } of fields) if (label) uses.set(normalizeQuestionKey(label), (uses.get(normalizeQuestionKey(label)) ?? 0) + 1);
-  const statuses: FieldStatus[] = [];
   const questions: PendingQuestion[] = [];
   let stopped = false;
   for (const field of fields) {
@@ -188,6 +208,7 @@ export async function conservativeFill(
     }
     const widget = field.kind === 'custom' || field.kind === 'checkboxes' ? await widgetFor(root, field, options.widgets ?? []) : undefined;
     const selected = await selectedPath(root, field, options.fields?.selectors ?? {});
+    if (uploaded && selected === 'resume') continue;
     const plan = options.override?.(field) ??
       planField(field, profile, { fields: options.fields, duplicate: (uses.get(key) ?? 0) > 1, widget: !!widget, ...(selected && { selected }) });
     if (plan.kind === 'fill') statuses.push({ ...await fillField(ctx, control, field, key, plan.value, widget), ...label });
