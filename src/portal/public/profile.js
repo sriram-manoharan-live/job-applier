@@ -2,13 +2,19 @@
 // schema as the CLI). Invalid fields are marked with the server's reason; no value is ever shown in a message.
 import { el, request, rolePicker, say, withRole } from './api.js';
 import { importPanel } from './import.js';
-import { fromProfile, issueField, onboardingNotice, rowIndexes, SECTIONS, toProfile } from './profile-form.js';
+import { changedFields, fromProfile, issueField, onboardingNotice, rowIndexes, SECTIONS, toProfile } from './profile-form.js';
 
 const inputId = (name) => `field-${name.replace(/\./g, '-')}`;
 
+// SRI-124: the browser's autofill must never write a profile value. Controls carry no `name` and no `type="email"`
+// for its heuristics to key on (Chrome ignores autocomplete="off" on contact fields), and password-manager extensions
+// are told to stay away. The save confirmation below is the backstop.
 function input(name, field, value) {
   const id = inputId(name);
-  const attributes = { id, name, ...(field.required && { 'aria-required': 'true' }) };
+  const attributes = {
+    id, 'data-path': name, autocomplete: 'off', 'data-lpignore': 'true', 'data-1p-ignore': 'true',
+    ...(field.required && { 'aria-required': 'true' }),
+  };
   let control;
   if (field.type === 'checkbox') {
     control = el('input', { ...attributes, type: 'checkbox' });
@@ -21,7 +27,7 @@ function input(name, field, value) {
     control = el('textarea', { ...attributes, rows: '3' });
     control.value = value ?? '';
   } else {
-    control = el('input', { ...attributes, type: field.type ?? 'text', autocomplete: 'off' });
+    control = el('input', { ...attributes, type: 'text', ...(field.type === 'email' && { inputmode: 'email' }) });
     control.value = value ?? '';
   }
   const label = el('label', { for: id, text: `${field.label}${field.required ? ' *' : ''}` });
@@ -35,9 +41,20 @@ function input(name, field, value) {
 export function profileEditor(root, hooks) {
   let base = {};
   let entries = {};
+  /** The stored profile's entries, which a save is compared with: a dummy loaded into the form is not stored. */
+  let stored = {};
   const form = el('form', { id: 'profile-form', novalidate: true });
   const errors = el('div', { id: 'profile-errors', role: 'alert' });
   const status = el('p', { id: 'profile-status', role: 'status' });
+  // SRI-124: every change is listed before it is written, so a value the browser autofilled cannot slip in.
+  const changeList = el('ul', { id: 'profile-changes' });
+  const confirmSave = el('button', { type: 'button', id: 'confirm-save', text: 'Save these changes' });
+  const cancelSave = el('button', { type: 'button', id: 'cancel-save', text: 'Cancel' });
+  const confirm = el('dialog', { id: 'profile-confirm', 'aria-labelledby': 'profile-confirm-title' },
+    el('h2', { id: 'profile-confirm-title', text: 'Save these changes?' }),
+    el('p', { text: 'Check each value: anything you did not type yourself (browser autofill) should be cancelled.' }),
+    changeList, el('div', { class: 'toolbar' }, confirmSave, cancelSave));
+  let pending;
   const dummy = el('button', { type: 'button', id: 'load-dummy', text: 'Load dummy profile' });
   // With role profiles, the form shows the chosen role over the shared base; a save splits it back (R55).
   const picker = rolePicker('profile-role', 'Role profile', () => void load());
@@ -48,7 +65,7 @@ export function profileEditor(root, hooks) {
   const imports = importPanel({ role: () => picker.value, onApplied: () => { hooks.onSaved(); return load(); } });
   // First run (R55 onboarding): where the profile stands, and the first role when there is none yet.
   const notice = el('p', { id: 'onboarding', class: 'notice', role: 'status', hidden: true });
-  const roleName = el('input', { id: 'new-role-name', name: 'roleName', type: 'text', autocomplete: 'off', 'aria-required': 'true' });
+  const roleName = el('input', { id: 'new-role-name', type: 'text', autocomplete: 'off', 'aria-required': 'true' });
   const makeDefault = el('input', { id: 'new-role-default', type: 'checkbox', checked: true });
   const createStatus = el('p', { id: 'new-role-status', role: 'status' });
   const create = el('form', { id: 'new-role', novalidate: true, hidden: true },
@@ -56,7 +73,7 @@ export function profileEditor(root, hooks) {
     el('div', { class: 'field' }, el('label', { for: 'new-role-name', text: 'Role name (for example: Software Engineer)' }), roleName),
     el('div', { class: 'field check' }, makeDefault, el('label', { for: 'new-role-default', text: 'Use it as the default role' })),
     el('button', { type: 'submit', id: 'create-role', text: 'Create role' }), createStatus);
-  const editor = el('div', { id: 'profile-editor' }, imports.node, el('div', { class: 'toolbar' }, picker.node, dummy), shared, errors, form, status);
+  const editor = el('div', { id: 'profile-editor' }, imports.node, el('div', { class: 'toolbar' }, picker.node, dummy), shared, errors, form, status, confirm);
   const batch = batchSetup(async (slug) => {
     await picker.load();
     picker.select.value = slug;
@@ -89,8 +106,8 @@ export function profileEditor(root, hooks) {
   /** The form as entries, so a re-render (adding a row) keeps what was typed. */
   function collect() {
     const collected = {};
-    for (const control of form.querySelectorAll('[name]')) {
-      collected[control.name] = control.type === 'checkbox' ? control.checked : control.value;
+    for (const control of form.querySelectorAll('[data-path]')) {
+      collected[control.dataset.path] = control.type === 'checkbox' ? control.checked : control.value;
     }
     return collected;
   }
@@ -153,18 +170,52 @@ export function profileEditor(root, hooks) {
   }
 
   /** Shows a profile in the form; the banner follows the stored profile only, never one that is just in the form. */
-  function show(profile, stored = true) {
+  function show(profile, isStored = true) {
     base = profile;
     entries = fromProfile(profile);
-    if (stored) hooks.onDummy(profile.dummy === true);
+    if (isStored) {
+      stored = entries;
+      hooks.onDummy(profile.dummy === true);
+    }
     render();
   }
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     clearIssues();
-    say(status, 'Saving…');
     const submitted = collect();
+    const changes = changedFields(stored, submitted);
+    if (!changes.length) {
+      say(status, 'Nothing changed: there is nothing to save.');
+      return;
+    }
+    pending = submitted;
+    changeList.replaceChildren(...changes.map(({ path, label, from, to }) =>
+      el('li', { 'data-path': path, text: `${label} (${path}): ${from} -> ${to}` })));
+    say(status, '');
+    confirm.showModal();
+  });
+
+  function cancel() {
+    pending = undefined;
+    say(status, 'Not saved. Nothing was written.');
+  }
+  cancelSave.addEventListener('click', () => {
+    confirm.close();
+    cancel();
+  });
+  // Escape closes the dialog too.
+  confirm.addEventListener('cancel', cancel);
+
+  confirmSave.addEventListener('click', () => {
+    const submitted = pending;
+    pending = undefined;
+    confirm.close();
+    if (submitted) save(submitted);
+  });
+
+  function save(submitted) {
+    say(status, 'Saving…');
     const profile = toProfile(submitted, base);
     request('PUT', withRole('/api/profile', picker.value), { profile }).then((saved) => {
       show(saved.profile);
@@ -178,7 +229,7 @@ export function profileEditor(root, hooks) {
       if (error.issues?.length) showIssues(error.issues, submitted);
       say(status, error.message, true);
     });
-  });
+  }
 
   dummy.addEventListener('click', () => {
     clearIssues();

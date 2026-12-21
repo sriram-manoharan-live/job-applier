@@ -1,5 +1,6 @@
 /** A fake ATS driver over the generic form fixture. */
 import { matchQuestion } from '../../../src/fill/match/index.ts';
+import { fillText } from '../../../src/fill/primitives/index.ts';
 import type { Profile } from '../../../src/profile/index.ts';
 import type { AtsDriver, RunContext, StepResult } from '../../../src/types.ts';
 
@@ -14,11 +15,9 @@ async function* steps(behavior: FakeBehavior, context: RunContext): AsyncIterabl
   // Like an ATS that keeps a draft: a resumed run skips what is already saved.
   const saved = new Set(resume?.completedSteps);
   if (!saved.has('contact')) {
-    await page.locator('#fullName').fill(`${person.firstName} ${person.lastName}`);
-    yield {
-      kind: 'filled', step: 'contact',
-      fields: [{ key: 'fullName', step: 'contact', label: 'Full name', status: 'filled' }],
-    };
+    // Through the fill layer, as real drivers do: the engine reads it back (SRI-124).
+    const status = await fillText({ guard, step: 'contact' }, { key: 'fullName', input: page.locator('#fullName'), value: `${person.firstName} ${person.lastName}` });
+    yield { kind: 'filled', step: 'contact', fields: [{ ...status, label: 'Full name' }] };
   }
   if (behavior === 'blocked') {
     yield { kind: 'blocked', reason: 'login-required', detail: 'Sign in to continue.' };
@@ -34,7 +33,7 @@ async function* steps(behavior: FakeBehavior, context: RunContext): AsyncIterabl
       };
       return;
     }
-    await page.locator('#summary').fill(String(profile.answers[match.answerKey]));
+    await fillText({ guard, step: 'questions' }, { key: 'notice period', input: page.locator('#summary'), value: String(profile.answers[match.answerKey]) });
     yield {
       kind: 'filled', step: 'questions',
       fields: [{ key: 'notice period', step: 'questions', label: 'Notice period', status: 'filled' }],

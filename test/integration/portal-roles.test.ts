@@ -122,6 +122,8 @@ describe('the profile editor and answers per role [R55]', () => {
     await page.locator('#field-location').fill('Capital City');
     await page.locator('#field-pronouns').fill('they/them');
     await page.getByRole('button', { name: 'Save profile' }).click();
+    // SRI-124: every change is confirmed before it is written.
+    await page.getByRole('button', { name: 'Save these changes' }).click();
     await expect.poll(() => page.locator('#profile-status').textContent()).toContain('Profile saved');
     expect(await json(layer('ic'))).toMatchObject({ title: 'Individual Contributor', location: 'Capital City' });
     expect((await json(layer('base')))['pronouns']).toBe('they/them');
@@ -129,6 +131,8 @@ describe('the profile editor and answers per role [R55]', () => {
 
     await page.locator('#field-contact-email').fill('not-an-email');
     await page.getByRole('button', { name: 'Save profile' }).click();
+    // SRI-124: every change is confirmed before it is written.
+    await page.getByRole('button', { name: 'Save these changes' }).click();
     await expect.poll(() => page.locator('#profile-errors li').allTextContents()).toEqual(['base/profile.json contact.email: expected an email address']);
     // The refused save is the only failed request.
     expect(errors).toEqual(['Failed to load resource: the server responded with a status of 400 (Bad Request)']);
@@ -181,7 +185,13 @@ it('reviews two roles from one resume and keeps shared details after a save', as
     await expect.poll(() => page.locator('#field-headline').inputValue()).toBe(slug === 'director' ? 'Director' : 'Staff');
     expect(await page.locator('#field-person-firstName').inputValue()).toBe('Avery');
     expect(await page.locator('#field-summary').inputValue()).toContain('TypeScript');
-    await page.locator('#save-profile').click();
+    // SRI-124: a save lists its changes first, so change something to save.
+    // The role's load can re-render the form after the first fill, so retry until the confirmation opens.
+    await vi.waitFor(async () => {
+      await page.locator('#field-location').fill('Capital City ' + slug);
+      await page.locator('#save-profile').click();
+      await page.locator('#confirm-save').click({ timeout: 2000 });
+    }, { timeout: 20000, interval: 200 });
     await expect.poll(() => page.locator('#profile-status').textContent()).toContain('Saved.');
   }
   expect((await json(layer('base')))['experience']).toHaveLength(1);

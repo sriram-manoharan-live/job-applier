@@ -14,7 +14,7 @@ import { acquireApplicationLock, acquireCreationLock, ApplicationLockBusy } from
 import { appIdSchema, applicationId, parseJson, stateSchema, validate } from './schema.ts';
 import type { ApplicationState } from './schema.ts';
 
-type Progress = Pick<ApplicationState, 'currentStep' | 'fields' | 'pendingQuestions' | 'lastResult' | 'finished' | 'session' | 'walker' | 'aiAnswers'>;
+type Progress = Pick<ApplicationState, 'currentStep' | 'fields' | 'pendingQuestions' | 'lastResult' | 'finished' | 'session' | 'walker' | 'aiAnswers' | 'prefilled'>;
 type CompletedStep = {
   step: string;
   nextStep: string;
@@ -50,7 +50,7 @@ export function resumePoint(state: ApplicationState, profileFingerprint: string,
 }
 
 /** What a run has not yet done: the start of a new application, and of a restarted one. */
-const noProgress = () => ({ completedSteps: [], fields: [], pendingQuestions: [], lastResult: null, walker: undefined, aiAnswers: undefined });
+const noProgress = () => ({ completedSteps: [], fields: [], pendingQuestions: [], lastResult: null, walker: undefined, aiAnswers: undefined, prefilled: undefined });
 
 /** Call mutations in sequence while holding the application host lock. */
 export class ApplicationStore {
@@ -182,10 +182,11 @@ export class ApplicationStore {
       currentStep = state.currentStep, fields = state.fields,
       pendingQuestions = state.pendingQuestions, lastResult = state.lastResult,
       finished = state.finished, session = state.session, walker = state.walker, aiAnswers = state.aiAnswers,
+      prefilled = state.prefilled,
     } = progress;
     if (state.finished && !finished) throw new Error('Application is finished');
     return this.write({
-      ...state, currentStep, fields, pendingQuestions, lastResult, finished, session, walker, aiAnswers, updatedAt: this.touch(state),
+      ...state, currentStep, fields, pendingQuestions, lastResult, finished, session, walker, aiAnswers, prefilled, updatedAt: this.touch(state),
     });
   }
 
