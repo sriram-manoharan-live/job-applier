@@ -68,6 +68,43 @@ export const flows: Record<MockAts, {
   dayforce: {
     path: '/job/239470/dayforce/apply.html?guest=0', target: { ats: 'dayforce', tenant: 'mockdayforce', boardToken: 'CANDIDATEPORTAL', jobId: '239470' },
   },
+  // R54. Each asks which shift the candidate can work, which the dummy profile cannot answer. Paycom and ApplicantPro
+  // create their account (with a mailed code) on the first run; the others need none. The candidate settles what only
+  // they may (a terms box, a signature, a captcha) in the review window.
+  zohorecruit: { path: '/job/662807000012591151/zohorecruit/apply.html', target: { ats: 'zohorecruit', tenant: 'mockco', boardToken: 'Careers', jobId: '662807000012591151' } },
+  manatal: {
+    path: '/job/4R8X58YV/manatal/apply.html?one=1', target: { ats: 'manatal', boardToken: 'mockco', jobId: '4R8X58YV' },
+    async candidate(page) { await page.locator('#terms').check(); },
+  },
+  comeet: { path: '/job/D0F6C/comeet/apply.html?one=1', target: { ats: 'comeet', tenant: 'mockco', jobId: 'D0F6C' } },
+  freshteam: { path: '/job/pkEPsllNKrO8/freshteam/apply.html', target: { ats: 'freshteam', tenant: 'mockco', jobId: 'pkEPsllNKrO8' } },
+  paycom: { path: '/job/598660/paycom/apply.html?screen=posting', target: { ats: 'paycom', tenant: 'mockpaycom', jobId: '598660' } },
+  paycor: {
+    path: '/job/8a7883a888e0b74c018907abb1c87729/paycor/apply.html?one=1',
+    target: { ats: 'paycor', tenant: 'mockco', jobId: '8a7883a888e0b74c018907abb1c87729' },
+    // The privacy acknowledgement is the candidate's.
+    async candidate(page) { await page.locator('#ccpa').check(); },
+  },
+  clearcompany: {
+    path: '/job/bce8bbee-d453-2d23-facf-9cb53a2f9538/clearcompany/apply.html',
+    target: { ats: 'clearcompany', tenant: 'mockco', jobId: 'bce8bbee-d453-2d23-facf-9cb53a2f9538' },
+  },
+  applicantpro: {
+    path: '/job/4226269/applicantpro/apply.html?screen=posting', target: { ats: 'applicantpro', tenant: 'mockapplicantpro', jobId: '4226269' },
+    async candidate(page) { await page.locator('#ap-signature').fill('Mockingbird Quillfeather'); },
+  },
+  bullhorn: {
+    path: '/job/1234/bullhorn/apply.html', target: { ats: 'bullhorn', tenant: 'mockco', jobId: '1234' },
+    async candidate(page) { await page.locator('#bh-privacy').check(); },
+  },
+  ceipal: {
+    // The guest form open, as the candidate leaves it (the guard never presses "Apply Now").
+    path: '/job/J1001/ceipal/apply.html', target: { ats: 'ceipal', tenant: 'mockco', jobId: 'J1001' },
+    async candidate(page) {
+      await page.locator('#captcha-code-2').fill('MOCK42');
+      await page.locator('#terms_conditions').check();
+    },
+  },
   icims: {
     // A new candidate: the first run creates the account (code by mail); the resumed run signs in with it.
     path: '/job/I1001/icims/apply.html?new=1',
@@ -81,7 +118,7 @@ export const flows: Record<MockAts, {
 };
 
 /** The flows that meet an account wall first: the candidate says yes to creating the account. */
-export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce'];
+export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce', 'paycom', 'applicantpro'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {
@@ -142,7 +179,8 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
     getJobHints: async () => ({ open: 'unknown', expectedQuestions: [] }),
     // The fixtures render their forms after load: detection waits for the ATS's own marker.
     detect: async (opened) => {
-      await opened.locator(markers[ats].selectors.join(', ')).first().waitFor({ timeout: 15_000 });
+      // Attached, not visible: some markers are page metadata (Manatal's) or a closed dialog's.
+      await opened.locator(markers[ats].selectors.join(', ')).first().waitFor({ state: 'attached', timeout: 15_000 });
       return { kind: 'detected', ats, via: 'page', frame: opened.mainFrame() };
     },
     loadDriver,

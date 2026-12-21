@@ -66,7 +66,8 @@ describe.skipIf(gmail)('the mock ATS, offline (fake orca mail)', () => {
     const report = await runFlow(mock, ats, { emailClient: fakeMail(FAKE_ORCA), reportDir: REPORT_DIR });
     reports.push(report);
     expectSubmitted(mock, report);
-    // Account-based ATSes (Workday, iCIMS, and R49's UKG, ADP and Dayforce) create the account once, with its own code.
+    // Account-based ATSes (Workday, iCIMS, R49's UKG, ADP and Dayforce, R54's Paycom and ApplicantPro) create the account
+    // once, with its own code.
     if (accountFlows.includes(ats)) {
       expect(mock.accounts.filter((entry) => entry.ats === ats && entry.kind === 'created')).toHaveLength(1);
     }

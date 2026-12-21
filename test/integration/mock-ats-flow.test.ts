@@ -53,6 +53,19 @@ it('[R49] ukg: account created with a mailed code, then questions, review, confi
   expect(mock.leaks(JSON.stringify(report))).toBe(false);
 }, 240_000);
 
+// [R54] A code-only account from the SMB and staffing pack (ApplicantPro): Continue with email mails a code, Verify
+// makes the account, then the application, the candidate's own signature, R17's confirmation and the submission code.
+it('[R54] applicantpro: account created with a mailed code, then questions, review, confirmation and one recorded submission', async () => {
+  const report = await runFlow(mock, 'applicantpro', { emailClient: fakeMail(FAKE_ORCA), reportDir });
+  expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);
+  expect(report.steps.at(-1)?.step).toBe('submitted');
+  expect(report.submissions).toBe(1);
+  expect(mock.accounts.filter(({ ats }) => ats === 'applicantpro').map(({ kind }) => kind)).toEqual(['created']);
+  expect(report.audit).toEqual(['submitted']);
+  expect(report.leaked).toBe(false);
+  expect(mock.leaks(JSON.stringify(report))).toBe(false);
+}, 240_000);
+
 it('[R49] lever: question, dummy answers, review, R17 confirmation, mailed code, one recorded submission', async () => {
   const report = await runFlow(mock, 'lever', { emailClient: fakeMail(FAKE_ORCA), reportDir });
   expect(report.steps.map(({ status }) => status)).toEqual(['needs-input', 'review', 'review']);

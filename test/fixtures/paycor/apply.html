@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Paycor Recruiting application (recruitingbypaycor.com/career/SubmitResume.action?clientId=…&id=…), from a
+       sanitized capture of a live posting (December 2026): `.gnewtonSubmitResume`, tied labels, screening questions in
+       `.gnewtonSectionClass` blocks (`.gnewtonQuestionLabelClass label`), a reference block repeating First Name and
+       Email, the privacy acknowledgement and Submit (button.gnewtonSubmitBtn). Values cleared, scripts replaced by
+       ../generic/shims/pack.js. The employer is a placeholder. The live form is one page (`?one=1`). -->
+  <title>Careers | Quillfeather Parks (Paycor fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="paycor">
+  <div class="gnewtonSubmitResume">
+    <div id="gnewtonResumeFormTitle" class="gnewtonResumeFormTitleClass">Application For Employment</div>
+    <section data-screen="contact" data-step>
+      <div class="gnewtonFieldClass"><label for="uploadResumeInput">Resume</label><input id="uploadResumeInput" name="fileUpload" type="file"></div>
+      <div class="gnewtonFieldLabelClass"><span class="gnewtonStar">*</span><label for="firstName">First Name</label></div>
+      <input type="text" id="firstName" name="firstName" class="gnewtonRequired" required>
+      <div class="gnewtonFieldLabelClass"><span class="gnewtonStar">*</span><label for="lastName">Last Name</label></div>
+      <input type="text" id="lastName" name="lastName" class="gnewtonRequired" required>
+      <div class="gnewtonFieldLabelClass"><span class="gnewtonStar">*</span><label for="email">Email</label></div>
+      <input type="email" id="email" name="email" class="gnewtonRequired gnewtonEmail" required>
+      <div class="gnewtonFieldLabelClass"><span class="gnewtonStar">*</span><label for="mobile">Mobile Phone</label></div>
+      <input type="tel" name="mobile" id="mobile" class="gnewtonRequired gnewtonPhone" required data-reject="Please enter a valid phone number">
+      <div class="gnewtonFieldLabelClass"><span class="gnewtonStar">*</span><label for="address1">Address</label></div>
+      <input type="text" id="address1" name="address1" class="gnewtonRequired" required>
+      <div class="gnewtonFieldLabelClass"><span class="gnewtonStar">*</span><label for="city">City</label></div>
+      <input type="text" id="city" name="city" class="gnewtonRequired" required>
+      <div class="gnewtonFieldLabelClass"><span class="gnewtonStar">*</span><label for="zipCode">Postal Code</label></div>
+      <input type="text" id="zipCode" name="zipCode" class="gnewtonRequired gnewtonZipCode" required>
+      <!-- A reference: its labels repeat the candidate's own, so the kit leaves both pairs to the candidate. -->
+      <div id="gnewton_section_190" class="gnewtonSectionClass"><dl><dd>
+        <div class="gnewtonQuestionLabelClass"><label>First Name</label></div>
+        <div class="gnewtonQuestionInputClass"><input name="gnewton_section_190_question_20_answer" type="text" class="gnewtonFieldInputClass" id="gnewotn_input_31"></div>
+        <div class="gnewtonQuestionLabelClass"><label>Email</label></div>
+        <div class="gnewtonQuestionInputClass"><input name="gnewton_section_190_question_40_answer_email" type="email" class="gnewtonFieldInputClass" id="gnewotn_input_33"></div>
+      </dd></dl></div>
+    </section>
+    <section data-screen="questions" data-step>
+      <div id="gnewton_section_70" class="gnewtonSectionClass"><dl><dd><div>
+        <div class="gnewtonQuestionLabelClass"><span class="gnewtonStar">*</span><label>Which shift are you available for?</label></div>
+        <div class="gnewtonQuestionInputClass"><input name="gnewton_section_70_question_10_answer" type="text" class="gnewtonFieldInputClass gnewtonRequired" id="gnewotn_input_16" required></div>
+      </div></dd></dl></div>
+      <div id="gnewtonPrivacyPolicyInfo" class="gnewtonSectionClass noBottomBorder"><dl>
+        <dt class="gnewtonSectionTitleClass">Privacy Policy Acknowledgement</dt>
+        <dd><div class="gnewtonFieldClass"><label><input type="checkbox" id="ccpa" name="ccpa" required> By checking this box, you acknowledge and consent to terms of the privacy policy</label></div></dd>
+      </dl></div>
+    </section>
+    <div id="saveBtnBox" class="gnewtonSaveButtonBar">
+      <button type="button" class="gnewtonBlueBtn gnewtonSubmitBtn" ns-qa="submitBtn" id="gnewotn_input_98" data-next data-next-name="Next" data-final-name="Submit">Next</button>
+    </div>
+  </div>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

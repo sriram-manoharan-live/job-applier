@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- ApplicantPro posting (<company>.applicantpro.com/jobs/<id>), from a sanitized capture of a live posting
+       (December 2026): the inline auth card (#inline_auth) offers "Continue with phone number" or "Continue with
+       email" (each "Verify with a one-time code"); email shows "Enter your email address — We'll look up your account
+       or create a new one." with one call to action. The code screen and the application past it were never opened
+       live (that sends a code): they follow ApplicantPro's own components. It opens signed in, on the application
+       (as a resumed run does); `?screen=posting` opens the posting's identity card. Values cleared, scripts replaced by
+       ../generic/shims/pack.js. The employer is a placeholder. -->
+  <title>Account Executive - Quillfeather Office Jobs (ApplicantPro fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="applicantpro" data-start="contact">
+  <h1>Account Executive</h1>
+  <div id="inline_auth" class="bootstrap-area">
+    <div id="apply_now" class="inline-auth-apply-anchor">
+      <div class="w-flex column inline-auth-card">
+        <section data-screen="posting" class="identity-choice">
+          <button class="w-button secondary identity-choice__option" type="button" aria-label="Continue with phone number" id="by-phone">Continue with phone<br>Verify with a one-time code</button>
+          <button class="w-button secondary identity-choice__option" type="button" aria-label="Continue with email" data-show="account">Continue with email<br>Verify with a one-time code</button>
+        </section>
+        <section data-screen="account">
+          <div class="w-flex column screen-email-entry">
+            <h2 class="screen-email-entry__heading">Enter your email address</h2>
+            <p class="screen-email-entry__subheading">We'll look up your account or create a new one.</p>
+            <label class="screen-email-entry__field-label" for="w-input--92">Email address <span>*</span></label>
+            <input class="w-input__input" id="w-input--92" type="email" name="w-input--92" placeholder="you@example.com" autocomplete="email">
+            <p class="screen-email-entry__error" role="alert" style="display: none;"></p>
+          </div>
+          <div class="inline-auth-card__cta-slot"><button class="w-button primary--bg inline-auth-card__cta" type="button" id="auth-continue" data-show="contact">Continue</button></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <section data-screen="contact" data-step>
+    <h2>Contact Information</h2>
+    <label for="ap-first">First Name *</label><input id="ap-first" type="text" required>
+    <label for="ap-last">Last Name *</label><input id="ap-last" type="text" required>
+    <label for="ap-phone">Phone *</label><input id="ap-phone" type="tel" required data-reject="Enter a valid phone number">
+    <label for="ap-resume">Resume</label><input id="ap-resume" type="file">
+  </section>
+  <section data-screen="questions" data-step>
+    <h2>Questions</h2>
+    <label for="ap-shift">Which shift are you available for? *</label><input id="ap-shift" type="text" required>
+    <label for="ap-signature">Electronic Signature *</label><input id="ap-signature" type="text" required>
+  </section>
+  <footer><button type="button" class="w-button primary--bg" id="ap-next" data-next data-next-name="Next" data-final-name="Submit Application">Next</button></footer>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

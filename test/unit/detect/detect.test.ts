@@ -37,6 +37,17 @@ function fakeFrame({ url = careersUrl, dom = () => [], error, detached = false, 
         return dom().filter((selector) => query.split(', ').includes(selector)).length;
       },
     }),
+    // Detection's one round trip per frame (R54): each ATS's markers against the selectors the frame matches now.
+    evaluate: async (_script: unknown, queries: Array<{ ats: string; selectors: string; embed?: string }>) => {
+      if (error) throw error;
+      const found: Record<string, 'app' | 'embed'> = {};
+      for (const { ats, selectors, embed } of queries) {
+        const shown = dom();
+        if (shown.some((selector) => selectors.split(', ').includes(selector))) found[ats] = 'app';
+        else if (embed && shown.some((selector) => embed.split(', ').includes(selector))) found[ats] = 'embed';
+      }
+      return found;
+    },
   } as unknown as Frame;
 }
 
@@ -117,6 +128,22 @@ describe('detect verdicts', () => {
     expect(await run(page)).toEqual({
       kind: 'mismatch', domAts: ['ashby', 'jobvite'], detail: expect.stringContaining('Ashby, Jobvite'),
     });
+  });
+
+  it.each([
+    ['detached', { error: new Error('boom'), detached: true }],
+    ['navigating', { error: new Error('Execution context was destroyed, most likely because of a navigation') }],
+  ])('[R54] reads a %s frame as showing nothing, and still finds the application beside it', async (_label, options) => {
+    const main = fakeFrame({ dom: () => [app('greenhouse')] });
+
+    expect(await run(fakePage(careersUrl, main, fakeFrame(options)))).toMatchObject({ kind: 'detected', ats: 'greenhouse' });
+  });
+
+  it.each([
+    ['an unrelated error', { error: new Error('boom') }],
+    ['a closed page', { error: new Error('Target closed'), detached: true, closed: true }],
+  ])('[R54] does not hide %s while scanning', async (_label, options) => {
+    await expect(run(fakePage(careersUrl, fakeFrame(options)))).rejects.toThrow(options.error);
   });
 
   it('is unsupported once the deadline passes with no marker', async () => {

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- ClearCompany application (<company>.clearcompany.com/careers/jobs/<uuid>/apply), from a sanitized capture of a
+       live posting (December 2026): form#personal-info-form's first step (names, email twice, mobile, the text opt-in
+       and the "other positions" question as button-styled radios, "I Already Have An Account", Continue), its labels
+       beside their inputs in `.form-group` rows and its `data-localized-key`s. The steps after Continue were not
+       opened live (Continue sends the first step): they use the same rows. Values cleared, scripts replaced by
+       ../generic/shims/pack.js. The company is a placeholder. -->
+  <title>Apply for a job at Quillfeather Logistics (ClearCompany fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="clearcompany">
+  <form id="personal-info-form" class="form-horizontal" role="form" onsubmit="return false">
+    <section data-screen="personal" data-step>
+      <strong data-localized-key="careers.apply.enter-account-information">Enter your information below to begin the application</strong>
+      <div class="form-group"><label class="col-sm-3 control-label" data-localized-key="careers.apply.first-name">First Name</label>
+        <div class="form-field"><input type="text" class="form-control first-name" required data-localized-key="careers.apply.first-name" placeholder="First Name"></div></div>
+      <div class="form-group"><label class="col-sm-3 control-label" data-localized-key="careers.apply.last-name">Last Name</label>
+        <div class="form-field"><input type="text" class="form-control last-name" required placeholder="Last Name"></div></div>
+      <div class="form-group"><label class="col-sm-3 control-label" data-localized-key="careers.apply.email">Email</label>
+        <div class="form-field"><input type="email" class="form-control email" required placeholder="Email"></div></div>
+      <div class="form-group"><label class="col-sm-3 control-label" data-localized-key="careers.apply.email-reenter">Re-enter Email</label>
+        <div class="form-field"><input type="email" class="form-control email-confirm" required placeholder="Re-enter Email"></div></div>
+      <div class="form-group"><label class="col-sm-3 control-label" data-localized-key="careers.apply.mobile-number">Mobile Number</label>
+        <div class="form-field"><input type="text" class="form-control mobile-number" placeholder="Optional" id="cc-mobile" data-reject="Enter a valid mobile number"></div></div>
+      <div class="form-group radio-group sms-opt-in"><label class="radio-label">May we send you text messages about your application?</label>
+        <div class="btn-group" data-toggle="buttons">
+          <label class="btn btn-default"><input type="radio" name="sms-opt-in" value="true" class="sr-only"> <span>Yes</span></label>
+          <label class="btn btn-default"><input type="radio" name="sms-opt-in" value="false" class="sr-only"> <span>No</span></label></div></div>
+      <div class="form-group radio-group future-consideration"><label class="radio-label">Would you like to be considered for other positions now or in the future with this company?</label>
+        <div class="btn-group" data-toggle="buttons">
+          <label class="btn btn-default"><input type="radio" name="future-consideration" value="true" required> <span>Yes</span></label>
+          <label class="btn btn-default"><input type="radio" name="future-consideration" value="false"> <span>No</span></label></div></div>
+    </section>
+    <section data-screen="questions" data-step>
+      <div class="form-group"><label class="col-sm-3 control-label">Which shift are you available for? *</label>
+        <div class="form-field"><input type="text" class="form-control" id="cc-shift" required></div></div>
+    </section>
+    <div class="form-group actions">
+      <button type="button" class="btn btn-default have-account-button" data-localized-key="careers.apply.already-have-account">I Already Have An Account</button>
+      <button type="button" class="btn btn-primary submit-button" data-localized-key="forms.application.continue" data-next data-next-name="Continue" data-final-name="Submit Application">Continue</button>
+    </div>
+  </form>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

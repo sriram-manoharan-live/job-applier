@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Bullhorn Open Source Career Portal (an agency's own domain, `#/jobs/<id>`): app-job-details with its primary
+       "APPLY NOW" (data-automation-id="apply-button"), as seen on a live agency portal (December 2026), and
+       app-apply-modal's Novo form (novo-control rows with labels, a resume upload, the privacy consent) whose Submit
+       sends, from the portal's public open-source templates. Scripts replaced by ../generic/shims/pack.js. The agency
+       is a placeholder. It opens with the modal open, as the candidate leaves it; `?screen=posting` shows the posting. -->
+  <title>Warehouse Associate | Quillfeather Staffing (Bullhorn fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="bullhorn" data-start="contact">
+  <app-root>
+    <section data-screen="posting">
+      <app-job-details>
+        <h1>Warehouse Associate</h1>
+        <p>Springfield, OH · Contract</p>
+        <button type="button" theme="primary" data-automation-id="apply-button" data-show="contact">APPLY NOW</button>
+      </app-job-details>
+    </section>
+    <app-apply-modal>
+      <section data-screen="contact" data-step>
+        <h2>Apply to Warehouse Associate</h2>
+        <novo-control><label for="bh-first">First Name *</label><input id="bh-first" name="firstName" type="text" required></novo-control>
+        <novo-control><label for="bh-last">Last Name *</label><input id="bh-last" name="lastName" type="text" required></novo-control>
+        <novo-control><label for="bh-email">Email *</label><input id="bh-email" name="email" type="email" required></novo-control>
+        <novo-control><label for="bh-phone">Phone *</label><input id="bh-phone" name="phone" type="tel" required data-reject="Enter a valid phone number"></novo-control>
+        <novo-control><label for="bh-resume">Resume *</label><input id="bh-resume" name="resume" type="file"></novo-control>
+      </section>
+      <section data-screen="questions" data-step>
+        <novo-control><label for="bh-shift">Which shift are you available for? *</label><input id="bh-shift" type="text" required></novo-control>
+        <novo-control><label for="bh-privacy">I have read and agree to the privacy policy</label><input id="bh-privacy" type="checkbox"></novo-control>
+      </section>
+      <footer><button type="submit" theme="primary" id="bh-submit" data-next data-next-name="Next" data-final-name="Submit">Next</button></footer>
+    </app-apply-modal>
+  </app-root>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

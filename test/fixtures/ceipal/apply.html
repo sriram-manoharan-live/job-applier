@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- A CEIPAL career portal job (".:: CEIPAL Career Portal ::.", careers_v3/index.html), from sanitized captures of
+       live portal pages (December 2026): "Apply Now" (a[data-target="#apply_without_registration"]) and "Easy Apply"
+       (registration); the guest modal's form#application_form with #easy_* inputs, the phone label that names the
+       address input (for="_method"), the typed captcha, the terms box and Apply (#btn_apply_job_without_reg1).
+       Scripts replaced by ../generic/shims/pack.js. The agency is a placeholder. The live form is one page (`?one=1`). It
+       opens with the guest form open, as the candidate would leave it; `?screen=posting` shows the job with it closed. -->
+  <title>.:: CEIPAL Career Portal ::. (fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="ceipal" data-start="details">
+  <section data-screen="posting">
+    <h1>Java Developer</h1>
+    <a href="#" class="apply_without_reg_btn isATS showAtsApply" data-toggle="modal" data-target="#apply_without_registration" data-show="details">Apply Now</a>
+    <a href="#" id="apply_with_registration_btn" class="apply_with_reg_btn" data-toggle="modal" data-target="#apply_with_registration">Easy Apply</a>
+  </section>
+  <div id="apply_with_registration" class="modal fade apply_with_registration" role="dialog" hidden></div>
+  <div id="apply_without_registration" class="modal fade" role="dialog">
+    <h4 class="modal-title">Apply without Registration</h4>
+    <form id="application_form" name="application_form" onsubmit="return false">
+      <section data-screen="details" data-step>
+        <ul class="crsPop-ul">
+          <li><label for="easy_firstname" class="crsPholder required">First Name</label><input name="firstname" id="easy_firstname" class="crsField form-control" type="text"></li>
+          <li><label for="easy_lastname" class="crsPholder">Last Name</label><input name="lastname" class="crsField form-control" type="text" id="easy_lastname"></li>
+          <li><label for="easy_email" class="crsPholder required">Email</label><input name="email" class="crsField form-control" id="easy_email" type="text"></li>
+          <li><label for="_method" class="crsPholder">Phone</label><input name="mobile_number" class="crsField form-control" type="text" id="easy_mobile_number" required data-reject="Enter a valid phone number"></li>
+          <li><label for="resume_upload" class="crsPholder required">Resume</label><input type="file" name="resume" id="resume_upload"></li>
+        </ul>
+      </section>
+      <section data-screen="more" data-step>
+        <ul class="crsPop-ul">
+          <li><label for="_method" class="crsPholder">Address</label><input name="address" class="crsField form-control" type="text" id="_method"></li>
+          <li><label for="ceipal-shift" class="crsPholder required">Which shift are you available for? *</label><input name="shift" class="crsField form-control" type="text" id="ceipal-shift" required></li>
+          <li><label for="captcha-code-2" class="crsPholder required">Captcha</label><input type="text" name="captcha" id="captcha-code-2" required></li>
+          <li><label for="terms_conditions" class="terms_conditions"><input type="checkbox" name="terms_conditions" id="terms_conditions" value="1"> Accept terms &amp; conditions</label></li>
+        </ul>
+      </section>
+      <div class="crsPop-row"><input class="btn crsAp-btn" id="btn_apply_job_without_reg1" type="button" value="Next" data-next data-next-name="Next" data-final-name="Apply"></div>
+    </form>
+  </div>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

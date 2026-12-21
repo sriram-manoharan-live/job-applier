@@ -108,7 +108,15 @@ export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<Driv
   const { fillTimeoutMs, ...timing } = hooks.walk ?? {};
   const root = ctx.frame ?? ctx.page;
   const { account } = spec;
+  // A portal that renders late (R54: Paycom's posting, Zoho Recruit's form after a skeleton): the walk waits for the
+  // page to show what it is made of, before opening the application and after, so it never reads an empty page. It
+  // goes on when nothing shows in time.
+  const shows = (selectors: readonly string[]) => settles({ guard: ctx.guard, step: 'start', timeoutMs: timing.timeoutMs ?? 15_000 },
+    () => root.locator(selectors.join(', ')).first().isVisible());
+  const accountMarkers = account?.markers ?? [];
+  if (spec.ready) await shows([...(spec.start ?? []), ...spec.ready, ...accountMarkers]);
   await open(root, ctx.guard, spec, hooks.account?.actionMs ?? 5_000);
+  if (spec.ready) await shows([...spec.ready, ...accountMarkers]);
   if (account && await accountShowing(ctx.page, account, root)) {
     const result = await accountStep(ctx, account, hooks.account);
     yield { kind: 'filled', step: 'account', fields: result.fields };

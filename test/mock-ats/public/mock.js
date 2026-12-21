@@ -19,6 +19,9 @@
     lever: 'form#application-form #btn-submit',
     icims: '#iCIMS_SubmitApplication',
   };
+  // The SMB and staffing pack (R54): the shared shim's footer button, which sends only once it is the final one.
+  const pack = ['zohorecruit', 'manatal', 'comeet', 'freshteam', 'paycom', 'paycor', 'clearcompany', 'applicantpro', 'bullhorn', 'ceipal'];
+  for (const name of pack) submitControls[name] = '[data-next][data-final]';
   /** Footer buttons that only send on the last step, by their words. */
   const sendsByName = ['workday', 'ukg', 'adp', 'paylocity', 'dayforce'];
 
@@ -94,6 +97,20 @@
         '<input id="adp-code" autocomplete="one-time-code"><button type="button" aria-label="Verify">Verify</button></div>',
       verify: 'button', after: '?screen=personal',
     },
+    // R54: Paycom's Continue To Application and ApplicantPro's Continue (email) mail a code; the card's one call to
+    // action becomes Verify, so ApplicantPro's Continue gives way to it.
+    paycom: {
+      create: '[data-testid="createAccountNextButton-loadingbutton"]',
+      code: '<div><label for="pc-code">Verification code</label><input id="pc-code" autocomplete="one-time-code">' +
+        '<button type="button" data-testid="verifyCode-loadingbutton">Verify</button></div>',
+      verify: 'button', after: '?screen=contact',
+    },
+    applicantpro: {
+      create: '#auth-continue', hideCreate: true,
+      code: '<label for="ap-code">Enter the code we sent you</label><input id="ap-code" autocomplete="one-time-code">' +
+        '<div class="inline-auth-card__cta-slot"><button type="button" class="w-button primary--bg" id="ap-verify">Verify</button></div>',
+      verify: '#ap-verify', after: '?screen=contact',
+    },
     dayforce: {
       create: '[test-id="candidate-create-account-submit"]', signIn: '[test-id="candidate-sign-in-submit"]',
       code: '<div test-id="verification-code-input"><label for="df-code">Verification code</label>' +
@@ -121,6 +138,7 @@
       const step = document.createElement('div');
       step.innerHTML = account.code;
       form.append(step);
+      if (account.hideCreate) create.hidden = true;
       step.querySelector(account.verify).addEventListener('click', async () => {
         const code = step.querySelector('input').value.trim();
         const verified = await post('/__mock/verify', { flow: started.body.flow, code });

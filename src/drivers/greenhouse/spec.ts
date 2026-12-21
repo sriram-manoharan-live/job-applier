@@ -12,7 +12,8 @@ export const greenhouseSpec = defineSpec({
       ({ ats: 'greenhouse', boardToken: boardToken!, jobId: jobId!, applyUrl: `https://${host}/${boardToken!}/jobs/${jobId!}` }),
   },
   markers: {
-    selectors: ['form#application-form.application--form', 'form#application_form'],
+    // CEIPAL's guest form is also `form#application_form`, inside its own modal (R54): not Greenhouse's.
+    selectors: ['form#application-form.application--form', 'form#application_form:not(#apply_without_registration *)'],
     embed: ['#grnhse_app', 'iframe#grnhse_iframe'],
   },
   buttons: {

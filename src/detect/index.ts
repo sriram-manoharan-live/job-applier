@@ -2,7 +2,7 @@ import type { Frame, Page } from 'playwright';
 import { systemClock, type Clock } from '../net/clock.ts';
 import { parseAtsUrl } from '../resolve/ats-url.ts';
 import type { AtsTarget, DetectableAts as AtsName, KnownTarget } from '../types.ts';
-import { frameMarker, markers, within } from './markers/index.ts';
+import { frameMarkers, markers, within } from './markers/index.ts';
 
 export { confirmAts, markers } from './markers/index.ts';
 export { atsFromUrl, urlMatches } from './url.ts';
@@ -44,8 +44,11 @@ const otherJob = (own: AtsTarget, rule: AtsTarget | undefined) => rule?.ats === 
 
 async function scan(page: Page, rule: AtsTarget | undefined, budgetMs: number): Promise<Scan> {
   const main = page.mainFrame();
-  const found = await Promise.all(page.frames().flatMap((frame) =>
-    atsNames.map(async (ats) => ({ frame, ats, strength: await within(frameMarker(frame, markers[ats]), budgetMs) }))));
+  // One round trip per frame for every ATS (R54: twenty ATSes); a frame that stalls shows nothing.
+  const found = (await Promise.all(page.frames().map(async (frame) => {
+    const shown = await within(frameMarkers(frame, atsNames), budgetMs) ?? {};
+    return atsNames.map((ats) => ({ frame, ats, strength: shown[ats] }));
+  }))).flat();
   const apps = new Map<AtsName, Frame[]>();
   let conflict: Scan['conflict'];
   for (const { frame, ats, strength } of found) {
@@ -148,6 +151,9 @@ export async function detect(page: Page, options: DetectOptions = {}): Promise<D
   const expected = options.expected?.ats === 'generic' ? undefined : options.expected as KnownTarget | undefined;
   const end = clock.now() + timeoutMs;
   await loaded(page, timeoutMs);
+  // Embed slots seen on this URL so far: the last scan before the deadline is short, and with many ATSes to check a
+  // slot it saw before can miss it then. A slot never makes a verdict, it only explains one.
+  let slots = { url: '', seen: new Set<AtsName>() };
   for (;;) {
     const url = page.url();
     // The URL rule: the page's own URL, else the resolver's target.
@@ -168,7 +174,9 @@ export async function detect(page: Page, options: DetectOptions = {}): Promise<D
     const used = [page.mainFrame(), ...[...found.apps.values()].flat()];
     const stale = page.url() !== url || used.some((frame) => navigated.has(frame) || frame.isDetached());
     if (!stale) {
-      const result = judge(page, url, expected, found, deadline);
+      if (slots.url !== url) slots = { url, seen: new Set() };
+      for (const ats of found.slots) slots.seen.add(ats);
+      const result = judge(page, url, expected, { ...found, slots: [...slots.seen].filter((ats) => !found.apps.has(ats)) }, deadline);
       if (result) return result;
     } else if (deadline) {
       return { kind: 'unsupported', detail: 'The page kept navigating, so no application system could be confirmed.' };

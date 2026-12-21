@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Freshteam posting with its application (<company>.freshteam.com/jobs/<id>/<slug>), from a sanitized capture of a
+       live posting (December 2026): `.form-group` rows whose labels are tied to nothing, Rails field names
+       (applicant[lead_attributes[...]]), the parsing resume upload and "Submit Application" (input#submit-button).
+       The live page's reCAPTCHA checkbox is left out: a visible one stops the run before this driver (R18). Values
+       cleared, scripts replaced by ../generic/shims/pack.js. The live form is one page (`?one=1`). It opens with the form open, as the
+       candidate leaves it after "Apply Now"; `?screen=posting` shows the posting with it closed. -->
+  <title>Careers - Quillfeather (Freshteam fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="freshteam" data-start="details">
+  <section data-screen="posting">
+    <h1>Sales Development Representative (Remote)</h1>
+    <a href="#applicant-form" class="btn btn-custom" data-show="details">Apply Now</a>
+  </section>
+  <div id="applicant-form">
+    <section data-screen="details" data-step>
+      <div class="form-group resume"><label>Resume<span class="required">*</span></label>
+        <input class="upload-file" id="uploadFile" type="file" name="applicant[lead_attributes[resumes_attributes][][content]]" title="Apply With Resume"></div>
+      <div class="form-group first_name"><label class="">First Name<span class="required">*</span></label><input size="25" class="form-control" type="text" name="applicant[lead_attributes[first_name]]" id="applicant_lead_attributes[first_name]"></div>
+      <div class="form-group middle_name"><label class="">Middle Name</label><input size="25" class="form-control" type="text" name="applicant[lead_attributes[middle_name]]" id="applicant_lead_attributes[middle_name]"></div>
+      <div class="form-group last_name"><label class="">Last Name<span class="required">*</span></label><input size="25" class="form-control" type="text" name="applicant[lead_attributes[last_name]]" id="applicant_lead_attributes[last_name]"></div>
+      <div class="form-group email"><label class="">Email<span class="required">*</span></label><input size="25" class="form-control" type="text" name="applicant[lead_attributes[email]]" id="applicant_lead_attributes[email]"></div>
+      <div class="form-group mobile"><label class="">Mobile<span class="required">*</span></label><input size="25" class="form-control" type="text" name="applicant[lead_attributes[mobile]]" id="applicant_lead_attributes[mobile]" required data-reject="Mobile number is invalid"></div>
+    </section>
+    <section data-screen="questions" data-step>
+      <div class="form-group"><label class="">Which shift are you available for?<span class="required">*</span></label><input class="form-control" type="text" name="applicant[custom_field_values][shift]" id="shift"></div>
+      <div class="form-group"><label class="">I agree to the privacy policy</label><input type="checkbox" name="applicant[consent]" id="consent"></div>
+    </section>
+    <input type="submit" name="commit" value="Next" class="btn btn-primary btn-lg" id="submit-button" data-next data-next-name="Next" data-final-name="Submit Application">
+  </div>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

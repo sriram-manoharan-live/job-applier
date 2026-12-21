@@ -9,24 +9,31 @@ import { jobvite } from './jobvite.ts';
 import { lever } from './lever.ts';
 import { paylocity } from './paylocity.ts';
 import { smartrecruiters } from './smartrecruiters.ts';
+import { applicantpro, bullhorn, ceipal, clearcompany, comeet, freshteam, manatal, paycom, paycor, zohorecruit } from './smb.ts';
 import type { Marker } from './types.ts';
+import { matchMarkers, type MarkerQuery } from '../page-scripts/markers.ts';
 import { ukg } from './ukg.ts';
 import { workday } from './workday.ts';
 
-export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite, lever, smartrecruiters, icims, ukg, adp, paylocity, dayforce };
+export const markers: Record<DetectableAts, Marker> = { workday, greenhouse, ashby, jobvite, lever, smartrecruiters, icims, ukg, adp, paylocity, dayforce,
+  zohorecruit, manatal, comeet, freshteam, paycom, paycor, clearcompany, applicantpro, bullhorn, ceipal,
+};
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.
 const frameGone = /Execution context was destroyed|Frame was detached|frame got detached/i;
 
-async function present(frame: Frame, selectors: readonly string[]): Promise<boolean> {
+/** `query`'s answer, or `none` when the frame went away mid-check: it has no marker. A closed page is a real failure. */
+async function unlessGone<T>(frame: Frame, query: Promise<T>, none: T): Promise<T> {
   try {
-    return (await frame.locator(selectors.join(', ')).count()) > 0;
+    return await query;
   } catch (error) {
-    // A frame that went away mid-check has no marker. A closed page is a real failure.
-    if (!frame.page().isClosed() && (frame.isDetached() || frameGone.test(String(error)))) return false;
+    if (!frame.page().isClosed() && (frame.isDetached() || frameGone.test(String(error)))) return none;
     throw error;
   }
 }
+
+const present = (frame: Frame, selectors: readonly string[]): Promise<boolean> =>
+  unlessGone(frame, frame.locator(selectors.join(', ')).count().then((count) => count > 0), false);
 
 /** Playwright's `count()` has no timeout, so a stalled frame counts as showing nothing. */
 export async function within<T>(query: Promise<T>, ms: number): Promise<T | undefined> {
@@ -39,9 +46,12 @@ export async function within<T>(query: Promise<T>, ms: number): Promise<T | unde
   }
 }
 
-export async function frameMarker(frame: Frame, marker: Marker): Promise<'app' | 'embed' | undefined> {
-  if (await present(frame, marker.selectors)) return 'app';
-  if (marker.embed && (await present(frame, marker.embed))) return 'embed';
+/** Every ATS's markers in one frame, in one round trip: its application ('app'), or only its embed slot ('embed'). */
+export function frameMarkers(frame: Frame, names: readonly DetectableAts[]): Promise<Partial<Record<DetectableAts, 'app' | 'embed'>>> {
+  const queries: MarkerQuery[] = names.map((ats) => ({
+    ats, selectors: markers[ats].selectors.join(', '), ...(markers[ats].embed && { embed: markers[ats].embed!.join(', ') }),
+  }));
+  return unlessGone(frame, matchMarkers(frame, queries), {});
 }
 
 /**
