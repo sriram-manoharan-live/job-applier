@@ -170,6 +170,8 @@ it('starts on an empty home, onboards the first role from the resume and the Pro
     await page.locator(`#field-voluntary-${field}`).fill('Decline to self-identify');
   }
   await page.getByRole('button', { name: 'Save profile' }).click();
+  // SRI-124: every change is confirmed before it is written.
+  await page.getByRole('button', { name: 'Save these changes' }).click();
   await vi.waitFor(async () => expect(await page.locator('#profile-status').textContent()).toBe('Profile saved. The previous version was kept as a backup.'), { timeout: 15_000 });
   expect(await notice.isHidden()).toBe(true);
 

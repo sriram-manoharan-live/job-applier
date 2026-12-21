@@ -1,11 +1,13 @@
 import { adpSpec } from "../drivers/adp/spec.ts";
 import { dayforceSpec } from "../drivers/dayforce/spec.ts";
 import { greenhouseSpec } from "../drivers/greenhouse/spec.ts";
+import { guestSpecs } from "../drivers/guest/specs.ts";
 import { leverSpec } from "../drivers/lever/spec.ts";
 import { icimsSpec } from "../drivers/icims/spec.ts";
 import { specTarget, type AtsSpec } from "../drivers/kit/spec.ts";
 import { paylocitySpec } from "../drivers/paylocity/spec.ts";
 import { smartrecruitersSpec } from "../drivers/smartrecruiters/spec.ts";
+import { successfactorsSpec } from "../drivers/successfactors/spec.ts";
 import { ukgSpec } from "../drivers/ukg/spec.ts";
 import type { KnownTarget } from "../types.ts";
 
@@ -22,7 +24,7 @@ export function publicUrl(input: string | URL, base?: URL): URL | null {
 }
 
 export function greenhouseTarget(host: string, boardToken: string, jobId: string): KnownTarget {
-  return greenhouseSpec.urls.target(host, [boardToken, jobId]);
+  return greenhouseSpec.urls.target(host, [boardToken, jobId])!;
 }
 
 export function jobviteTarget(tenant: string, jobId: string): KnownTarget {
@@ -44,7 +46,7 @@ export function parseWorkdayPosting(hostname: string, path: string) {
 }
 
 /** The ATSes whose URL rules are their driver specs (R48, R49). */
-export const urlSpecs: readonly (AtsSpec & { urls: NonNullable<AtsSpec['urls']> })[] = [greenhouseSpec, leverSpec, smartrecruitersSpec, icimsSpec, ukgSpec, adpSpec, paylocitySpec, dayforceSpec];
+export const urlSpecs: readonly (AtsSpec & { urls: NonNullable<AtsSpec['urls']> })[] = [greenhouseSpec, leverSpec, smartrecruitersSpec, icimsSpec, ukgSpec, adpSpec, paylocitySpec, dayforceSpec, successfactorsSpec, ...guestSpecs];
 
 /** Pure URL matching for the resolver and ATS detector. */
 export function parseAtsUrl(input: string | URL): KnownTarget | undefined {

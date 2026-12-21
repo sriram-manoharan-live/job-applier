@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- SAP SuccessFactors hosted career site (career<N>.successfactors.com/career?company=<id>&career_job_req_id=<n>).
+       The posting, sign-in and create-account screens are from sanitized captures of two live postings (December 2026):
+       the #careerform form and its hidden #career_company, the #applyButton_top/_bottom page-step buttons, the
+       .extLoginFormContent sign-in (#username, #password, an id-less Sign In), the register link (login_ns=register),
+       the fbclc_* create-account fields and the #dataPrivacyId link that opens the data privacy statement, as captured.
+       The statement dialog, the OTP container's contents and the application screens behind the sign-in were not seen
+       live: they are synthetic, in the same conventions. Values cleared; SuccessFactors' scripts replaced by
+       ../generic/shims/pack.js and the few lines below. The employer is a placeholder. -->
+  <title>Career Opportunities: Material Handler (108309)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; } .g-recaptcha { width: 304px; height: 78px; border: 1px solid #ccc; }</style>
+</head>
+<body data-ats="successfactors" data-start="posting">
+  <form id="careerform" name="careerform" method="post" accept-charset="UTF-8" autocomplete="off" novalidate>
+    <input type="hidden" id="career_company" name="career_company" value="quillfeatherP">
+    <input type="hidden" id="career_ns" name="career_ns" value="job_listing">
+
+    <section data-screen="posting">
+      <h1>Material Handler (108309)</h1>
+      <button type="submit" id="applyButton_top" data-show="sign-in">Apply</button>
+      <button type="submit">Save Job</button>
+      <div class="joqReqDescription"><p>Moves materials around a warehouse. Placeholder description.</p></div>
+      <button type="submit" id="applyButton_bottom" data-show="sign-in">Apply</button>
+    </section>
+
+    <section data-screen="sign-in">
+      <h1>Career Opportunities: Sign In</h1>
+      <div class="content extLoginFormContent">
+        <h2 class="haveAnAccount">Already have an account?</h2>
+        <table role="presentation"><tbody>
+          <tr><td><label for="username" title="Required">Email Address:<span class="required" aria-hidden="true">*</span></label></td>
+            <td><input type="text" name="username" id="username" aria-required="true" autocomplete="username"></td></tr>
+          <tr><td><label for="password" title="Required">Password:<span class="required" aria-hidden="true">*</span></label></td>
+            <td><input type="password" name="password" id="password" aria-required="true" autocomplete="current-password"></td></tr>
+          <tr data-captcha hidden><td><label for="recaptcha_field">Confirm you are not a robot:</label></td>
+            <td><div class="g-recaptcha" id="captchaImg" aria-label="Confirm you are not a robot:"></div></td></tr>
+          <tr><td></td><td class="button_row"><span class="aquabtn active"><span><button data-show="application">Sign In</button></span></span></td></tr>
+        </tbody></table>
+      </div>
+      <h2 class="haveAnAccount">Not a registered user yet?</h2>
+      <div class="bottomLink">
+        <a href="?company=quillfeatherP&amp;login_ns=register&amp;career_ns=job_save&amp;career_job_req_id=108309" data-show="register">Create an account</a>
+        <span>to apply for our career opportunities.</span>
+      </div>
+    </section>
+
+    <section data-screen="register">
+      <h1>Career Opportunities: Create an Account</h1>
+      <table id="fieldsContainer" role="presentation"><tbody>
+        <tr><td><label for="fbclc_userName" title="Required">Email Address: <span class="required">*</span></label></td>
+          <td><input class="form-control" type="text" id="fbclc_userName" name="fbclc_userName" aria-required="true"></td></tr>
+        <tr><td><label for="fbclc_emailConf">Retype Email Address: <span class="required">*</span></label></td>
+          <td><input class="form-control" type="text" id="fbclc_emailConf" name="fbclc_emailConf"></td></tr>
+        <tr><td><label for="fbclc_pwd">Choose Password: <span class="required">*</span></label></td>
+          <td><input class="form-control" type="password" id="fbclc_pwd" name="fbclc_pwd" maxlength="99"></td></tr>
+        <tr><td><label for="fbclc_pwdConf">Retype Password: <span class="required">*</span></label></td>
+          <td><input class="form-control" type="password" id="fbclc_pwdConf" name="fbclc_pwdConf" maxlength="99"></td></tr>
+        <tr><td><label for="fbclc_fName">First Name: <span class="required">*</span></label></td>
+          <td><input class="form-control" type="text" id="fbclc_fName" name="fbclc_fName"></td></tr>
+        <tr><td><label for="fbclc_lName">Last Name: <span class="required">*</span></label></td>
+          <td><input class="form-control" type="text" id="fbclc_lName" name="fbclc_lName"></td></tr>
+        <tr><td><label for="fbclc_ituCode">Country/Region Code:<span class="required">*</span></label></td>
+          <td><select id="fbclc_ituCode" name="fbclc_ituCode"><option value="">- Select -</option><option value="1">United States (+1)</option><option value="44">United Kingdom (+44)</option></select></td></tr>
+        <tr><td><label for="fbclc_phoneNumber">Phone Number:<span class="required">*</span></label></td>
+          <td><input type="text" id="fbclc_phoneNumber" name="fbclc_phoneNumber"></td></tr>
+        <tr><td><label for="fbclc_country">Country/Region of Residence:<span class="required">*</span></label></td>
+          <td><select id="fbclc_country" name="fbclc_country" aria-label="Country/Region of Residence"><option value="">- Select -</option><option value="CA">Canada</option><option value="US">United States</option></select></td></tr>
+        <tr><td><label for="fbclc_campaignEmailEnabled">Hear more about career opportunities</label></td>
+          <td><input type="checkbox" id="fbclc_campaignEmailEnabled" name="fbclc_campaignEmailEnabled"></td></tr>
+        <tr><td><label for="dataPrivacyId">Terms of Use:<span class="required">*</span></label></td>
+          <td class="dpcsHyperlink"><a id="dataPrivacyId" aria-haspopup="dialog" role="button" tabindex="0" aria-label="Terms of Use Read and accept the data privacy statement. Required">Read and accept the data privacy statement.</a>
+            <input type="hidden" id="fbclc_dpcsId" name="fbclc_dpcsId" value=""></td></tr>
+        <tr><td></td><td class="button_row"><span class="aquabtn active"><span><button id="fbclc_createAccountButton" name="fbclc_createAccountButton">Create Account</button></span></span></td></tr>
+      </tbody></table>
+    </section>
+
+    <!-- The statement the create-account form opens: Accept records it on the form. -->
+    <div id="registerDpcs" role="dialog" aria-modal="true" aria-label="Data Privacy Statement" hidden>
+      <h2>Data Privacy Statement</h2>
+      <p>Placeholder statement on how your data privacy is protected.</p>
+      <button type="button" data-dpcs="accept">Accept</button>
+      <button type="button" data-dpcs="decline">Decline</button>
+    </div>
+
+    <div id="applicationFlow">
+      <p data-indicator="Step {n} of {total}"></p>
+
+      <section data-screen="application" data-step>
+        <h1>Apply: Material Handler</h1>
+        <h2>Resume/CV</h2>
+        <label for="resumeUpload">Resume/CV</label><input type="file" id="resumeUpload" name="resumeUpload">
+        <h2>Personal Information</h2>
+        <label for="firstName">First Name:<span class="required">*</span></label><input id="firstName" name="firstName" required>
+        <label for="lastName">Last Name:<span class="required">*</span></label><input id="lastName" name="lastName" required>
+        <label for="contactEmail">Email Address:<span class="required">*</span></label><input id="contactEmail" name="contactEmail" required>
+        <label for="contactEmailConf">Retype Email Address:<span class="required">*</span></label><input id="contactEmailConf" name="contactEmailConf" required>
+        <label for="cellPhone">Cell Phone:<span class="required">*</span></label><input id="cellPhone" name="cellPhone" required data-reject="Enter a valid phone number">
+        <label for="city">City:<span class="required">*</span></label><input id="city" name="city" required>
+        <label for="country">Country/Region of Residence:<span class="required">*</span></label>
+        <select id="country" name="country" required><option value="">- Select -</option><option>Canada</option><option>United States</option></select>
+      </section>
+
+      <section data-screen="questions" data-step>
+        <h1>Application Questions</h1>
+        <label for="authorized">Are you legally authorized to work in the United States?<span class="required">*</span></label>
+        <select id="authorized" name="authorized" required><option value="">- Select -</option><option>Yes</option><option>No</option></select>
+        <label for="heard">How did you hear about this position?</label>
+        <select id="heard" name="heard"><option value="">- Select -</option><option>Company website</option><option>Referral</option></select>
+        <div data-consentbox hidden>
+          <input type="checkbox" id="privacyAgree" name="privacyAgree">
+          <label for="privacyAgree">I have read and accept the data privacy statement</label>
+        </div>
+      </section>
+
+      <section data-screen="review" data-step>
+        <h1>Review and Apply</h1>
+        <label for="esignature">Electronic Signature:</label><input id="esignature" name="esignature">
+      </section>
+
+      <div class="button_row">
+        <button type="button" id="saveDraft">Save Draft</button>
+        <button type="button" data-next data-next-name="Next" data-final-name="Apply" hidden>Next</button>
+      </div>
+    </div>
+
+    <!-- The application's data privacy statement, shown once the application opens. -->
+    <div id="applicationDpcs" role="dialog" aria-modal="true" aria-label="Data Privacy Statement" hidden>
+      <h2>Data Privacy Statement</h2>
+      <p>Quillfeather Builders processes your data as its privacy statement describes. Placeholder text.</p>
+      <button type="button" data-dpcs="accept">Accept</button>
+      <button type="button" data-dpcs="decline">Decline</button>
+    </div>
+  </form>
+  <script>
+    // Query switches beside the shared shim's: ?captcha=1 shows the sign-in's reCAPTCHA; ?dpcs=0 skips the application's
+    // statement; ?consentbox=1 asks for it as a required box on the questions step instead; ?sign=1 makes the
+    // e-signature required. Values never go in the URL.
+    (() => {
+      const params = new URLSearchParams(location.search);
+      if (params.get('captcha') === '1') document.querySelector('[data-captcha]').hidden = false;
+      if (params.get('consentbox') === '1') {
+        document.querySelector('[data-consentbox]').hidden = false;
+        document.getElementById('privacyAgree').required = true;
+      }
+      if (params.get('sign') === '1') document.getElementById('esignature').required = true;
+      const flow = document.getElementById('applicationFlow');
+      const application = document.querySelector('[data-screen="application"]');
+      const statement = document.getElementById('applicationDpcs');
+      let asked = params.get('dpcs') === '0' || params.get('consentbox') === '1';
+      const sync = () => {
+        const hide = !document.querySelector('[data-step]:not([hidden])');
+        if (flow.hidden !== hide) flow.hidden = hide;
+        if (!application.hidden && !asked) {
+          asked = true;
+          statement.hidden = false;
+        }
+      };
+      new MutationObserver(sync).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+      addEventListener('DOMContentLoaded', sync);
+      document.getElementById('dataPrivacyId').addEventListener('click', () => { document.getElementById('registerDpcs').hidden = false; });
+      for (const button of document.querySelectorAll('[data-dpcs]')) {
+        button.addEventListener('click', () => {
+          button.closest('[role="dialog"]').hidden = true;
+          if (button.closest('#registerDpcs')) document.getElementById('fbclc_dpcsId').value = button.dataset.dpcs === 'accept' ? 'true' : '';
+          window.__fixture.model.dpcs = button.dataset.dpcs;
+        });
+      }
+    })();
+  </script>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

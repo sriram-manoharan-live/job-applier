@@ -7,13 +7,15 @@ import type { EmailCodeResult } from './email/index.ts';
 import type { TenantKeychain } from './secrets/index.ts';
 
 /** The ATSes with markers of their own. */
-export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite' | 'lever' | 'smartrecruiters' | 'icims' | 'ukg' | 'adp' | 'paylocity' | 'dayforce';
+export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite' | 'lever' | 'smartrecruiters' | 'icims'
+  | 'bamboohr' | 'rippling' | 'recruitee' | 'teamtailor'
+  | 'ukg' | 'adp' | 'paylocity' | 'dayforce' | 'successfactors';
 /** `generic` is the conservative driver for a portal no driver recognises (R48): it is never detected. */
 export type AtsName = DetectableAts | 'generic';
 
 export interface AtsTarget {
   ats: AtsName;
-  /** Workday tenant, Jobvite careersite, UKG or Dayforce tenant, or ADP client id (`cid`). */
+  /** Workday tenant, Jobvite careersite, UKG or Dayforce tenant, ADP client id (`cid`), or SuccessFactors company id. */
   tenant?: string;
   /** Greenhouse board token, Ashby org, UKG job board or Dayforce career site. */
   boardToken?: string;
@@ -60,6 +62,8 @@ export interface FieldStatus {
   required?: boolean;
   /** Filled with an AI answer the candidate has not reviewed yet (R56): highlighted in the report. */
   ai?: true;
+  /** SRI-124: the page (browser or ATS autofill) changed it after it was filled; it was filled again from the profile. */
+  corrected?: true;
   /** Stored by the engine for a field skipped for want of an answer (`reason: 'no answer'`); reasons are not stored. */
   unanswered?: true;
   /** Why a field was skipped or mismatched. Never contains the field value. */

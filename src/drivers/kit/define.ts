@@ -28,6 +28,11 @@ export interface DriverHooks {
   widgets?: readonly WidgetHook[];
   /** A driver's own plan for some fields (see `KitFillOptions.override`). */
   override?: (ctx: RunContext) => KitFillOptions['override'];
+  /**
+   * Runs before each page fills, after the account step: a driver's own outcome for the page (a consent dialog it
+   * must ask the candidate about), or undefined to fill it as usual.
+   */
+  beforeFill?: (ctx: RunContext, page: string) => Promise<PageFill | undefined>;
   submitApplication?: AtsDriver['submitApplication'];
   /** The ATS's page-step controls that post their form natively (see `AtsDriver.formNavigation`). */
   formNavigation?: AtsDriver['formNavigation'];
@@ -104,7 +109,7 @@ const asPage = (result: AccountResult): PageFill => 'blocked' in result
  * The conservative walk: the account step first when it shows (R20), then every page filled by the kit,
  * through the walker. A wall met mid-flow goes to the same account step.
  */
-export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<DriverHooks, 'widgets' | 'override' | 'walk' | 'account'> = {}): AsyncIterable<StepResult> {
+export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<DriverHooks, 'widgets' | 'override' | 'walk' | 'account' | 'beforeFill'> = {}): AsyncIterable<StepResult> {
   const { fillTimeoutMs, ...timing } = hooks.walk ?? {};
   const root = ctx.frame ?? ctx.page;
   const { account } = spec;
@@ -127,6 +132,8 @@ export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<Driv
   };
   // A notice can come up while a page fills (Paylocity's, after a resume upload): it is closed before Next.
   const fill = async (key: string): Promise<PageFill> => {
+    const own = await hooks.beforeFill?.(ctx, key);
+    if (own) return own;
     const filled = await conservativeFill(root, ctx.guard, ctx.profile as Profile, key, options);
     await dismiss(root, ctx.guard, spec.dismiss);
     return filled;

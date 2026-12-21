@@ -101,9 +101,10 @@ async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> 
   return data as T;
 }
 
-/** An element with attributes and children; strings become text nodes, never markup. */
+/** An element with attributes and children; strings become text nodes, never markup. Controls never take browser autofill (SRI-124). */
 function el(tag: string, attributes: Record<string, string> = {}, ...children: (Node | string)[]): HTMLElement {
   const element = document.createElement(tag);
+  if (['form', 'input', 'textarea', 'select'].includes(tag)) element.setAttribute('autocomplete', 'off');
   for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
   element.append(...children);
   return element;

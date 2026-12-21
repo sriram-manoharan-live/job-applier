@@ -14,12 +14,17 @@ const providers = {
   lever: { endpoint: leverEndpoint, hints: leverHints },
   smartrecruiters: { endpoint: smartrecruitersEndpoint, hints: smartrecruitersHints },
   icims: undefined,
+  bamboohr: undefined,
+  rippling: undefined,
+  recruitee: undefined,
+  teamtailor: undefined,
   generic: undefined,
   // No public posting API for these (R49): the page is the only source.
   ukg: undefined,
   adp: undefined,
   paylocity: undefined,
   dayforce: undefined,
+  successfactors: undefined,
 };
 
 export async function getJobHints(target: AtsTarget, client: HttpClient = defaultHttpClient()): Promise<JobHints> {

@@ -17,6 +17,12 @@ Applicant tracking systems to support (one driver each, behind a common interfac
   Apply asks for a name and email that ADP mails a code to), Paylocity (recruiting.paylocity.com `/Recruiting/Jobs/Details/<id>`,
   no account) and Dayforce (jobs.dayforcehcm.com `…/jobs/<id>`; "Apply without an Account" is taken first). Signatures and
   consents (SMS, attestations) are always left to you.
+- SAP SuccessFactors (R49): hosted career sites (career<N>.successfactors.com|eu, career<N>.sapsf.com|eu,
+  `career?company=<id>&career_job_req_id=<n>`, or the older `sfcareer/jobreqcareer?jobId=<n>&company=<id>`) and Recruiting
+  Marketing sites on the employer's own domain (found by their page; the run stops at their Apply Now, which it never
+  presses: press it yourself, or give the hosted link). Account-based: the Workday rule applies, and a reCAPTCHA on the sign-in is yours to solve. The data privacy statement is
+  asked once per company (`data privacy consent <company id>` in your answers) and accepted from then on; a "No" leaves it
+  to you at review. E-signatures are always yours.
 - Others (e.g. hackajob, LinkedIn wrapper links): resolve to the underlying ATS link; if it needs a login the tool cannot do, stop and ask.
 
 Test links provided by the author:
@@ -233,7 +239,7 @@ your explicit confirmation (R17). Nothing here prints a profile value, so an age
    as `declined`; nothing is sent.
 5. **Workday and iCIMS**: a tenant account is created only after you answer `yes` to the prompt. The generated password goes into the
    macOS Keychain (`job-applier:<tenant-host>`), and the verification code is read from your Gmail through Orca.
-   UKG, ADP and Dayforce follow the same rule (a dry run fills the account form and stops at `blocked: account-required`).
+   UKG, ADP, Dayforce and SuccessFactors follow the same rule (a dry run fills the account form and stops at `blocked: account-required`).
    Their hosts serve every employer, so the Keychain item is `job-applier:<host>/<tenant>`.
 6. **Record the outcome:** `apply report <appId>` prints the ATS, statuses, audit outcomes (`submitted` by `tool` or
    `candidate`, `blocked`, `declined`) and the absolute paths of the screenshots on this machine, with no profile value,
@@ -299,9 +305,9 @@ node bin/apply.ts --version
 ### Local mock ATS (R32)
 
 `test/mock-ats/` is a local server on `127.0.0.1` that serves Greenhouse-, Ashby-, Jobvite-, Workday-, SmartRecruiters-, iCIMS-, UKG-, ADP-,
-Paylocity- and Dayforce-style flows built from the sanitized fixtures, with working Submit, Create Account, Sign In and
+Paylocity-, Dayforce- and SuccessFactors-style flows built from the sanitized fixtures, with working Submit, Create Account, Sign In and
 verification-code endpoints. `npm run e2e:mock` drives each flow through the CLI with the dummy profile: `apply <url>`
-stops for questions, `apply resume --answers` answers them with dummy values, Workday, iCIMS, UKG, ADP and Dayforce create an
+stops for questions, `apply resume --answers` answers them with dummy values, Workday, iCIMS, UKG, ADP, Dayforce and SuccessFactors create an
 account and enter the mailed code (iCIMS's e-signature is typed by the harness as the candidate), the run holds at review, and `apply submit --company … --job-id …` submits and enters the code. The
 server records each submission (field names only). Screenshots and a report (statuses and paths, no codes and no
 mail bodies) go to `test-results/e2e-mock/`.
