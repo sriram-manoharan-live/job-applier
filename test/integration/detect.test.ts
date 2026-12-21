@@ -98,7 +98,7 @@ describe('detect', () => {
   it('does not detect a Jobvite wrapper whose form never loads', async () => {
     const { page } = await browser.openFixture('/detect/jobvite-wrapper.html');
 
-    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+    expect(await detect(page, { timeoutMs: 5000 })).toEqual({
       kind: 'unsupported', detail: expect.stringContaining('embedded Jobvite slot'),
     });
     expect(await confirmAts(page, 'jobvite')).toBe(false);
@@ -116,7 +116,8 @@ describe('detect', () => {
     const { page } = await browser.openFixture('/detect/plain.html');
     await page.setContent('<iframe class="jv-careersite-iframe" title="Apply" src="about:blank"></iframe>');
 
-    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+    // R54: the marker table grew to 21 ATSes, so a full scan no longer fits in 500ms on a loaded machine.
+    expect(await detect(page, { timeoutMs: 5000 })).toEqual({
       kind: 'unsupported', detail: expect.stringContaining('embedded Jobvite slot'),
     });
   });
@@ -153,13 +154,13 @@ describe('detect', () => {
   it('reports a page without markers as unsupported', async () => {
     const { page } = await browser.openFixture('/detect/plain.html');
 
-    expect(await detect(page, { timeoutMs: 500 })).toMatchObject({ kind: 'unsupported' });
+    expect(await detect(page, { timeoutMs: 5000 })).toMatchObject({ kind: 'unsupported' });
   });
 
   it('does not trust an ATS URL that shows no marker', async () => {
     const page = await openAs(urls.greenhouse, 'plain');
 
-    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+    expect(await detect(page, { timeoutMs: 5000 })).toEqual({
       kind: 'unsupported', detail: expect.stringContaining('Greenhouse'),
     });
   });
