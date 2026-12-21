@@ -54,7 +54,7 @@ export function fakeChild() {
   const child = Object.assign(new EventEmitter(), {
     stdout: new PassThrough(),
     /** A killed child ends at once, like one that exits on SIGTERM. */
-    kill: vi.fn(() => { setImmediate(() => finish(null)); return true; }),
+    kill: vi.fn<(signal?: NodeJS.Signals) => boolean>(() => { setImmediate(() => finish(null)); return true; }),
   });
   return { child, finish };
 }

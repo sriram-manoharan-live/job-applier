@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ensureHome } from '../../../src/home/layout.ts';
 import type { HomePaths } from '../../../src/home/layout.ts';
-import { acquireApplicationLock, ApplicationLockBusy } from '../../../src/state/index.ts';
+import { acquireApplicationLock, ApplicationLockBusy, hostLockHolder } from '../../../src/state/index.ts';
 import type { RunMode } from '../../../src/types.ts';
 
 const run = promisify(execFile);
@@ -136,4 +136,21 @@ it('releases the guard when the record cannot be written, and rejects invalid ho
   await expect(acquireApplicationLock(firstHost, 'live')).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(acquireApplicationLock('bad/host', 'dry-run')).rejects.toThrow('Invalid application hostname');
   await expect(acquireApplicationLock('', 'dry-run')).rejects.toThrow('Invalid application hostname');
+});
+
+it('says who holds a host lock: nobody before and after, this process while held, unknown before its record', async () => {
+  expect(await hostLockHolder(firstHost)).toEqual({ held: false });
+  const release = await acquireApplicationLock(firstHost, 'dry-run');
+  expect(await hostLockHolder('FIRST.example.test')).toEqual({ held: true, pid: process.pid });
+  // Checking never takes a held lock away.
+  await expect(acquireApplicationLock(firstHost, 'dry-run')).rejects.toBeInstanceOf(ApplicationLockBusy);
+  const record = (await readdir(path.join(home.root, 'locks'))).find((name) => name.startsWith('host-') && name.endsWith('.lock'))!;
+  await writeFile(path.join(home.root, 'locks', record), '{', { mode: 0o600 });
+  expect(await hostLockHolder(firstHost)).toEqual({ held: true });
+  await writeFile(path.join(home.root, 'locks', record), JSON.stringify({ pid: -4 }), { mode: 0o600 });
+  expect(await hostLockHolder(firstHost)).toEqual({ held: true });
+  await release();
+  expect(await hostLockHolder(firstHost)).toEqual({ held: false });
+  // A free lock is still free after the check.
+  await (await acquireApplicationLock(firstHost, 'dry-run'))();
 });

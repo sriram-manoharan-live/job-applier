@@ -79,6 +79,8 @@ const LABELS: Readonly<Record<string, string>> = {
   'needs-input': 'Needs input',
   blocked: 'Blocked',
   'at-review': 'At review',
+  cancelled: 'Cancelled',
+  interrupted: 'Interrupted',
   submitted: 'Submitted',
   confirmed: 'Confirmed',
   assessment: 'Assessment',
@@ -149,13 +151,16 @@ export function badgesFor(application: Pick<Summary, 'status' | 'mode'>): Badge[
 const movesFrom = (status: string, lifecycle: Lifecycle): readonly string[] =>
   Object.hasOwn(lifecycle.transitions, status) ? lifecycle.transitions[status]! : [];
 
+/** Withdraw has its own control; a cancelled or interrupted run is recorded by the run itself, not chosen by hand. */
+const NOT_A_MOVE: readonly string[] = ['withdrawn', 'cancelled', 'interrupted'];
+
 export const allowedMoves = (status: string, lifecycle: Lifecycle): string[] =>
-  movesFrom(status, lifecycle).filter((next) => next !== 'withdrawn');
+  movesFrom(status, lifecycle).filter((next) => !NOT_A_MOVE.includes(next));
 
 export const canWithdraw = (status: string, lifecycle: Lifecycle): boolean => movesFrom(status, lifecycle).includes('withdrawn');
 
 /** The statuses of an application that is still being filled in, so stored progress may resume. */
-const RESUMABLE: readonly string[] = ['draft', 'needs-input', 'blocked', 'at-review'];
+const RESUMABLE: readonly string[] = ['draft', 'needs-input', 'blocked', 'at-review', 'cancelled', 'interrupted'];
 
 /** Resume is offered only for unfinished progress on an application nobody has closed or sent. */
 export const canResume = (status: string, progress: { finished: boolean } | null): boolean =>

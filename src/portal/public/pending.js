@@ -1,7 +1,8 @@
 // An application's pending questions (answered here, saved to the answers bank), the Re-fill control shown after a
-// profile change, and the live status of the one job that may run at a time (R19).
+// profile change, and the live status of a run started from this page (several may run at once, SRI-126).
 import { el, request, say } from './api.js';
 import { draftPanel } from './drafts.js';
+import { sayError } from './running.js';
 
 const POLL_MS = 1000;
 
@@ -73,7 +74,7 @@ export function questionsForm(appId, questions, resume) {
   save.addEventListener('click', () => { saveAnswers().catch((error) => say(status, error.message, true)); });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    saveAnswers().then(resume).catch((error) => say(status, error.message, true));
+    saveAnswers().then(resume).catch((error) => sayError(status, error));
   });
   return form;
 }
@@ -84,21 +85,25 @@ function describeJob(current) {
   const what = JOB_NAMES[current.kind] ?? 'Resume';
   // A new application has no ID until its run names it.
   const which = current.appId ? current.appId.slice(0, 8) : 'the new application';
+  if (current.state === 'queued') return `${what} queued for ${which} (#${current.position}): it starts when it can; see Running now.`;
   if (current.state === 'running') return `${what} running for ${which}…`;
+  if (current.state === 'at-review') return `${what} stopped at review for ${which}: its window is open.`;
+  if (current.state === 'cancelled') return `${what} cancelled for ${which}: nothing was submitted.`;
   return `${what} finished for ${which}: ${current.status ?? `exit code ${current.exitCode}`}`;
 }
 
 /**
- * Shows the running job's status in `node`, polling until it ends; resolves with the job as it ended (or null). Shows a
- * job started before the page was opened.
+ * Shows a run's status in `node`, polling until it has ended or stopped at review; resolves with the run as it then
+ * stands (or null). Without a run, follows the one asked for last, which may have started before the page was opened.
  */
-export async function followJob(node) {
+export async function followJob(node, started) {
   try {
+    let job = started ?? (await request('GET', '/api/jobs/current')).job;
     for (;;) {
-      const { job } = await request('GET', '/api/jobs/current');
       say(node, job ? describeJob(job) : '');
-      if (!job || job.state !== 'running') return job;
+      if (!job || (job.state !== 'queued' && job.state !== 'running')) return job;
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      job = (await request('GET', `/api/jobs/${job.id}`)).run;
     }
   } catch (error) {
     say(node, error.message, true);

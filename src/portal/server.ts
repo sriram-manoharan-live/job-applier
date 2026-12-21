@@ -5,7 +5,7 @@ import type { HomePaths } from '../home/layout.ts';
 import { createProvider, type LlmProvider } from '../llm/index.ts';
 import { consoleSink, createLogger, type Logger } from '../log/index.ts';
 import { fileSource, isDryRun, loadFromSource, roleSource, type ProfileSource } from '../profile/index.ts';
-import { ApplicationStore } from '../state/index.ts';
+import { ApplicationStore, recoverStale } from '../state/index.ts';
 import { STATUSES, Tracker, TRANSITIONS } from '../tracker/index.ts';
 import type { RunMode } from '../types.ts';
 import { apiRoutes } from './api.ts';
@@ -13,6 +13,7 @@ import { CSRF_HEADER, foreignRequest, safeEqual, Sessions, sessionCookie } from 
 import { HttpError, readJson, sendBody, sendJson } from './http.ts';
 import { JobRunner } from './jobs.ts';
 import { match } from './router.ts';
+import { runnerHooks } from './runs.ts';
 import { readAsset } from './static.ts';
 
 export const LOOPBACK = '127.0.0.1';
@@ -66,11 +67,17 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
   const source = given.kind === 'file' ? fileSource(given.path) : roleSource(given.home, given.role);
   const logger = options.logger ?? createLogger({ sink: consoleSink() });
   const sessions = new Sessions(options.token);
-  const runner = options.runner ?? new JobRunner();
   const store = new ApplicationStore(home);
+  const tracker = new Tracker(home, { applications: store });
+  // SRI-126: how many applications fill at once (config.json portal.maxConcurrent); an unreadable config keeps the default.
+  const limit = await loadConfig(home.root).then((config) => config.portal.maxConcurrent, () => undefined);
+  const runner = options.runner ?? new JobRunner({ ...(limit !== undefined && { limit }) });
+  runner.attach(runnerHooks(store, tracker));
+  // A run whose process is gone (a crash, a closed terminal) is resumable, never busy: mark it interrupted.
+  await recoverStale(store, (state) => tracker.recordOutcome(state, 'portal')).catch(() => undefined);
   const routes = apiRoutes({
     home,
-    tracker: new Tracker(home, { applications: store }),
+    tracker,
     store,
     source,
     runner,
@@ -166,7 +173,7 @@ export async function startPortal(options: PortalOptions): Promise<Portal> {
         server.close(() => resolve());
         server.closeAllConnections();
       });
-      // A resume still running is stopped, and its answers file removed, before the portal is gone.
+      // Every run still going is stopped, and its answers file removed, before the portal is gone.
       await runner.stop();
     },
   };
