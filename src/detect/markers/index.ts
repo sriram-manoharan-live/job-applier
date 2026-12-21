@@ -11,6 +11,7 @@ import { bamboohr, rippling, recruitee, teamtailor } from '../../drivers/guest/s
 import { lever } from './lever.ts';
 import { paylocity } from './paylocity.ts';
 import { smartrecruiters } from './smartrecruiters.ts';
+import { successfactors } from './successfactors.ts';
 import type { Marker } from './types.ts';
 import { ukg } from './ukg.ts';
 import { workday } from './workday.ts';
@@ -21,6 +22,7 @@ export const markers: Record<DetectableAts, Marker> = {
   rippling: specMarker(rippling),
   recruitee: specMarker(recruitee),
   teamtailor: specMarker(teamtailor),
+  successfactors,
 };
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.

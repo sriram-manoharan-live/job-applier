@@ -78,7 +78,7 @@ async function resolveEmployer(url: URL, client: HttpClient, fromApplyLink = fal
   const match = teamtailor.urls.path.exec(page.pathname.replace(/\/$/, ""));
   if (match && [...elements(html, "form"), ...elements(html, "body")].some(({ attributes }) =>
     /(?:^|\s)careersite--(?:ready|form|job-application|jobs)(?:\s|$)/.test(attributes.get("data-controller") ?? ""))) {
-    return teamtailor.urls.target(page.hostname, match.slice(1), page.searchParams);
+    return teamtailor.urls.target(page.hostname, match.slice(1), page.searchParams)!;
   }
   if (postingId && linksToHackajobLogin(html, page, postingId)) return loginRequired;
   if (job?.ats === "greenhouse") {

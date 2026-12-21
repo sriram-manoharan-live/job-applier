@@ -9,13 +9,13 @@ import type { TenantKeychain } from './secrets/index.ts';
 /** The ATSes with markers of their own. */
 export type DetectableAts = 'workday' | 'greenhouse' | 'ashby' | 'jobvite' | 'lever' | 'smartrecruiters' | 'icims'
   | 'bamboohr' | 'rippling' | 'recruitee' | 'teamtailor'
-  | 'ukg' | 'adp' | 'paylocity' | 'dayforce';
+  | 'ukg' | 'adp' | 'paylocity' | 'dayforce' | 'successfactors';
 /** `generic` is the conservative driver for a portal no driver recognises (R48): it is never detected. */
 export type AtsName = DetectableAts | 'generic';
 
 export interface AtsTarget {
   ats: AtsName;
-  /** Workday tenant, Jobvite careersite, UKG or Dayforce tenant, or ADP client id (`cid`). */
+  /** Workday tenant, Jobvite careersite, UKG or Dayforce tenant, ADP client id (`cid`), or SuccessFactors company id. */
   tenant?: string;
   /** Greenhouse board token, Ashby org, UKG job board or Dayforce career site. */
   boardToken?: string;

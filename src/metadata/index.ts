@@ -24,6 +24,7 @@ const providers = {
   adp: undefined,
   paylocity: undefined,
   dayforce: undefined,
+  successfactors: undefined,
 };
 
 export async function getJobHints(target: AtsTarget, client: HttpClient = defaultHttpClient()): Promise<JobHints> {

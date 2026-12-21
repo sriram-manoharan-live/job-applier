@@ -679,8 +679,9 @@ async function stopBlocked(current: Run, page: Page, reason: BlockedReason, deta
 
 async function stopOnChallenge(current: Run, page: Page, response?: Response | null, driver?: AtsDriver): Promise<CommandOutcome | undefined> {
   const challenge = await detectChallenge(page, response);
-  // R20: a sign-in form that is the driver's own account step is the driver's to finish (or stop at), not a wall.
-  if (challenge === 'login-required' && driver?.accountWall && await driver.accountWall(page, current.target)) return undefined;
+  // R20: a sign-in form that is the driver's own account step is the driver's to finish (or stop at), not a wall; so is
+  // a captcha on that form (SuccessFactors'), which the account step never solves: it stops at account-required.
+  if ((challenge === 'login-required' || challenge === 'captcha') && driver?.accountWall && await driver.accountWall(page, current.target)) return undefined;
   return challenge && stopBlocked(current, page, challenge, 'The site asked for something only you can do.');
 }
 

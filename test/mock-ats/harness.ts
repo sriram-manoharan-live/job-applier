@@ -72,6 +72,11 @@ export const flows: Record<MockAts, {
   dayforce: {
     path: '/job/239470/dayforce/apply.html?guest=0', target: { ats: 'dayforce', tenant: 'mockdayforce', boardToken: 'CANDIDATEPORTAL', jobId: '239470' },
   },
+  // R49: the first run creates the account (the data privacy statement accepted in its dialog, a code by mail) and
+  // stops to ask the application's statement; the resumed run signs in with the saved password and accepts it.
+  successfactors: {
+    path: '/job/108309/successfactors/apply.html', target: { ats: 'successfactors', tenant: 'mocksf', jobId: '108309' },
+  },
   icims: {
     // A new candidate: the first run creates the account (code by mail); the resumed run signs in with it.
     path: '/job/I1001/icims/apply.html?new=1',
@@ -85,7 +90,7 @@ export const flows: Record<MockAts, {
 };
 
 /** The flows that meet an account wall first: the candidate says yes to creating the account. */
-export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce'];
+export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce', 'successfactors'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {
@@ -146,7 +151,8 @@ export async function runFlow(mock: MockAtsServer, ats: MockAts, options: {
     getJobHints: async () => ({ open: 'unknown', expectedQuestions: [] }),
     // The fixtures render their forms after load: detection waits for the ATS's own marker.
     detect: async (opened) => {
-      await opened.locator(markers[ats].selectors.join(', ')).first().waitFor({ timeout: 15_000 });
+      // A marker on show: SuccessFactors' first one is a hidden field of its form.
+      await opened.locator(markers[ats].selectors.join(', ')).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
       return { kind: 'detected', ats, via: 'page', frame: opened.mainFrame() };
     },
     loadDriver,

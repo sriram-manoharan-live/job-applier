@@ -22,6 +22,7 @@ const urls: Record<AtsName, string> = {
   recruitee: 'https://acme.recruitee.com/o/designer',
   rippling: 'https://ats.rippling.com/acme/jobs/123',
   icims: 'https://careers-acme.icims.com/jobs/1001/robotics-technician/job?mode=apply&apply=yes',
+  successfactors: 'https://career10.successfactors.com/career?company=acmeP&career_ns=job_listing&career_job_req_id=108309',
 };
 const allAts = Object.keys(urls) as AtsName[];
 

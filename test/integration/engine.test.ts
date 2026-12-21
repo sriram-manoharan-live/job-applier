@@ -682,3 +682,24 @@ describe('[R49] an ATS\'s own sign-in page', () => {
   });
 });
 
+// [R49] SuccessFactors: the posting's Apply opens a sign-in that some tenants guard with a reCAPTCHA. That captcha is
+// part of the driver's own account step, which never solves it: the dry run stops at account-required with the form
+// filled, not at captcha, and nothing is sent.
+describe('[R49] a captcha on the ATS\'s own sign-in form', () => {
+  const sfUrl = () => `${inject('fixtureOrigin')}/successfactors/apply.html?captcha=1`;
+  const sfTarget = (): AtsTarget => ({ ats: 'successfactors', tenant: 'quillfeatherP', jobId: '108309', applyUrl: sfUrl() });
+
+  it('is the account step\'s: the dry run stops at account-required, nothing sent', async () => {
+    const { deps } = fakeDeps({
+      resolve: vi.fn<EngineDeps['resolve']>(async () => sfTarget()), loadDriver: (ats) => loadDriver(ats),
+      detect: vi.fn<EngineDeps['detect']>(async (page) => ({ kind: 'detected', ats: 'successfactors', via: 'page', frame: page.mainFrame() })),
+    });
+    const run = await cli(deps, [sfUrl()]);
+    expect(run.code).toBe(20);
+    expect(run.result).toMatchObject({ status: 'blocked', step: 'account', blocked: { reason: 'account-required' } });
+    const log = await readFile(path.join(home, 'applications', applicationId(sfTarget()), 'steps.log'), 'utf8');
+    expect(log).toMatch(/"step":"account","fieldKey":"account.email","status":"filled"/);
+    expect(log).toContain('sign-in: Dangerous action refused in dry-run');
+  });
+});
+
