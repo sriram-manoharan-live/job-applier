@@ -24,6 +24,8 @@ export interface DriverHooks {
   confirm?: (page: Page) => Promise<boolean>;
   /** In place of the spec's URL rules. */
   matches?: (url: URL) => boolean;
+  /** Upload before filling when resume parsing can overwrite the candidate's details. */
+  resumeFirst?: boolean;
   /** Custom widgets the conservative fill hands to code. */
   widgets?: readonly WidgetHook[];
   /** A driver's own plan for some fields (see `KitFillOptions.override`). */
@@ -109,7 +111,7 @@ const asPage = (result: AccountResult): PageFill => 'blocked' in result
  * The conservative walk: the account step first when it shows (R20), then every page filled by the kit,
  * through the walker. A wall met mid-flow goes to the same account step.
  */
-export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<DriverHooks, 'widgets' | 'override' | 'walk' | 'account' | 'beforeFill'> = {}): AsyncIterable<StepResult> {
+export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<DriverHooks, 'resumeFirst' | 'widgets' | 'override' | 'walk' | 'account' | 'beforeFill'> = {}): AsyncIterable<StepResult> {
   const { fillTimeoutMs, ...timing } = hooks.walk ?? {};
   const root = ctx.frame ?? ctx.page;
   const { account } = spec;
@@ -125,6 +127,7 @@ export async function* kitSteps(ctx: RunContext, spec: AtsSpec, hooks: Pick<Driv
     await open(root, ctx.guard, spec, hooks.account?.actionMs ?? 5_000);
   }
   const options = {
+    resumeFirst: !!hooks.resumeFirst,
     fields: spec.fields, labelFrom: spec.questions, accountWall: spec.accountWall, widgets: hooks.widgets, override: hooks.override?.(ctx),
     candidateOnly: spec.candidateOnly,
     ...(account && { account: async () => asPage(await accountStep(ctx, account, hooks.account)) }),

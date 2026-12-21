@@ -9,6 +9,7 @@ import { jobvite } from './jobvite.ts';
 import { specMarker } from '../../drivers/kit/spec.ts';
 import { bamboohr, rippling, recruitee, teamtailor } from '../../drivers/guest/specs.ts';
 import { lever } from './lever.ts';
+import { workable } from './workable.ts';
 import { paylocity } from './paylocity.ts';
 import { smartrecruiters } from './smartrecruiters.ts';
 import { successfactors } from './successfactors.ts';
@@ -22,7 +23,7 @@ export const markers: Record<DetectableAts, Marker> = {
   rippling: specMarker(rippling),
   recruitee: specMarker(recruitee),
   teamtailor: specMarker(teamtailor),
-  successfactors,
+  workable, successfactors,
 };
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.

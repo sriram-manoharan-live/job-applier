@@ -41,6 +41,10 @@ export const flows: Record<MockAts, {
     // Sponsorship reveals the visa question, which the profile cannot answer.
     profile: { workAuthorization: { authorizedUS: true, requiresSponsorship: true } },
   },
+  workable: {
+    path: '/job/ABC1234567/workable/apply.html?account=1',
+    target: { ats: 'workable', boardToken: 'mockco', jobId: 'ABC1234567' },
+  },
   bamboohr: { path: '/job/101/bamboohr/apply.html?ask=1', target: { ats: 'bamboohr', boardToken: 'mockco', jobId: '101' } },
   rippling: { path: '/job/102/rippling/apply.html?ask=1', target: { ats: 'rippling', boardToken: 'mockco', jobId: '102' } },
   recruitee: { path: '/job/103/recruitee/apply.html?ask=1', target: { ats: 'recruitee', boardToken: 'mockco', jobId: '103' } },
@@ -90,7 +94,7 @@ export const flows: Record<MockAts, {
 };
 
 /** The flows that meet an account wall first: the candidate says yes to creating the account. */
-export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce', 'successfactors'];
+export const accountFlows: readonly MockAts[] = ['workday', 'icims', 'ukg', 'adp', 'dayforce', 'workable', 'successfactors'];
 
 export interface StepReport { step: string; status: string; exitCode?: number }
 export interface FlowReport {

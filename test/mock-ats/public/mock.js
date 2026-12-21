@@ -12,6 +12,7 @@
     smartrecruiters: '[data-test="oneclick-submit"]',
     workday: '[data-automation-id="bottom-navigation-next-button"]',
     // The payroll suites (R49): one footer button that reads Submit Application on the last step.
+    workable: '[data-ui="apply-button"]',
     ukg: '[data-next]',
     adp: '[data-next]',
     paylocity: '[data-automation-id="btnNext"]',
@@ -88,6 +89,11 @@
   // The payroll suites' account steps (R49): Create Account (or ADP's Continue) mails a code, asked for in the
   // account form itself; Verify makes the account and the application starts. Sign In is recorded.
   const accounts = {
+    workable: {
+      create: '[data-ui="create-account"]',
+      code: '<input id="verification-code" autocomplete="one-time-code"><button type="button" id="verify-code">Verify</button>',
+      verify: '#verify-code', after: '?ask=1',
+    },
     ukg: {
       create: '#sign-up', signIn: '#sign-in',
       code: '<form data-form-primary="true" onsubmit="return false"><label for="code">Verification code</label>' +

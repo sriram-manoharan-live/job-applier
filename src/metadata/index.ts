@@ -22,6 +22,7 @@ const providers = {
   // No public posting API for these (R49): the page is the only source.
   ukg: undefined,
   adp: undefined,
+  workable: undefined,
   paylocity: undefined,
   dayforce: undefined,
   successfactors: undefined,

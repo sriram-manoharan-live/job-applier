@@ -15,6 +15,7 @@ const urls: Record<AtsName, string> = {
   adp: 'https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=11111111-2222-3333-4444-555555555555&jobId=9201150089656_1',
   paylocity: 'https://recruiting.paylocity.com/Recruiting/Jobs/Apply/4732101',
   dayforce: 'https://jobs.dayforcehcm.com/en-US/acme/CANDIDATEPORTAL/jobs/239470/apply',
+  workable: 'https://apply.workable.com/acme/j/ABC1234567/apply/',
   lever: 'https://jobs.lever.co/acme/58db3f8e-b108-47d1-9e6e-87a1712497cd/apply',
   smartrecruiters: 'https://jobs.smartrecruiters.com/Acme/743999912345678-platform-engineer',
   bamboohr: 'https://acme.bamboohr.com/careers/123',
@@ -28,6 +29,10 @@ const allAts = Object.keys(urls) as AtsName[];
 
 const server = useFixtureServer();
 const browser = useFixtureBrowser(server);
+
+// Static pages need a complete marker scan at the deadline. Allow the browser round trips
+// for every ATS and frame to finish even when Chromium is busy. Unit tests cover polling.
+const detectStatic = (page: Page, timeoutMs: number) => detect(page, { timeoutMs, pollMs: 5_000 });
 
 /** Serves a fixture under a real ATS URL, entirely offline. */
 async function openAs(url: string, fixture: string): Promise<Page> {
@@ -76,7 +81,7 @@ describe('detect', () => {
   it('stops with an explanation when a Greenhouse URL serves Ashby markers', async () => {
     const page = await openAs(urls.greenhouse, 'ashby');
 
-    expect(await detect(page, { timeoutMs: 1500 })).toEqual({
+    expect(await detectStatic(page, 1500)).toEqual({
       kind: 'mismatch',
       urlAts: 'greenhouse',
       domAts: ['ashby'],
@@ -87,7 +92,7 @@ describe('detect', () => {
   it('does not detect a Jobvite wrapper whose form never loads', async () => {
     const { page } = await browser.openFixture('/detect/jobvite-wrapper.html');
 
-    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+    expect(await detectStatic(page, 500)).toEqual({
       kind: 'unsupported', detail: expect.stringContaining('embedded Jobvite slot'),
     });
     expect(await confirmAts(page, 'jobvite')).toBe(false);
@@ -105,7 +110,7 @@ describe('detect', () => {
     const { page } = await browser.openFixture('/detect/plain.html');
     await page.setContent('<iframe class="jv-careersite-iframe" title="Apply" src="about:blank"></iframe>');
 
-    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+    expect(await detectStatic(page, 500)).toEqual({
       kind: 'unsupported', detail: expect.stringContaining('embedded Jobvite slot'),
     });
   });
@@ -117,7 +122,7 @@ describe('detect', () => {
     await page.context().route(frameUrl, (route) => route.fulfill({ contentType: 'text/html', body }));
     await page.setContent(`<iframe src="${frameUrl}"></iframe>`);
 
-    expect(await detect(page, { timeoutMs: 1500 })).toEqual({
+    expect(await detectStatic(page, 1500)).toEqual({
       kind: 'mismatch', urlAts: 'greenhouse', domAts: ['ashby'], detail: expect.stringContaining('embedded frame'),
     });
   });
@@ -134,7 +139,7 @@ describe('detect', () => {
   it('[R49] stops when a Lever URL serves Greenhouse markers', async () => {
     const page = await openAs(urls.lever, 'greenhouse');
 
-    expect(await detect(page, { timeoutMs: 5000 })).toEqual({
+    expect(await detectStatic(page, 5000)).toEqual({
       kind: 'mismatch', urlAts: 'lever', domAts: ['greenhouse'], detail: expect.stringMatching(/Lever job.*Greenhouse markers/),
     });
   });
@@ -142,13 +147,13 @@ describe('detect', () => {
   it('reports a page without markers as unsupported', async () => {
     const { page } = await browser.openFixture('/detect/plain.html');
 
-    expect(await detect(page, { timeoutMs: 500 })).toMatchObject({ kind: 'unsupported' });
+    expect(await detectStatic(page, 500)).toMatchObject({ kind: 'unsupported' });
   });
 
   it('does not trust an ATS URL that shows no marker', async () => {
     const page = await openAs(urls.greenhouse, 'plain');
 
-    expect(await detect(page, { timeoutMs: 500 })).toEqual({
+    expect(await detectStatic(page, 500)).toEqual({
       kind: 'unsupported', detail: expect.stringContaining('Greenhouse'),
     });
   });
