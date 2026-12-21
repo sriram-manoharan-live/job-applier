@@ -29,8 +29,11 @@ export interface AtsSpec {
      * there and match its pattern in full, or the URL is not one of the ATS's postings.
      */
     readonly query?: Readonly<Record<string, RegExp>>;
-    /** `params` are the URL's own; `target` builds an apply URL holding only those it needs. */
-    readonly target: (host: string, groups: readonly string[], params: URLSearchParams) => KnownTarget;
+    /**
+     * `params` are the URL's own; `target` builds an apply URL holding only those it needs. Undefined: the URL
+     * still names no posting (SuccessFactors names its job by one of two parameters).
+     */
+    readonly target: (host: string, groups: readonly string[], params: URLSearchParams) => KnownTarget | undefined;
   };
   /** Present only once the ATS's own UI is on the page; `embed` is a host page's slot for its frame. */
   readonly markers: { readonly selectors: readonly string[]; readonly embed?: readonly string[] };
@@ -97,6 +100,13 @@ export interface AccountSpec {
   readonly fields?: Readonly<Record<string, string>>;
   /** The account terms box, ticked only after the candidate's yes, which names those terms. */
   readonly consent?: string;
+  /**
+   * With it, `consent` is not a box but the control that opens the terms (SuccessFactors' data privacy statement),
+   * and this is the statement's own Accept: both clicked only after the candidate's yes.
+   */
+  readonly consentAccept?: string;
+  /** The longest password the ATS takes (SuccessFactors': 18); generated passwords are this long at most. */
+  readonly passwordLength?: number;
   /** Signs in with a saved password. */
   readonly signIn?: string;
   /** Creates the account, or sends the code that does. */
@@ -130,13 +140,16 @@ const account = z.object({
   verifyPassword: selector.optional(),
   fields: z.record(selector, profilePath).optional(),
   consent: selector.optional(),
+  consentAccept: selector.optional(),
+  passwordLength: z.number().int().min(12).max(64).optional(),
   signIn: selector.optional(),
   create: selector,
   code: selector.optional(),
   verify: selector.optional(),
 }).refine((value) => (value.code === undefined) === (value.verify === undefined), 'a code field needs its verify control, and the other way round')
   .refine((value) => value.password !== undefined || value.code !== undefined, 'an account without a password needs a code field')
-  .refine((value) => value.signIn === undefined || value.password !== undefined, 'signing in needs a password field');
+  .refine((value) => value.signIn === undefined || value.password !== undefined, 'signing in needs a password field')
+  .refine((value) => value.consentAccept === undefined || value.consent !== undefined, 'a consent Accept needs the control that opens the terms');
 
 const specSchema = z.object({
   ats: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/, 'lower-case letters, digits and dashes'),

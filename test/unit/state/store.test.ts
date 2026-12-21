@@ -35,6 +35,17 @@ afterEach(async () => {
   await rm(path.dirname(home.root), { recursive: true, force: true });
 });
 
+it('keeps corrected fields and the labels the site prefilled, and drops them on a restart (SRI-124)', async () => {
+  await store.create(input);
+  const field = { key: 'email', step: 'fill', status: 'filled', corrected: true } as const;
+  const updated = await store.update(appId, { fields: [field], prefilled: ['Referral code'] });
+  expect(updated).toMatchObject({ fields: [field], prefilled: ['Referral code'] });
+  expect(await store.load(appId)).toEqual(updated);
+  // Kept when an update does not name them.
+  expect(await store.update(appId, { currentStep: 'review' })).toMatchObject({ prefilled: ['Referral code'] });
+  expect((await store.restart(appId, input)).prefilled).toBeUndefined();
+});
+
 it('creates, updates, and reloads private versioned state with value-free field and result records', async () => {
   expect(await store.load(appId)).toBeUndefined();
   const initial = await store.create(input);

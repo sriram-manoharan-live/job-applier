@@ -5,7 +5,7 @@ import { safeDecode, sanitizeUrl, sanitizeUrlsInText } from "./url.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type LogStatus =
-  FieldStatus["status"] | "started" | "done" | "failed" | "blocked";
+  FieldStatus["status"] | "corrected" | "started" | "done" | "failed" | "blocked";
 
 /** What may be logged. There is deliberately no field for a field's value. */
 export interface LogEvent {

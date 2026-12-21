@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Reduced from ratehub.bamboohr.com/careers/2 after opening the form. -->
+<title>Support Engineer - Mockco</title>
+<body>
+<form id="job-application-form" onsubmit="return false">
+  <h2>Contact details</h2>
+  <label>First Name<input id="firstName" name="firstName"></label>
+  <label>Last Name<input id="lastName" name="lastName"></label>
+  <label>Email<input type="email" name="email" required></label>
+  <button form="job-application-form" type="submit">Submit Application</button>
+</form>
+<script src="/generic/shims/guest-steps.js"></script>
+<script>
+  if (query.has('open') || query.has('open-failed')) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.biId = 'careers-site-apply-button';
+    button.textContent = 'Apply for This Job';
+    button.onclick = () => { if (query.has('open')) button.replaceWith(form); };
+    form.replaceWith(button);
+  }
+</script>
+</body>

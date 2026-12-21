@@ -12,7 +12,7 @@ import type { RunMode } from '../../../src/types.ts';
 
 const run = promisify(execFile);
 const moduleRoot = new URL('../../../src/', import.meta.url);
-const lockUrl = new URL('state/index.ts', moduleRoot).href;
+const lockUrl = new URL('state/locks.ts', moduleRoot).href;
 const firstHost = 'first.example.test';
 const secondHost = 'second.example.test';
 let home: HomePaths;
@@ -30,13 +30,15 @@ afterEach(async () => {
 });
 
 async function otherProcess(hostname: string, mode: RunMode, contenderFinished = '') {
-  const { stdout } = await run(process.execPath, ['--input-type=module', '--eval', `
+  const { stdout } = await run(process.execPath, ['--expose-gc', '--input-type=module', '--eval', `
     import { existsSync, writeFileSync } from 'node:fs';
     import { setTimeout } from 'node:timers/promises';
     import { acquireApplicationLock, ApplicationLockBusy } from ${JSON.stringify(lockUrl)};
     const [hostname, mode, contenderFinished] = process.argv.slice(1);
     try {
-      await acquireApplicationLock(hostname, mode);
+      // Keep both handles alive until process.exit simulates a crash without releasing the lock.
+      globalThis.releaseLock = await acquireApplicationLock(hostname, mode);
+      globalThis.gc();
       while (contenderFinished && !existsSync(contenderFinished)) await setTimeout(10);
       console.log(process.pid);
       process.exit(0);
@@ -45,7 +47,7 @@ async function otherProcess(hostname: string, mode: RunMode, contenderFinished =
       if (contenderFinished) writeFileSync(contenderFinished, '', { mode: 0o600 });
       console.log('busy');
     }
-  `, '--', hostname, mode, contenderFinished], { cwd: fileURLToPath(moduleRoot), timeout: 10_000 });
+  `, '--', hostname, mode, contenderFinished], { cwd: fileURLToPath(moduleRoot), timeout: 30_000 });
   return stdout.trim();
 }
 

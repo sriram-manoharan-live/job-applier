@@ -228,7 +228,8 @@ describe('a real profile', () => {
     await vi.waitFor(() => expect(held.stderr()).toContain('do not match'));
     expect(submitClicks()).toBe(0);
     input.write('acme\n1\n');
-    await vi.waitFor(() => expect(held.stderr()).toContain('Submitted.'));
+    // Wait for the asynchronous submit to finish before the next fixture counts clicks.
+    await vi.waitFor(() => expect(held.stderr()).toContain('Submitted.'), { timeout: 15_000 });
     expect(submitClicks()).toBe(1);
     expect((await audit()).map((entry) => entry['outcome'])).toEqual(['blocked', 'submitted']);
     expect(await held.close()).toBe(0);

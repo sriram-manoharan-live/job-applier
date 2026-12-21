@@ -63,6 +63,9 @@ describe('[R48] spec validation', () => {
     ['host rule half-anchored', { urls: { hostPattern: /^acme\.example/, path: /x/, target: nothing } }, 'urls.hostPattern: anchored'],
     ['hosts or rule', { urls: { path: /x/, target: nothing } }, 'urls: hosts or a hostPattern'],
     ['candidate-only', { candidateOnly: { selectors: [''], labels: 'sign' } }, 'candidateOnly.selectors.0:'],
+    // [R49] SuccessFactors: terms that open in a dialog, and a cap on the password's length.
+    ['terms Accept without its opener', { account: { markers: ['#a'], email: '#e', password: '#p', create: '#c', consentAccept: '#ok' } }, 'a consent Accept needs the control that opens the terms'],
+    ['password cap', { account: { markers: ['#a'], email: '#e', password: '#p', create: '#c', passwordLength: 8 } }, 'account.passwordLength:'],
   ])('names a bad %s', (_what, overrides, message) => {
     const check = validateSpec(spec(overrides));
     expect(check.ok).toBe(false);

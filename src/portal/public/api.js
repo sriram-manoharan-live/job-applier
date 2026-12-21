@@ -31,9 +31,13 @@ export async function loadSession() {
   return session;
 }
 
-/** A new element with text (never HTML) and attributes. */
+/** Controls the portal fills from the profile: the browser's own autofill must never write into them (SRI-124). */
+const NO_AUTOFILL = new Set(['form', 'input', 'textarea', 'select']);
+
+/** A new element with text (never HTML) and attributes. Forms and controls get `autocomplete="off"` unless given one. */
 export function el(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
+  if (NO_AUTOFILL.has(tag)) node.setAttribute('autocomplete', 'off');
   for (const [name, value] of Object.entries(attributes)) {
     if (value === false || value === undefined) continue;
     if (name === 'text') node.textContent = value;
@@ -58,8 +62,37 @@ export function rolePicker(id, label, onChange) {
   const select = el('select', { id });
   const node = el('div', { class: 'field role-picker', hidden: true }, el('label', { for: id, text: label }), select);
   if (onChange) select.addEventListener('change', () => onChange(select.value));
+  const status = el('p', { role: 'status' });
+  const name = el('input', { 'aria-label': 'New role name', maxlength: 100, placeholder: 'New role name' });
+  name.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
+  const controls = el('fieldset', {}, el('legend', { text: 'Manage roles' }), name);
+  const manage = el('details', {}, el('summary', { text: 'Manage roles' }), controls, status);
+  node.append(manage);
+  for (const [action, text] of [['create', 'Create role'], ['rename', 'Rename'], ['copy', 'Copy role'], ['default', 'Set as default'], ['delete', 'Delete role']]) {
+    const button = el('button', { type: 'button', text });
+    controls.append(button);
+    button.addEventListener('click', async () => {
+      const role = select.value;
+      if (action === 'delete' && !window.confirm(`Delete role "${role}" and its answers?`)) return;
+      controls.disabled = true;
+      try {
+        const result = action === 'create'
+          ? await request('POST', '/api/roles', { name: name.value })
+          : await request('POST', '/api/roles/manage', { action, role, name: name.value, confirmed: true });
+        await picker.load();
+        select.value = result.selected ?? result.role.slug;
+        name.value = '';
+        say(status, 'Roles updated.');
+        onChange(select.value);
+      } catch (error) {
+        say(status, error.message, true);
+      } finally {
+        controls.disabled = false;
+      }
+    });
+  }
   let roles = [];
-  return {
+  const picker = {
     node,
     select,
     /** The chosen role, or undefined without role profiles. */
@@ -69,6 +102,7 @@ export function rolePicker(id, label, onChange) {
     async load() {
       const data = await request('GET', '/api/roles');
       roles = data.roles;
+      manage.querySelector('summary').textContent = 'Manage roles · default: ' + (roles.find((role) => role.default)?.slug ?? 'none');
       node.hidden = !data.layered;
       const chosen = select.value || data.defaultRole;
       select.replaceChildren(...roles.map(({ slug, title }) => el('option', { value: slug, text: title === slug ? slug : `${title} (${slug})` })));
@@ -76,6 +110,7 @@ export function rolePicker(id, label, onChange) {
       return data;
     },
   };
+  return picker;
 }
 
 /** `path` with `?role=` when a role is chosen. */
