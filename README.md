@@ -60,6 +60,13 @@ person. If either layer has `"dummy": true`, the whole run is dry-run.
 - `apply portal [--role <role>]`: the **Apply** page takes a job URL and a role (pre-selected to the default) and starts a
   run that stops at review; the board shows and filters applications by role; the profile and answers editors work
   per role and can copy answers between roles.
+- **Several at once**: the portal fills up to `portal.maxConcurrent` applications at once (`config.json`, default 3,
+  at most 6), each in its own browser window. A run waiting at review does not count; more runs queue, with their
+  place shown. Two runs on the same ATS site, or two real applications, wait for each other. **Running now** (on Apply
+  and Applications) lists every queued, filling or at-review run with **Open window** and **Cancel**, and so does any
+  message that something is running. Cancel closes the run's window and records it `cancelled`; nothing is submitted,
+  and you can resume it later. From a terminal: `apply status` lists the runs going first, `apply cancel <appId>`
+  stops one. A run whose process died is marked `interrupted` (resumable) when the portal or `apply status` starts.
 - **First run**: `apply portal` starts even with no profile. With no role yet, the Profile page offers "Create your
   first role" (it becomes the default); with an unfinished profile it lists the missing sections. `apply import resume`,
   `apply import linkedin` and `apply setup` work on an empty or unfinished profile and propose what your sources say

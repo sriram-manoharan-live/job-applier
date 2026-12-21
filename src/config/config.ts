@@ -69,12 +69,18 @@ const ownedBoardSchema = z.strictObject({
   confirmedAt: z.iso.datetime(),
 });
 
+/** The local portal (SRI-126): how many applications it fills at once. A run waiting at review does not count. */
+const portalSchema = z.object({
+  maxConcurrent: z.number().int().min(1).max(6).default(3),
+});
+
 const configSchema = z.looseObject({
   mail: mailSchema.default({ provider: 'gmail' }),
   /** The role profile a run uses when none is chosen (R55). */
   defaultRole: z.string().regex(ROLE_SLUG).optional(),
   monitor: monitorSchema.prefault({}),
   llm: llmSchema.prefault({}),
+  portal: portalSchema.prefault({}),
   ownedBoard: ownedBoardSchema.optional(),
 });
 
@@ -82,6 +88,7 @@ export type AppConfig = z.infer<typeof configSchema>;
 export type MailConfig = AppConfig['mail'];
 export type MonitorConfig = AppConfig['monitor'];
 export type LlmSettings = AppConfig['llm'];
+export type PortalSettings = AppConfig['portal'];
 export type OwnedBoard = z.infer<typeof ownedBoardSchema>;
 
 export const configPath = (home: string): string => path.join(home, 'config.json');

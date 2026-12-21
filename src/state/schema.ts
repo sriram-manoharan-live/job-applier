@@ -86,7 +86,8 @@ export const stateSchema = z.object({
   fields: z.array(field),
   pendingQuestions: z.array(question),
   lastResult: z.object({
-    status: z.enum(['review', 'needs-input', 'blocked', 'unsupported', 'error', 'submitted']),
+    // `cancelled`: stopped by the candidate (SRI-126); `interrupted`: its process ended without closing the run.
+    status: z.enum(['review', 'needs-input', 'blocked', 'unsupported', 'error', 'submitted', 'cancelled', 'interrupted']),
     step: text,
   }).nullable(),
   finished: z.boolean(),

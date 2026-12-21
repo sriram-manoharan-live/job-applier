@@ -282,7 +282,7 @@ describe('profile changed since fill', () => {
     const target = `/api/applications/${seeded.appId.slice(0, 10)}/refill`;
     const reply = await call(session, 'POST', target, {});
     expect(reply.status).toBe(202);
-    expect(reply.json()).toEqual({ job: { appId: seeded.appId, kind: 'refill', mode: 'dry-run', state: 'running' } });
+    expect(reply.json()).toEqual({ job: { id: expect.stringMatching(/^[a-f0-9]{32}$/), queuedAt: expect.any(String), startedAt: expect.any(String), appId: seeded.appId, kind: 'refill', mode: 'dry-run', state: 'running', host: 'boards.jobhost.test' } });
     const argv = spawn.mock.calls[0]![1].slice(spawn.mock.calls[0]![1].indexOf('--json') - 1);
     const { applyUrl } = (await seeded.store.load(seeded.appId))!.target;
     expect(argv.slice(0, 2)).toEqual([applyUrl, '--json']);
@@ -298,7 +298,8 @@ describe('profile changed since fill', () => {
     expect(spawn.mock.calls[0]![1]).not.toContain('submit');
     const busy = await call(session, 'POST', target, {});
     expect(busy.status).toBe(409);
-    expect(busy.json()).toEqual({ error: 'Another application is already running' });
+    // SRI-126: the refusal names the run, so the page can offer Cancel there.
+    expect(busy.json()).toMatchObject({ error: 'This application is already running or queued', runs: [{ appId: seeded.appId, kind: 'refill', state: 'running' }] });
     child.finish(0, '{"status":"review"}\n');
     expect((await call(session, 'GET', '/api/jobs/current')).json()).toMatchObject({ job: { kind: 'refill', state: 'finished', status: 'review' } });
   });

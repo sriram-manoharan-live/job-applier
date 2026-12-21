@@ -83,13 +83,17 @@ describe('the Apply page with role profiles [R55]', () => {
 
     await page.getByLabel('Job URL').fill('https://boards.jobhost.test/acme/jobs/7');
     await page.getByRole('button', { name: 'Start dry run' }).click();
-    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a dry run with the lead role profile. Follow it above; it stops at review.');
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a dry run with the lead role profile. Follow it in Running now; it stops at review.');
     expect(spawner.mock.calls[0]![1].slice(-5)).toEqual(['https://boards.jobhost.test/acme/jobs/7', '--json', '--role', 'lead', '--headless']);
     expect(spawner.mock.calls[0]![1]).not.toContain('submit');
 
-    // One run at a time.
+    // SRI-126: a second run on the same site waits its turn; cancelled from Running now, it never starts.
     await page.getByRole('button', { name: 'Start dry run' }).click();
-    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Another application is already running');
+    await expect.poll(() => page.locator('#apply-status').textContent())
+      .toBe('Queued a dry run with the lead role profile (#1): it starts when it can. See Running now; it stops at review.');
+    await page.locator('#running-now .run[data-state="queued"] .run-cancel').click();
+    await expect.poll(() => page.locator('#running-now .run[data-state="queued"]').count()).toBe(0);
+    expect(spawner).toHaveBeenCalledTimes(1);
     children[0]!.finish(0, '{"status":"review"}\n');
     await expect.poll(() => page.locator('#job-status').textContent()).toBe('Application run finished for the new application: review');
 
@@ -103,8 +107,7 @@ describe('the Apply page with role profiles [R55]', () => {
     await page.getByRole('link', { name: 'Apply' }).click();
     await expect.poll(() => role.inputValue()).toBe('ic');
     children[1]!.finish(0, '{"status":"review"}\n');
-    // The refused second start is the only failed request.
-    expect(errors).toEqual(['Failed to load resource: the server responded with a status of 409 (Conflict)']);
+    expect(errors).toEqual([]);
   });
 });
 

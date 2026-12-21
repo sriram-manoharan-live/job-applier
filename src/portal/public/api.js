@@ -1,13 +1,14 @@
 // Requests to the portal's own JSON API. Writes carry the session's CSRF token; errors keep the server's message
-// and, for an invalid profile, its issues (paths and reasons, never values).
+// and, for an invalid profile, its issues (paths and reasons, never values); a refusal because of runs going, those runs.
 
 let csrf = '';
 
 export class ApiError extends Error {
-  constructor(message, status, issues) {
+  constructor(message, status, issues, runs = []) {
     super(message);
     this.status = status;
     this.issues = issues;
+    this.runs = runs;
   }
 }
 
@@ -20,7 +21,9 @@ export async function request(method, path, body) {
     ...(write && { body: JSON.stringify(body ?? {}) }),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new ApiError(data.error ?? `Request failed (${response.status})`, response.status, data.issues ?? []);
+  if (!response.ok) {
+    throw new ApiError(data.error ?? `Request failed (${response.status})`, response.status, data.issues ?? [], Array.isArray(data.runs) ? data.runs : []);
+  }
   return data;
 }
 
@@ -81,7 +84,8 @@ export function rolePicker(id, label, onChange) {
         say(status, 'Roles updated.');
         onChange(select.value);
       } catch (error) {
-        say(status, error.message, true);
+        // A refusal because of runs going names them, with Cancel (SRI-126); loaded on demand, as running.js uses this module.
+        await import('./running.js').then(({ sayError }) => sayError(status, error));
       } finally {
         controls.disabled = false;
       }

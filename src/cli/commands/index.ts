@@ -1,5 +1,6 @@
 import { answersCommand } from './answers.ts';
 import { applyCommand } from './apply.ts';
+import { cancelCommand } from './cancel.ts';
 import { captureCommand } from './capture.ts';
 import { detectCommand } from './detect.ts';
 import { draftCommand } from './draft.ts';
@@ -26,6 +27,7 @@ export const commandRegistry = {
   review: reviewCommand,
   submit: submitCommand,
   status: statusCommand,
+  cancel: cancelCommand,
   resume: resumeCommand,
   capture: captureCommand,
   prune: pruneCommand,

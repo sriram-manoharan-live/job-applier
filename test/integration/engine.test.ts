@@ -491,6 +491,21 @@ describe('cleanup and interrupts', () => {
     });
   });
 
+  it('[SRI-126] brings the page it has to the front on SIGUSR2, and does nothing before there is one', async () => {
+    let front: ReturnType<typeof vi.fn> | undefined;
+    const { deps } = fakeDeps({
+      launch: async (options) => { process.emit('SIGUSR2'); return launchBrowser(options); },
+      detect: async (page) => {
+        front = vi.fn(async () => undefined);
+        page.bringToFront = front as unknown as typeof page.bringToFront;
+        process.emit('SIGUSR2');
+        return { kind: 'detected', ats: 'greenhouse', via: 'page', frame: page.mainFrame() };
+      },
+    });
+    expect((await cli(deps)).result).toMatchObject({ status: 'review' });
+    expect(front).toHaveBeenCalledOnce();
+  });
+
   it('closes a browser that finishes launching after an interrupt', async () => {
     const on = vi.spyOn(process, 'on');
     const { deps, release } = fakeDeps({
@@ -547,6 +562,7 @@ describe('headed keep-alive', () => {
   it('stays alive after the JSON result until the window closes, with the session recorded', async () => {
     let browser: Awaited<ReturnType<typeof launchBrowser>> | undefined;
     const listeners = process.listenerCount('SIGINT');
+    const focusListeners = process.listenerCount('SIGUSR2');
     const { deps, release } = fakeDeps({
       // A headed run, without needing a display.
       launch: async (options) => (browser = await launchBrowser({ ...options, headless: true })),
@@ -567,10 +583,17 @@ describe('headed keep-alive', () => {
       id: expect.stringMatching(/^[0-9a-f-]{36}$/), pid: process.pid,
       startedAt: expect.any(String), reviewReachedAt: expect.any(String),
     });
+    // SRI-126: the portal's Open window (SIGUSR2) brings the reviewed page to the front, and only that.
+    expect(process.listenerCount('SIGUSR2')).toBe(focusListeners + 1);
+    const front = vi.spyOn(browser!.context.pages()[0]!, 'bringToFront');
+    process.emit('SIGUSR2');
+    await vi.waitFor(() => expect(front).toHaveBeenCalledOnce());
+    expect(finished).toBe(false);
     await browser!.context.pages()[0]!.close();
     expect(await running).toBe(0);
     expect(release).toHaveBeenCalledOnce();
     expect(process.listenerCount('SIGINT')).toBe(listeners);
+    expect(process.listenerCount('SIGUSR2')).toBe(focusListeners);
     expect(await state()).toMatchObject({ session: { endedAt: expect.any(String) } });
   });
 

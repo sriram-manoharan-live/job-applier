@@ -327,7 +327,7 @@ describe('POST /api/applications/:id/resume and GET /api/jobs/current', () => {
     expect((await call(session, 'GET', '/api/jobs/current')).json()).toEqual({ job: null });
     const reply = await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {});
     expect(reply.status).toBe(202);
-    expect(reply.json()).toEqual({ job: { appId: seeded.appId, kind: 'resume', mode: 'dry-run', state: 'running' } });
+    expect(reply.json()).toEqual({ job: { id: expect.stringMatching(/^[a-f0-9]{32}$/), queuedAt: expect.any(String), startedAt: expect.any(String), appId: seeded.appId, kind: 'resume', mode: 'dry-run', state: 'running', host: 'boards.jobhost.test' } });
     expect(spawn).toHaveBeenCalledWith(process.execPath, expect.arrayContaining([
       'resume', seeded.appId, '--json', '--profile', path.resolve(seeded.profilePath),
     ]));
@@ -335,7 +335,7 @@ describe('POST /api/applications/:id/resume and GET /api/jobs/current', () => {
     expect((await call(session, 'POST', `/api/applications/${seeded.appId}/resume`, {})).status).toBe(409);
     child.finish(0, '{"status":"review"}\n');
     expect((await call(session, 'GET', '/api/jobs/current')).json()).toEqual({
-      job: { appId: seeded.appId, kind: 'resume', mode: 'dry-run', state: 'finished', exitCode: 0, status: 'review' },
+      job: { id: expect.stringMatching(/^[a-f0-9]{32}$/), queuedAt: expect.any(String), startedAt: expect.any(String), appId: seeded.appId, kind: 'resume', mode: 'dry-run', state: 'finished', exitCode: 0, status: 'review', host: 'boards.jobhost.test' },
     });
   });
 

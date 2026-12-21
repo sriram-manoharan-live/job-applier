@@ -15,9 +15,9 @@ const DEFAULT_LLM = { provider: 'anthropic', model: 'claude-opus-5-5', effort: '
 
 describe('config.json', () => {
   it('defaults to Gmail when the file or the mail section is missing', async () => {
-    expect(await loadConfig(home)).toEqual({ mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR, llm: DEFAULT_LLM });
+    expect(await loadConfig(home)).toEqual({ mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR, llm: DEFAULT_LLM, portal: { maxConcurrent: 3 } });
     await writeFile(configPath(home), '{"other":{"kept":true}}');
-    expect(await loadConfig(home)).toEqual({ other: { kept: true }, mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR, llm: DEFAULT_LLM });
+    expect(await loadConfig(home)).toEqual({ other: { kept: true }, mail: { provider: 'gmail' }, monitor: DEFAULT_MONITOR, llm: DEFAULT_LLM, portal: { maxConcurrent: 3 } });
     await writeFile(configPath(home), '{"mail":{}}');
     expect((await loadConfig(home)).mail).toEqual({ provider: 'gmail' });
   });
@@ -47,6 +47,15 @@ describe('config.json', () => {
     });
     await writeFile(configPath(home), JSON.stringify({ monitor: { atsSenderDomains: ['x) OR (y'], intervalMinutes: 0 } }));
     await expect(loadConfig(home)).rejects.toThrow('config.json is invalid at monitor.atsSenderDomains.0, monitor.intervalMinutes');
+  });
+
+  it('[SRI-126] runs up to 3 portal applications at once by default, at most 6', async () => {
+    await writeFile(configPath(home), JSON.stringify({ portal: { maxConcurrent: 6 } }));
+    expect((await loadConfig(home)).portal).toEqual({ maxConcurrent: 6 });
+    for (const bad of [0, 7, 2.5]) {
+      await writeFile(configPath(home), JSON.stringify({ portal: { maxConcurrent: bad } }));
+      await expect(loadConfig(home)).rejects.toThrow('config.json is invalid at portal.maxConcurrent');
+    }
   });
 
   it('reads Outlook settings with the common tenant by default', async () => {
