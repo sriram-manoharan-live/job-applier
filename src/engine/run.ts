@@ -257,8 +257,16 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
     interrupted = true;
     void browser?.close().catch(ignore);
   };
-  const stopListening = () => { for (const signal of signals) process.removeListener(signal, interrupt); };
+  // SRI-126: the portal's Open window brings the run's page to the front. The listener is there before the session is
+  // recorded, so a portal that has seen the session never sends SIGUSR2 to a process that would die of it.
+  let shown: Page | undefined;
+  const focus = () => { void (current.filling?.context.page ?? shown)?.bringToFront().catch(ignore); };
+  const stopListening = () => {
+    for (const signal of signals) process.removeListener(signal, interrupt);
+    process.removeListener('SIGUSR2', focus);
+  };
   for (const signal of signals) process.on(signal, interrupt);
+  process.on('SIGUSR2', focus);
   let outcome: CommandOutcome | undefined;
   try {
     // Detection alone records nothing.
@@ -279,6 +287,7 @@ async function drive(current: Run, release: ReleaseLock): Promise<CommandOutcome
       return outcome = { kind: 'error', appId: current.appId, step: 'start', message: messageOf(error) };
     }
     const page = browser.context.pages()[0] ?? await browser.context.newPage();
+    shown = page;
     let reached = interrupted ? undefined : await visit(current, page).catch((error: unknown) => failed(current, page, error));
     // The driver may still have finished its step: an interrupt wins, and the record says so.
     if (interrupted || !reached) {

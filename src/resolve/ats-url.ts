@@ -12,6 +12,7 @@ import { manatalSpec } from "../drivers/manatal/spec.ts";
 import { paycomSpec } from "../drivers/paycom/spec.ts";
 import { paycorSpec } from "../drivers/paycor/spec.ts";
 import { specTarget, type AtsSpec } from "../drivers/kit/spec.ts";
+import { workableSpec } from "../drivers/workable/spec.ts";
 import { paylocitySpec } from "../drivers/paylocity/spec.ts";
 import { smartrecruitersSpec } from "../drivers/smartrecruiters/spec.ts";
 import { successfactorsSpec } from "../drivers/successfactors/spec.ts";
@@ -55,7 +56,7 @@ export function parseWorkdayPosting(hostname: string, path: string) {
 
 /** The ATSes whose URL rules are their driver specs (R48, R49, R54). Bullhorn and CEIPAL live on agencies' own domains: no URL rule. */
 export const urlSpecs: readonly (AtsSpec & { urls: NonNullable<AtsSpec['urls']> })[] = [
-  greenhouseSpec, leverSpec, smartrecruitersSpec, icimsSpec, ukgSpec, adpSpec, paylocitySpec, dayforceSpec, successfactorsSpec, ...guestSpecs,
+  greenhouseSpec, leverSpec, smartrecruitersSpec, icimsSpec, ukgSpec, adpSpec, paylocitySpec, dayforceSpec, workableSpec, successfactorsSpec, ...guestSpecs,
   zohorecruitSpec, manatalSpec, comeetSpec, freshteamSpec, paycomSpec, paycorSpec, clearcompanySpec, applicantproSpec,
 ];
 

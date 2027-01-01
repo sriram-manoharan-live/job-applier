@@ -7,7 +7,7 @@ const allowed = (from: string, ...to: string[]) => to.map((status) => [from, sta
 
 describe('transition table', () => {
   it('lists exactly the allowed moves', () => {
-    const before = ['draft', 'needs-input', 'blocked', 'at-review'];
+    const before = ['draft', 'needs-input', 'blocked', 'at-review', 'cancelled', 'interrupted'];
     const moves = [
       ...before.flatMap((from) => allowed(from, ...before.filter((status) => status !== from), 'submitted', 'withdrawn')),
       ...allowed('submitted', 'confirmed', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'),
@@ -32,7 +32,7 @@ describe('transition table', () => {
   });
 
   it('cannot skip the send: nothing before submitted reaches an outcome of the employer', () => {
-    for (const from of ['draft', 'needs-input', 'blocked', 'at-review'] as const) {
+    for (const from of ['draft', 'needs-input', 'blocked', 'at-review', 'cancelled', 'interrupted'] as const) {
       for (const to of ['confirmed', 'assessment', 'interview', 'offer', 'rejected'] as const) {
         expect(canTransition(from, to)).toBe(false);
       }
@@ -41,7 +41,7 @@ describe('transition table', () => {
 
   it('refuses an invalid move with the allowed ones in the message', () => {
     expect(() => assertTransition('abcdef0123456789', 'draft', 'offer'))
-      .toThrow('Cannot move abcdef01 from draft to offer; allowed: needs-input, blocked, at-review, submitted, withdrawn');
+      .toThrow('Cannot move abcdef01 from draft to offer; allowed: needs-input, blocked, at-review, cancelled, interrupted, submitted, withdrawn');
     expect(() => assertTransition('abcdef0123456789', 'rejected', 'offer')).toThrow('allowed: none (final)');
     expect(() => assertTransition('abcdef0123456789', 'rejected', 'offer')).toThrow(InvalidTransition);
     expect(() => assertTransition('abcdef0123456789', 'draft', 'submitted')).not.toThrow();
@@ -63,6 +63,8 @@ describe('statusForOutcome', () => {
     [{ status: 'review', step: 'fill' }, 'draft'],
     [{ status: 'submitted', step: 'submit' }, 'submitted'],
     [{ status: 'error', step: 'contact' }, undefined],
+    [{ status: 'cancelled', step: 'fill' }, 'cancelled'],
+    [{ status: 'interrupted', step: 'fill' }, 'interrupted'],
   ])('%j is %s', (result, status) => {
     expect(statusForOutcome(result)).toBe(status);
   });

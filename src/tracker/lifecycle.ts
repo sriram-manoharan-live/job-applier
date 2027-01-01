@@ -1,5 +1,5 @@
 export const STATUSES = [
-  'draft', 'needs-input', 'blocked', 'at-review', 'submitted', 'confirmed', 'assessment', 'interview',
+  'draft', 'needs-input', 'blocked', 'at-review', 'cancelled', 'interrupted', 'submitted', 'confirmed', 'assessment', 'interview',
   'offer', 'rejected', 'withdrawn', 'applied-elsewhere',
 ] as const;
 
@@ -7,9 +7,11 @@ export type Status = (typeof STATUSES)[number];
 
 export const isStatus = (value: unknown): value is Status => STATUSES.includes(value as Status);
 
-/** Before anything is sent, a run can go back and forth between these. */
-/** The statuses of an application nothing has been sent for yet. */
-export const BEFORE_SUBMIT = ['draft', 'needs-input', 'blocked', 'at-review'] as const;
+/**
+ * The statuses of an application nothing has been sent for yet; a run can go back and forth between them. A run the
+ * candidate cancelled, or one whose process went away, can be started again (SRI-126).
+ */
+export const BEFORE_SUBMIT = ['draft', 'needs-input', 'blocked', 'at-review', 'cancelled', 'interrupted'] as const;
 const AFTER_SEND = ['confirmed', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'] as const;
 
 const from = (...statuses: readonly Status[]): readonly Status[] => statuses;
@@ -26,6 +28,8 @@ export const TRANSITIONS: Readonly<Record<Status, readonly Status[]>> = {
   'needs-input': beforeSubmit('needs-input'),
   blocked: beforeSubmit('blocked'),
   'at-review': beforeSubmit('at-review'),
+  cancelled: beforeSubmit('cancelled'),
+  interrupted: beforeSubmit('interrupted'),
   submitted: from(...AFTER_SEND),
   confirmed: from('assessment', 'interview', 'offer', 'rejected', 'withdrawn'),
   assessment: from('interview', 'offer', 'rejected', 'withdrawn'),
@@ -58,6 +62,8 @@ export function statusForOutcome(result: { status: string; step: string }): Stat
     case 'unsupported': return 'blocked';
     case 'review': return result.step === 'review' ? 'at-review' : 'draft';
     case 'submitted': return 'submitted';
+    case 'cancelled': return 'cancelled';
+    case 'interrupted': return 'interrupted';
     default: return undefined;
   }
 }

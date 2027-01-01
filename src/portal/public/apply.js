@@ -5,10 +5,11 @@
 // the server forces a dry run anyway.
 import { el, request, rolePicker, say, withRole } from './api.js';
 import { applyBlockReason } from './profile-form.js';
+import { sayError } from './running.js';
 
 /**
  * @param {HTMLElement} root
- * @param {{ liveAnswers?: boolean, onStarted: (mode: string) => void }} hooks
+ * @param {{ liveAnswers?: boolean, onStarted: (job: { id: string, appId: string | null, mode?: string }) => void }} hooks
  */
 export function applyPage(root, hooks) {
   const url = el('input', { id: 'apply-url', name: 'url', type: 'url', autocomplete: 'off', 'aria-required': 'true' });
@@ -66,9 +67,13 @@ export function applyPage(root, hooks) {
     const choice = ai.checked === (hooks.liveAnswers === true) ? {} : { ai: ai.checked };
     request('POST', '/api/apply', { url: url.value, mode: chosen(), ...choice, ...(role && { role }) }).then(({ job }) => {
       const kind = job.mode === 'live' ? 'real application' : 'dry run';
-      say(status, role ? `Started a ${kind} with the ${role} role profile. Follow it above; it stops at review.` : `Started a ${kind}. Follow it above; it stops at review.`);
-      hooks.onStarted(job.mode);
-    }, (error) => say(status, error.message, true)).finally(() => { start.disabled = blockedReason !== null; });
+      const how = role ? ` with the ${role} role profile` : '';
+      // SRI-126: several run at once; over the limit (or behind a run on the same site) a run waits its turn.
+      say(status, job.state === 'queued'
+        ? `Queued a ${kind}${how} (#${job.position}): it starts when it can. See Running now; it stops at review.`
+        : `Started a ${kind}${how}. Follow it in Running now; it stops at review.`);
+      hooks.onStarted(job);
+    }, (error) => sayError(status, error)).finally(() => { start.disabled = blockedReason !== null; });
   });
 
   return {

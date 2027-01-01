@@ -103,13 +103,13 @@ describe('the Apply page with a real profile [SRI-127]', () => {
     const { page, errors } = await signedIn(realCli(), realProfile());
 
     await startFromApplyPage(page, JOB(1), 'Dry run');
-    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a dry run. Follow it above; it stops at review.');
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a dry run. Follow it in Running now; it stops at review.');
     expect(await page.locator('#mode').textContent()).toBe('This run: Dry run. Nothing will be submitted.');
     expect(await page.locator('#dry-run').isVisible()).toBe(true);
     await expect.poll(() => page.locator('#job-status').textContent(), { timeout: 150_000 }).toMatch(/^Application run finished for \w+: review$/);
 
     await startFromApplyPage(page, JOB(2), 'Real application');
-    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a real application. Follow it above; it stops at review.');
+    await expect.poll(() => page.locator('#apply-status').textContent()).toBe('Started a real application. Follow it in Running now; it stops at review.');
     expect(await page.locator('#mode').textContent()).toBe('This run: Real application. It stops at review; nothing is sent until you confirm.');
     expect(await page.locator('#dry-run').isHidden()).toBe(true);
     await expect.poll(() => page.locator('#job-status').textContent(), { timeout: 150_000 }).toMatch(/^Application run finished for \w+: review$/);

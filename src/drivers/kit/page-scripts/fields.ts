@@ -94,7 +94,12 @@ export function readFields(root: Page | Frame, labelFrom?: LabelFrom): Promise<F
     const controls = all('input, select, textarea, [role="combobox"]:not(input), [role="listbox"], [contenteditable="true"]')
       .filter((node) => !skipTypes.includes(node.type ?? '') && !node.closest('[role="combobox"]:not(input) [role="listbox"]'))
       // A file input is often hidden behind its own button: its container shows.
-      .filter((node) => node.type === 'file' ? !!node.parentElement && shown(node.parentElement) : shown(node));
+      .filter((node) => {
+        if (node.type === 'file') return !!node.parentElement && shown(node.parentElement);
+        // Workable exposes the visible option instead of its nested native radio to assistive technology.
+        const option = node.type === 'radio' && node.closest('fieldset[data-ui^="QA_"] [role="radio"][data-ui="option"]');
+        return shown(option || node);
+      });
     const kindOf = (node: Node) => {
       if (node.tagName === 'TEXTAREA') return 'text';
       if (node.tagName === 'SELECT') return node.multiple ? 'custom' : 'select';

@@ -100,7 +100,7 @@ describe('POST /api/apply [R55]', () => {
     const { session, spawn, child } = await open();
     const reply = await call(session, 'POST', '/api/apply', { url: 'https://boards.jobhost.test/acme/jobs/7', role: 'ic' });
     expect(reply.status).toBe(202);
-    expect(reply.json()['job']).toEqual({ appId: null, kind: 'apply', mode: 'dry-run', state: 'running' });
+    expect(reply.json()['job']).toEqual({ id: expect.stringMatching(/^[a-f0-9]{32}$/), queuedAt: expect.any(String), startedAt: expect.any(String), appId: null, kind: 'apply', mode: 'dry-run', state: 'running', role: 'ic', host: 'boards.jobhost.test' });
     const argv = spawn.mock.calls[0]![1];
     expect(argv.slice(-4)).toEqual(['https://boards.jobhost.test/acme/jobs/7', '--json', '--role', 'ic']);
     expect(argv).not.toContain('submit');
@@ -116,10 +116,16 @@ describe('POST /api/apply [R55]', () => {
     spawn.mockImplementation(() => fallback.child);
     expect((await call(session, 'POST', '/api/apply', { url: 'https://boards.jobhost.test/acme/jobs/8' })).status).toBe(202);
     expect(spawn.mock.calls[1]![1].slice(-2)).toEqual(['--role', 'lead']);
-    const busy = await call(session, 'POST', '/api/apply', { url: 'https://boards.jobhost.test/acme/jobs/9' });
-    expect(busy.status).toBe(409);
+    // SRI-126: a run on the same host waits behind the one going, with its place shown, instead of failing.
+    const queued = await call(session, 'POST', '/api/apply', { url: 'https://boards.jobhost.test/acme/jobs/9' });
+    expect(queued.status).toBe(202);
+    const second = (await call(session, 'GET', '/api/jobs')).json()['runs'] as { id: string }[];
+    expect(queued.json()['job']).toMatchObject({ state: 'queued', position: 1, waitingFor: [second[0]!.id], role: 'lead' });
+    expect(spawn).toHaveBeenCalledTimes(2);
+    const dropped = await call(session, 'POST', `/api/jobs/${(queued.json()['job'] as { id: string }).id}/cancel`, {});
+    expect(dropped.json()['run']).toMatchObject({ state: 'cancelled' });
     fallback.finish(0, '{"status":"error","appId":"not an id"}\n');
-    await vi.waitFor(async () => expect((await call(session, 'GET', '/api/jobs/current')).json()['job']).toMatchObject({ appId: null, state: 'finished' }));
+    await vi.waitFor(async () => expect((await call(session, 'GET', '/api/jobs')).json()['runs']).toEqual([]));
   });
 
 
@@ -418,7 +424,13 @@ describe('portal role management', () => {
     expect((await manage('delete', 'staff', { confirmed: true })).status).toBe(200);
     expect((await manage('default', 'staff')).status).toBe(400);
     await call(session, 'POST', '/api/apply', { url: 'https://example.test/jobs/1' });
-    expect((await manage('default', 'dev')).status).toBe(409);
+    const busy = await manage('default', 'dev');
+    expect(busy.status).toBe(409);
+    // SRI-126: the refusal names what is running, so the page can offer Cancel right there.
+    expect(busy.json()).toMatchObject({
+      error: 'Wait for the running applications to finish, or cancel them',
+      runs: [{ kind: 'apply', state: 'running', host: 'example.test' }],
+    });
   });
   it('checks consent, collisions, stale proposals and one-use reviews', async () => {
     const model = fakeModel({}, { kind: 'claude-code' });

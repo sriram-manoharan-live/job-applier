@@ -80,6 +80,8 @@ describe('portal view model', () => {
   it('offers only the moves the lifecycle allows, with withdraw on its own', () => {
     expect(allowedMoves('submitted', lifecycle)).toEqual(['confirmed', 'assessment', 'interview', 'offer', 'rejected']);
     expect(allowedMoves('draft', lifecycle)).toEqual(['needs-input', 'blocked', 'at-review', 'submitted']);
+    // A cancelled or interrupted run is recorded by the run, never moved to by hand (SRI-126); it can move on from there.
+    expect(allowedMoves('cancelled', lifecycle)).toEqual(['draft', 'needs-input', 'blocked', 'at-review', 'submitted']);
     expect(allowedMoves('rejected', lifecycle)).toEqual([]);
     expect(allowedMoves('toString', lifecycle)).toEqual([]);
     expect(canWithdraw('interview', lifecycle)).toBe(true);
@@ -89,7 +91,8 @@ describe('portal view model', () => {
 
   it('offers resume only for unfinished progress on an application still being filled in', () => {
     const open = { finished: false };
-    expect(['draft', 'needs-input', 'blocked', 'at-review'].map((status) => canResume(status, open))).toEqual([true, true, true, true]);
+    expect(['draft', 'needs-input', 'blocked', 'at-review', 'cancelled', 'interrupted'].map((status) => canResume(status, open)))
+      .toEqual([true, true, true, true, true, true]);
     expect(['submitted', 'rejected', 'withdrawn', 'applied-elsewhere'].map((status) => canResume(status, open))).toEqual([false, false, false, false]);
     expect(canResume('draft', { finished: true })).toBe(false);
     expect(canResume('draft', null)).toBe(false);

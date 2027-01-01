@@ -365,3 +365,15 @@ td {
 /* First-run onboarding: where the profile stands, and why Apply waits. */
 .notice { border-left: 4px solid #b26b00; background: #fff6e5; color: #1a1a1a; padding: 0.5rem 0.75rem; margin: 0.5rem 0 1rem; }
 #new-role { border: 1px solid var(--border, #bbb); border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 1rem; }
+
+/* Running now (SRI-126): every run that is queued, filling or waiting at review, with Open window and Cancel. */
+.running { border: 1px solid var(--border, #bbb); border-radius: 6px; padding: 0.5rem 1rem; margin-bottom: 1rem; }
+.running h2 { font-size: 1.1em; margin: 0.25rem 0; }
+.runs { list-style: none; padding: 0; margin: 0.25rem 0; }
+.run { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; align-items: baseline; padding: 0.35rem 0; border-top: 1px solid #e3e3e3; }
+.run:first-child { border-top: 0; }
+.run-label { font-weight: 600; }
+.run-state, .run-elapsed { font-size: 0.9em; }
+.run-elapsed { color: #555; font-variant-numeric: tabular-nums; }
+.run-result { flex-basis: 100%; font-size: 0.9em; }
+.run-result:empty { display: none; }

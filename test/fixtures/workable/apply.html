@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Marketing Manager — Example</title>
+<!-- Workable careers DFE5C996FC. Reduced application form with local variants for R49. -->
+<body>
+<form data-ui="application-form">
+  <section id="contact">
+    <h2>Personal information</h2>
+    <label>First name<input id="firstname" data-ui="firstname" name="firstname" required></label>
+    <label>Last name<input id="lastname" data-ui="lastname" name="lastname" required></label>
+    <label>Email<input id="email" data-ui="email" name="email" type="email" required></label>
+    <label>Phone<input id="input_phone" name="phone" type="tel"></label>
+    <label>Resume<input type="file" data-ui="resume" name="resume"></label>
+    <div id="errors"></div>
+  </section>
+  <section id="questions">
+    <h2>Details</h2>
+    <span id="eligible">Are you eligible to work in the United States?</span>
+    <fieldset role="radiogroup" data-ui="QA_1" aria-labelledby="eligible">
+      <div data-ui="option" role="radio" aria-required="true"><label><input type="radio" name="QA_1" aria-hidden="true" required>YES</label></div>
+      <div data-ui="option" role="radio" aria-required="true"><label><input type="radio" name="QA_1" aria-hidden="true" required>NO</label></div>
+    </fieldset>
+    <label>Gender<select name="gender"><option></option><option>Decline</option></select></label>
+    <label>Why do you want to join us?<textarea name="why" required></textarea></label>
+    <button type="submit" data-ui="apply-button">Submit application</button>
+  </section>
+  <button type="button" id="next" hidden>Next</button>
+</form>
+<script>
+const params = new URLSearchParams(location.search);
+const form = document.querySelector('form');
+window.actions = [];
+document.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (button) window.actions.push(button.textContent);
+});
+form.onsubmit = event => event.preventDefault();
+form.elements.resume.onchange = () => {
+  form.ariaBusy = 'true';
+  setTimeout(() => {
+    form.elements.firstname.value = 'Parsed';
+    form.ariaBusy = 'false';
+  }, 900);
+};
+if (params.has('account')) {
+  form.outerHTML = '<section data-ui="workable-account"><input id="account-email" type="email">' +
+    '<input id="account-password" type="password"><button type="button" data-ui="create-account">Create account</button></section>';
+} else if (params.has('multi')) {
+  const next = document.querySelector('#next');
+  const questions = document.querySelector('#questions');
+  questions.hidden = true;
+  next.hidden = false;
+  next.onclick = () => {
+    if (params.has('validate') && !document.querySelector('[role=alert]')) {
+      document.querySelector('#errors').innerHTML = '<p role="alert" class="error">Please check your email address.</p>';
+      return;
+    }
+    document.querySelector('#contact').hidden = next.hidden = true;
+    questions.hidden = false;
+    location.hash = '/2';
+  };
+}
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { open, readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { domainToASCII } from 'node:url';
@@ -45,11 +45,31 @@ export async function acquireCreationLock(home: HomePaths, appId: string): Promi
   return claim(path.join(dir, `create-${id}.lock`));
 }
 
+// JOB_APPLIER_HOME may differ between processes, so run locks live in the default home.
+const runLocks = () => path.join(homedir(), '.job-applier', 'locks');
+
+/**
+ * Who holds the run lock for a host: `held` is false when nobody does. The kernel lock decides, so a holder that
+ * died holds nothing. `pid` is the holder's own record, unset in the moment between taking the lock and writing it.
+ * The check takes the lock for an instant when it is free; it never waits.
+ */
+export async function hostLockHolder(hostname: string): Promise<{ held: boolean; pid?: number }> {
+  const file = path.join(runLocks(), `host-${hostKey(hostname)}.lock`);
+  const guard = await open(`${file}.guard`, constants.O_RDWR).catch(() => undefined);
+  if (!guard) return { held: false };
+  try {
+    if (tryLock(guard.fd)) return { held: false };
+    const pid = await readFile(file, 'utf8').then((text) => (JSON.parse(text) as { pid?: unknown }).pid).catch(() => undefined);
+    return { held: true, ...(Number.isInteger(pid) && (pid as number) > 0 && { pid: pid as number }) };
+  } finally {
+    await guard.close();
+  }
+}
+
 /** Hold for the full run, including any open review session. Always release in finally. */
 export async function acquireApplicationLock(hostname: string, mode: RunMode): Promise<ReleaseLock> {
-  // JOB_APPLIER_HOME may differ between processes, so run locks live in the default home.
   const defaultHome = path.join(homedir(), '.job-applier');
-  const dir = path.join(defaultHome, 'locks');
+  const dir = runLocks();
   const hostFile = path.join(dir, `host-${hostKey(hostname)}.lock`);
   await privateDirectory(defaultHome, true);
   await privateDirectory(dir, true);
