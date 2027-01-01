@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Paycom posting (paycomonline.net/v4/ats/web.php/portal/<client key>/jobs/<id>), from a sanitized capture of a
+       live posting (December 2026): Apply ([data-testid="Apply-loadingbutton"]) opens "Save your application" (legal
+       names, email twice, phone, the text-message opt-in, the privacy checkbox, Continue To Application), which
+       creates the candidate's account. The application past it was never opened live (that needs the account): its
+       steps use the same form components. It opens signed in, on the application (as a resumed run does);
+       `?screen=posting` opens the posting, `?screen=account` the account dialog. Values cleared, scripts replaced by ../generic/shims/pack.js. -->
+  <title>Customer Service Representative (Paycom fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="paycom" data-start="contact">
+  <header>
+    <button type="button" data-testid="button">Careers</button>
+    <button type="button" data-testid="button" id="top-sign-in">Sign In</button>
+    <button type="button" data-testid="button" id="top-create-account">Create Account</button>
+  </header>
+  <section data-screen="posting">
+    <h1>Customer Service Representative</h1>
+    <button type="button" data-testid="Apply-loadingbutton" data-show="account">Apply</button>
+  </section>
+
+  <section data-screen="account" role="dialog" aria-label="Save your application">
+    <p>Save your application, receive urgent messages from recruiters and track your application</p>
+    <label for="firstName">Legal First Name *</label><input id="firstName" name="firstName" data-testid="firstName" type="text" required>
+    <label for="lastName">Legal Last Name *</label><input id="lastName" name="lastName" data-testid="lastName" type="text" required>
+    <label for="email">Email Address *</label><input id="email" name="email" data-testid="email" type="text" autocomplete="new-password" required>
+    <label for="confirmEmail">Confirm Email *</label><input id="confirmEmail" name="confirmEmail" data-testid="confirmEmail" type="text" autocomplete="new-password" required>
+    <label for="candidate-primary-phone-field">Primary Phone Number</label><input id="candidate-primary-phone-field" name="candidate-primary-phone-field" type="text" required>
+    <fieldset><legend>Receive text messages?</legend>
+      <label><input type="radio" name="candidate-primary-phone-message-opt-in-field" value="yes"> Yes</label>
+      <label><input type="radio" name="candidate-primary-phone-message-opt-in-field" value="no"> No</label></fieldset>
+    <button id="CheckboxOuterID-confirmPrivacyPolicy" role="checkbox" aria-checked="false" aria-label="I confirm that I have read and understood the Privacy Policy" type="button" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))"></button>
+    <span>* I confirm that I have read and understood the Privacy Policy.</span>
+    <button type="button" data-testid="createAccountNextButton-loadingbutton" data-show="contact">Continue To Application</button>
+  </section>
+
+  <section data-screen="contact" data-step>
+    <h2>Contact Information</h2>
+    <label for="address1">Address Line 1 *</label><input id="address1" name="address1" type="text" required>
+    <label for="city">City *</label><input id="city" name="city" type="text" required data-reject="Enter a city">
+    <label for="zip">Zip Code *</label><input id="zip" name="zip" type="text" required>
+  </section>
+  <section data-screen="questions" data-step>
+    <h2>Questions</h2>
+    <fieldset role="radiogroup"><legend>Are you legally authorized to work in the United States? *</legend>
+      <label><input type="radio" name="authorized" value="Yes" required> Yes</label>
+      <label><input type="radio" name="authorized" value="No"> No</label></fieldset>
+    <label for="shift">Which shift are you available for? *</label><input id="shift" name="shift" type="text" required>
+  </section>
+  <footer><button type="button" data-testid="nextButton-loadingbutton" data-next data-next-name="Next" data-final-name="Submit Application">Next</button></footer>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

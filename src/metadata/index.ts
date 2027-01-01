@@ -26,6 +26,17 @@ const providers = {
   paylocity: undefined,
   dayforce: undefined,
   successfactors: undefined,
+  // Nor for the SMB and staffing pack (R54).
+  zohorecruit: undefined,
+  manatal: undefined,
+  comeet: undefined,
+  freshteam: undefined,
+  paycom: undefined,
+  paycor: undefined,
+  clearcompany: undefined,
+  applicantpro: undefined,
+  bullhorn: undefined,
+  ceipal: undefined,
 };
 
 export async function getJobHints(target: AtsTarget, client: HttpClient = defaultHttpClient()): Promise<JobHints> {

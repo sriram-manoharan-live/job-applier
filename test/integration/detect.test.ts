@@ -24,6 +24,17 @@ const urls: Record<AtsName, string> = {
   rippling: 'https://ats.rippling.com/acme/jobs/123',
   icims: 'https://careers-acme.icims.com/jobs/1001/robotics-technician/job?mode=apply&apply=yes',
   successfactors: 'https://career10.successfactors.com/career?company=acmeP&career_ns=job_listing&career_job_req_id=108309',
+  // R54. Bullhorn's and CEIPAL's portals live on agencies' own domains: only their markers name them.
+  zohorecruit: 'https://acme.zohorecruit.com/jobs/Careers/662807000012591151/Machinist',
+  manatal: 'https://www.careers-page.com/acme/job/4R8X58YV/apply',
+  comeet: 'https://www.comeet.com/jobs/acme/19.000/controller/D0.F6C',
+  freshteam: 'https://acme.freshteam.com/jobs/pkEPsllNKrO8/sales-development-representative',
+  paycom: 'https://www.paycomonline.net/v4/ats/web.php/portal/715F4103F5E4D572C92AFE85684343DC/jobs/598660',
+  paycor: 'https://recruitingbypaycor.com/career/SubmitResume.action?clientId=8a7883c675e27bdc0175fbb3c1a9084d&id=8a7883a888e0b74c018907abb1c87729',
+  clearcompany: 'https://acme.clearcompany.com/careers/jobs/bce8bbee-d453-2d23-facf-9cb53a2f9538/apply',
+  applicantpro: 'https://acme.applicantpro.com/jobs/4226269',
+  bullhorn: 'https://careers.acme-staffing.example/jobs/1234',
+  ceipal: 'https://acme.ceipal.com/careers_v3/index.html',
 };
 const allAts = Object.keys(urls) as AtsName[];
 

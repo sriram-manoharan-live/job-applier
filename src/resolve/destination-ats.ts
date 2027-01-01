@@ -24,6 +24,17 @@ const destinations: ReadonlyArray<readonly [string, RegExp]> = [
   ["adp", /(?:^|\.)adp\.com$/],
   ["paylocity", /(?:^|\.)paylocity\.com$/],
   ["dayforce", /(?:^|\.)dayforcehcm\.com$/],
+  // R54. A posting with a driver resolves before this; their boards and other pages are only recognised.
+  ["zohorecruit", /(?:^|\.)zohorecruit\.(?:com|eu|in|com\.au|jp|ca|sa|com\.cn)$/],
+  ["manatal", /(?:^|\.)careers-page\.com$/],
+  ["comeet", /(?:^|\.)comeet\.(?:com|co)$/],
+  ["freshteam", /(?:^|\.)freshteam\.com$/],
+  ["paycom", /(?:^|\.)paycomonline\.(?:net|com)$/],
+  ["paycor", /(?:^|\.)recruitingbypaycor\.com$/],
+  ["clearcompany", /(?:^|\.)(?:clearcompany\.com|hrmdirect\.com)$/],
+  ["applicantpro", /(?:^|\.)applicantpro\.com$/],
+  ["bullhorn", /(?:^|\.)bullhornstaffing\.com$/],
+  ["ceipal", /(?:^|\.)ceipal\.com$/],
 ];
 
 export function detectDestinationAts(url: URL): string | undefined {

@@ -31,7 +31,8 @@ export interface AtsSpec {
     readonly query?: Readonly<Record<string, RegExp>>;
     /**
      * `params` are the URL's own; `target` builds an apply URL holding only those it needs. Undefined: the URL
-     * still names no posting (SuccessFactors names its job by one of two parameters).
+     * matched the rules but names no posting after all (a board link without its job, R54's ClearCompany; SuccessFactors
+     * names its job by one of two parameters).
      */
     readonly target: (host: string, groups: readonly string[], params: URLSearchParams) => KnownTarget | undefined;
   };
@@ -66,6 +67,12 @@ export interface AtsSpec {
    * clicked through the guard, never one the guard counts as sending.
    */
   readonly start?: readonly string[];
+  /**
+   * Selectors of which one shows once the application has loaded (R54: Zoho Recruit renders a skeleton first). The walk
+   * waits for one of them, a `start` control or the account step before opening the application, and for one of them
+   * or the account step after; it goes on when none shows in time.
+   */
+  readonly ready?: readonly string[];
   /** A consent banner's refusing or closing control, clicked when it covers the page: cookies are refused, never accepted. */
   readonly dismiss?: readonly string[];
   /**
@@ -179,6 +186,7 @@ const specSchema = z.object({
   verificationSenders: z.array(z.email()),
   accountWall: z.array(selector).optional(),
   start: z.array(selector).optional(),
+  ready: z.array(selector).min(1).optional(),
   dismiss: z.array(selector).optional(),
   candidateOnly: z.object({ selectors: z.array(selector).optional(), labels: regex.optional(), always: z.boolean().optional() }).optional(),
   account: account.optional(),

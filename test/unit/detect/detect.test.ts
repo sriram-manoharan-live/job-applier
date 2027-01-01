@@ -147,6 +147,22 @@ describe('detect verdicts', () => {
     });
   });
 
+  it.each([
+    ['detached', { error: new Error('boom'), detached: true }],
+    ['navigating', { error: new Error('Execution context was destroyed, most likely because of a navigation') }],
+  ])('[R54] reads a %s frame as showing nothing, and still finds the application beside it', async (_label, options) => {
+    const main = fakeFrame({ dom: () => [app('greenhouse')] });
+
+    expect(await run(fakePage(careersUrl, main, fakeFrame(options)))).toMatchObject({ kind: 'detected', ats: 'greenhouse' });
+  });
+
+  it.each([
+    ['an unrelated error', { error: new Error('boom') }],
+    ['a closed page', { error: new Error('Target closed'), detached: true, closed: true }],
+  ])('[R54] does not hide %s while scanning', async (_label, options) => {
+    await expect(run(fakePage(careersUrl, fakeFrame(options)))).rejects.toThrow(options.error);
+  });
+
   it('is unsupported once the deadline passes with no marker', async () => {
     expect(await run(fakePage(careersUrl, fakeFrame({})))).toMatchObject({ kind: 'unsupported' });
   });

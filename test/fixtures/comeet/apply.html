@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Comeet's application frame (comeet.co/jobs/<companyUid>/<positionUid>/apply), from a sanitized capture of a live
+       posting (December 2026): Angular's form#applyForm with tied labels, #inputTel, the résumé upload (#cv),
+       screening questions as `li.question` fieldsets with a `.question-title` legend, the data-retention consent
+       (#gdprConsent) and "Submit application" (button.applyButton). Values cleared, scripts replaced by
+       ../generic/shims/pack.js. The live form is one page (`?one=1`); posting.html frames it. -->
+  <title>Controller at Quillfeather (Comeet fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="comeet">
+  <form id="applyForm" name="applyForm" class="form-horizontal" novalidate role="form" onsubmit="return false">
+    <section data-screen="details" data-step>
+      <div class="form-group field-first-name"><label for="inputFirstName" class="control-label">First name <span class="required-asterisk">*</span></label>
+        <input type="text" id="inputFirstName" class="form-control" name="firstName" required autocomplete="given-name"></div>
+      <div class="form-group field-last-name"><label for="inputLastName" class="control-label">Last name <span class="required-asterisk">*</span></label>
+        <input type="text" id="inputLastName" class="form-control" name="lastName" required autocomplete="family-name"></div>
+      <div class="form-group field-email"><label for="inputEmail" class="control-label">Email <span class="required-asterisk">*</span></label>
+        <input type="email" id="inputEmail" class="form-control" name="email" required autocomplete="email"></div>
+      <div class="form-group field-phone"><label for="inputTel" class="control-label">Phone <span class="required-asterisk">*</span></label>
+        <input type="tel" id="inputTel" class="form-control" name="phone" required autocomplete="tel" data-reject="Please enter a valid phone number"></div>
+      <div class="form-group field-cv"><label for="cv" class="control-label">Resume <span class="required-asterisk">*</span></label>
+        <input id="cv" type="file" class="inputFiles" name="cv" required></div>
+    </section>
+    <section data-screen="questions" data-step>
+      <ul class="questions">
+        <li class="question"><fieldset class="fieldset" role="radiogroup">
+          <div class="question-header"><legend class="question-title">Are you legally authorized to work in the United States? <span class="required-asterisk">*</span></legend></div>
+          <ul class="options">
+            <li><input type="radio" id="q1_yes" name="q1" value="yes" required><label class="checkboxLabel" for="q1_yes"><span class="option-title">Yes</span></label></li>
+            <li><input type="radio" id="q1_no" name="q1" value="no"><label class="checkboxLabel" for="q1_no"><span class="option-title">No</span></label></li>
+          </ul>
+        </fieldset></li>
+        <li class="question"><fieldset class="fieldset">
+          <div class="question-header"><legend class="question-title">Which shift are you available for? <span class="required-asterisk">*</span></legend></div>
+          <input type="text" class="form-control" name="Which shift are you available for?" id="q2" required>
+        </fieldset></li>
+      </ul>
+      <div class="form-group"><input class="checkbox" type="checkbox" id="gdprConsent">
+        <label for="gdprConsent">I agree that you can keep my data for an extended time period</label></div>
+    </section>
+    <div class="form-group submit-button">
+      <button type="button" class="applyButton brandColoredButton" ng-click="apply()" data-next data-next-name="Next" data-final-name="Submit application">Next</button>
+    </div>
+  </form>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

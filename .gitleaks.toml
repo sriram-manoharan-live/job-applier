@@ -49,3 +49,11 @@ paths = [
   '''^\.sf/tickets/SRI-88\.md$''',
   '''^test/unit/drivers/smartrecruiters\.test\.ts$''',
 ]
+
+# The SRI-99 URL-rule test names Paycom's public portal id (the path segment of a public careers URL,
+# not a credential) in a variable called `paycomKey`, which the generic-api-key rule takes for a key.
+[[allowlists]]
+description = "Paycom public portal id in the SRI-99 URL-rule test"
+condition = "AND"
+paths = ['''^test/unit/drivers/smb-pack\.test\.ts$''']
+regexes = ['''715F4103F5E4D572C92AFE85684343DC''']

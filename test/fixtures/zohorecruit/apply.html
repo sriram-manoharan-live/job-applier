@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- Zoho Recruit career site posting (/jobs/Careers/<id>/<slug>), from a sanitized capture of a live posting
+       (December 2026): "I'm interested" (#detail-page-applybtn) opens the Lyte form on the same page; each row's
+       `.crc-label-text` names an input that has no label of its own; `lyte-input[data-zcqa="manual_*"]` holds the
+       standard fields; the cookie banner's Decline. Values cleared, scripts replaced by ../generic/shims/pack.js.
+       The employer is a placeholder. The live form is one page (`?one=1`); the default splits it in two steps. -->
+  <title>Quillfeather Tooling - Machinist (Zoho Recruit fixture)</title>
+  <style>[hidden] { display: none !important; } .field-error { color: #b00; }</style>
+</head>
+<body data-ats="zohorecruit" data-start="posting">
+  <div class="cookie-banner" id="cookie-banner">
+    <p>We use cookies to improve your experience, personalize content, and analyze traffic.</p>
+    <lyte-button data-zrqa="cookie-decline-btn"><button type="button" class="lyte-button cookie-decline-btn" onclick="document.getElementById('cookie-banner').hidden = true">Decline non-essential</button></lyte-button>
+    <lyte-button data-zrqa="cookie-accept-btn"><button type="button" class="lyte-button cookie-accept-btn">Accept all</button></lyte-button>
+  </div>
+  <div class="jd-template-two">
+    <section data-screen="posting">
+      <h1>Machinist</h1>
+      <p>Quillfeather Tooling | Full time</p>
+      <lyte-button id="detail-page-applybtn"><button type="button" class="lyte-button cw-aply-job-action lyteSuccess" data-show="basic">I'm interested</button></lyte-button>
+    </section>
+
+    <section data-screen="basic" data-step>
+      <h2 class="cw-section-title">Basic Info</h2>
+      <div class="crc-form-row"><label class="crm-from-label"><span class="crc-label-text"><span>First Name</span> <span class="crc-form-mandatory" aria-hidden="true">*</span></span></label>
+        <crux-text-component cx-prop-name="rec-form_101"><lyte-input data-zcqa="manual_First_Name"><input type="text" name="rec-form_101" required></lyte-input></crux-text-component></div>
+      <div class="crc-form-row"><label class="crm-from-label"><span class="crc-label-text"><span>Last Name</span> <span class="crc-form-mandatory" aria-hidden="true">*</span></span></label>
+        <crux-text-component cx-prop-name="rec-form_102"><lyte-input data-zcqa="manual_Last_Name"><input type="text" name="rec-form_102" required></lyte-input></crux-text-component></div>
+      <div class="crc-form-row"><label class="crm-from-label"><span class="crc-label-text"><span>Email</span> <span class="crc-form-mandatory" aria-hidden="true">*</span></span></label>
+        <crux-email-component cx-prop-name="rec-form_103"><lyte-input data-zcqa="manual_Email"><input type="text" name="rec-form_103" id="zr-email" required></lyte-input></crux-email-component></div>
+      <div class="crc-form-row"><label class="crm-from-label"><span class="crc-label-text"><span>Mobile</span> <span class="crc-form-mandatory" aria-hidden="true">*</span></span></label>
+        <crux-phone-component cx-prop-name="rec-form_104"><lyte-input data-zcqa="manual_Mobile"><input type="text" name="rec-form_104" id="zr-mobile" required data-reject="Enter a valid mobile number"></lyte-input></crux-phone-component></div>
+      <div class="crc-form-row"><label class="crm-from-label"><span class="crc-label-text"><span>Resume</span> <span class="crc-form-mandatory" aria-hidden="true">*</span></span></label>
+        <input class="fileuploadInput" type="file" name="rec-form_105_file" accept=".doc,.docx,.pdf,.odt,.rtf"></div>
+    </section>
+
+    <section data-screen="details" data-step>
+      <h2 class="cw-section-title">Address Information</h2>
+      <div class="crc-form-row"><label class="crm-from-label"><span class="crc-label-text"><span>City</span></span></label>
+        <crux-text-component cx-prop-name="rec-form_106"><lyte-input data-zcqa="manual_City"><input type="text" name="rec-form_106"></lyte-input></crux-text-component></div>
+      <div class="crc-form-row"><label class="crm-from-label"><span class="crc-label-text"><span>Which shift are you available for?</span> <span class="crc-form-mandatory" aria-hidden="true">*</span></span></label>
+        <crux-text-component cx-prop-name="rec-form_107"><lyte-input data-zcqa="manual_Shift"><input type="text" name="rec-form_107" id="zr-shift" required></lyte-input></crux-text-component></div>
+      <div class="crc-form-row"><label class="crm-from-label"><span class="crc-label-text"><span>I consent to the processing of my personal data</span></span></label>
+        <input type="checkbox" name="rec-form_108" id="zr-consent"></div>
+    </section>
+
+    <div class="cw-submit text-center">
+      <lyte-button id="cw-submit-btn"><button type="button" class="lyte-button lyteBackgroundColorBtn" data-next data-next-name="Next" data-final-name="Submit Application">Next</button></lyte-button>
+    </div>
+  </div>
+  <script src="../generic/shims/pack.js"></script>
+</body>
+</html>

@@ -12,6 +12,7 @@ import { lever } from './lever.ts';
 import { workable } from './workable.ts';
 import { paylocity } from './paylocity.ts';
 import { smartrecruiters } from './smartrecruiters.ts';
+import { applicantpro, bullhorn, ceipal, clearcompany, comeet, freshteam, manatal, paycom, paycor, zohorecruit } from './smb.ts';
 import { successfactors } from './successfactors.ts';
 import type { Marker } from './types.ts';
 import { ukg } from './ukg.ts';
@@ -24,6 +25,7 @@ export const markers: Record<DetectableAts, Marker> = {
   recruitee: specMarker(recruitee),
   teamtailor: specMarker(teamtailor),
   workable, successfactors,
+  zohorecruit, manatal, comeet, freshteam, paycom, paycor, clearcompany, applicantpro, bullhorn, ceipal,
 };
 
 // Playwright's errors for a frame that navigated away or was removed mid-query.
